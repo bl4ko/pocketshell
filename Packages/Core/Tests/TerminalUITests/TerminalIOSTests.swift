@@ -5,6 +5,7 @@
     import ToolbarUI
     import UIKit
     import UIKit.UIGestureRecognizerSubclass
+    import VTKit
 
     @testable import TerminalUI
 
@@ -349,13 +350,22 @@
         @Test func unaddressedPromptAfterOutputParksOnceTheStreamGoesQuiet() {
             let (view, window) = windowedTerminal()
             view.multiplexerMode = true
+            var now = 100.0
+            view.caretClock = { now }
             var placements: [CaretPlacement] = []
             view.onCaretPlacement = { placements.append($0) }
             view.feed(Data("\u{1b}[?25h\u{1b}[1;5H".utf8))
+            let scheduled = Date()
             view.feed(Data("\u{1b}[20;1Hkb$ ".utf8))
+            let fed = Date()
             let line = view.metrics!.pointHeight
             #expect(placements.last?.top == 0)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            let settle = CaretSettleGate().settleDelay
+            let wake = view.caretTimer?.fireDate ?? .distantPast
+            #expect(wake >= scheduled.addingTimeInterval(settle) && wake <= fed.addingTimeInterval(settle))
+            now += settle + 0.05
+            view.caretTimer?.fire()
+            view.tick()
             #expect(placements.last?.top == 19 * line)
             withExtendedLifetime(window) {}
         }

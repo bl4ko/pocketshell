@@ -7,6 +7,11 @@
     import Testing
     @testable import SSHKit
 
+    enum TestSSHDError: Error {
+        case noFreePort
+        case notListening
+    }
+
     final class TestSSHD {
         let port: Int
         let dir: URL
@@ -20,12 +25,12 @@
 
         init(
             key: DeviceKeyMaterial = .software(P256.Signing.PrivateKey()),
-            sftpServer: String = "/usr/libexec/sftp-server"
+            sftpServer: String = "/usr/libexec/sftp-server",
+            pickPort: () -> Int = TestSSHD.freePort
         ) throws {
             dir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("pocketshell-sshd-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            port = Self.freePort()
             clientKeyMaterial = key
 
             let hostKey = dir.appendingPathComponent("host_ed25519")
@@ -41,29 +46,55 @@
             try (pubLine + "\n").write(to: authorizedKeys, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: authorizedKeys.path)
 
-            let config = """
-                Port \(port)
-                ListenAddress 127.0.0.1
-                HostKey "\(hostKey.path)"
-                PidFile "\(dir.appendingPathComponent("sshd.pid").path)"
-                AuthorizedKeysFile "\(authorizedKeys.path)"
-                StrictModes no
-                UsePAM no
-                PasswordAuthentication no
-                KbdInteractiveAuthentication no
-                LogLevel QUIET
-                AcceptEnv LANG LC_*
-                Subsystem sftp \(sftpServer)
-                """
+            let pidFile = dir.appendingPathComponent("sshd.pid")
             let configURL = dir.appendingPathComponent("sshd_config")
-            try config.write(to: configURL, atomically: true, encoding: .utf8)
+            for _ in 0..<20 {
+                let candidate = pickPort()
+                let config = """
+                    Port \(candidate)
+                    ListenAddress 127.0.0.1
+                    HostKey "\(hostKey.path)"
+                    PidFile "\(pidFile.path)"
+                    AuthorizedKeysFile "\(authorizedKeys.path)"
+                    StrictModes no
+                    UsePAM no
+                    PasswordAuthentication no
+                    KbdInteractiveAuthentication no
+                    LogLevel QUIET
+                    AcceptEnv LANG LC_*
+                    Subsystem sftp \(sftpServer)
+                    """
+                try config.write(to: configURL, atomically: true, encoding: .utf8)
+                try? FileManager.default.removeItem(at: pidFile)
 
-            process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = Self.daemonArguments(config: configURL.path, owner: getpid())
-            try process.run()
-            let deadline = Date().addingTimeInterval(10)
-            while !Self.accepts(port: port), Date() < deadline { usleep(20_000) }
+                let daemon = Process()
+                daemon.executableURL = URL(fileURLWithPath: "/bin/sh")
+                daemon.arguments = Self.daemonArguments(config: configURL.path, owner: getpid())
+                try daemon.run()
+                if try Self.listening(daemon, pidFile: pidFile) {
+                    port = candidate
+                    process = daemon
+                    return
+                }
+            }
+            throw TestSSHDError.noFreePort
+        }
+
+        static func listening(_ daemon: Process, pidFile: URL) throws -> Bool {
+            let deadline = Date().addingTimeInterval(60)
+            while daemon.isRunning {
+                if let text = try? String(contentsOf: pidFile, encoding: .utf8),
+                    let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), kill(pid, 0) == 0
+                {
+                    return true
+                }
+                if Date() > deadline {
+                    daemon.terminate()
+                    throw TestSSHDError.notListening
+                }
+                usleep(20_000)
+            }
+            return false
         }
 
         static func accepts(port: Int) -> Bool {
@@ -165,6 +196,20 @@
             await connection.disconnect()
         }
 
+        @Test func startsOnAnotherPortWhenThePickedOneIsTaken() async throws {
+            let holder = try TestSSHD()
+            defer { holder.stop() }
+            var picks = [holder.port]
+            let sshd = try TestSSHD(pickPort: { picks.popLast() ?? TestSSHD.freePort() })
+            defer { sshd.stop() }
+            #expect(sshd.port != holder.port)
+            let connection = makeConnection(sshd)
+            try await connection.connect()
+            let output = try await connection.exec("echo hello")
+            #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "hello")
+            await connection.disconnect()
+        }
+
         @Test func fallsBackToAlternateHostname() async throws {
             let sshd = try TestSSHD()
             defer { sshd.stop() }
@@ -223,7 +268,7 @@
             #expect(try store.entries().count == 2)
         }
 
-        @Test func shellChannelEchoesInput() async throws {
+        @Test(.timeLimit(.minutes(1))) func shellChannelEchoesInput() async throws {
             let sshd = try TestSSHD()
             defer { sshd.stop() }
             let connection = makeConnection(sshd)
@@ -233,11 +278,9 @@
             try await shell.write(Data("echo pocketshell-$((20+3))\n".utf8))
 
             var collected = Data()
-            let deadline = Date().addingTimeInterval(5)
             for await chunk in shell.output {
                 collected.append(chunk)
                 if String(data: collected, encoding: .utf8)?.contains("pocketshell-23") == true { break }
-                if Date() > deadline { break }
             }
             #expect(String(data: collected, encoding: .utf8)?.contains("pocketshell-23") == true)
             await connection.disconnect()
@@ -392,33 +435,35 @@
             defer { sshd.stop() }
             let config = sshd.dir.appendingPathComponent("orphan_config")
             let pidFile = sshd.dir.appendingPathComponent("orphan.pid")
-            let body = """
-                Port \(sshd.port + 1)
-                ListenAddress 127.0.0.1
-                HostKey \(sshd.dir.appendingPathComponent("host_ed25519").path)
-                PidFile \(pidFile.path)
-                UsePAM no
-                LogLevel QUIET
-                """
-            try body.write(to: config, atomically: true, encoding: .utf8)
-
-            var owner: pid_t = 0
-            let argv = ["/bin/sh", "-c", "/bin/sh -c \"$DAEMON_SCRIPT\" sh '\(config.path)' $$ & wait"]
             let envp = ["DAEMON_SCRIPT=\(TestSSHD.daemonScript)", "PATH=/usr/bin:/bin:/usr/sbin"]
+            let argv = ["/bin/sh", "-c", "/bin/sh -c \"$DAEMON_SCRIPT\" sh '\(config.path)' $$ & wait"]
             let cArgv = argv.map { strdup($0) } + [nil]
             let cEnvp = envp.map { strdup($0) } + [nil]
             defer { (cArgv + cEnvp).forEach { free($0) } }
-            #expect(posix_spawn(&owner, "/bin/sh", nil, nil, cArgv, cEnvp) == 0)
 
+            var owner: pid_t = 0
             var daemon: pid_t = 0
-            for _ in 0..<50 {
-                if let text = try? String(contentsOf: pidFile, encoding: .utf8),
-                    let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
-                {
-                    daemon = pid
-                    break
+            let deadline = Date().addingTimeInterval(60)
+            while daemon == 0, Date() < deadline {
+                let body = """
+                    Port \(TestSSHD.freePort())
+                    ListenAddress 127.0.0.1
+                    HostKey \(sshd.dir.appendingPathComponent("host_ed25519").path)
+                    PidFile \(pidFile.path)
+                    UsePAM no
+                    LogLevel QUIET
+                    """
+                try body.write(to: config, atomically: true, encoding: .utf8)
+                #expect(posix_spawn(&owner, "/bin/sh", nil, nil, cArgv, cEnvp) == 0)
+                while waitpid(owner, nil, WNOHANG) == 0, Date() < deadline {
+                    if let text = try? String(contentsOf: pidFile, encoding: .utf8),
+                        let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    {
+                        daemon = pid
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(100))
                 }
-                try await Task.sleep(for: .milliseconds(100))
             }
             #expect(daemon > 0)
             #expect(kill(daemon, 0) == 0)
@@ -427,7 +472,7 @@
             defer { waitpid(owner, nil, 0) }
 
             var gone = false
-            for _ in 0..<50 {
+            for _ in 0..<300 {
                 if kill(daemon, 0) != 0 {
                     gone = true
                     break
@@ -491,7 +536,7 @@
             await connection.disconnect()
         }
 
-        @Test func shellChannelGetsUTF8Locale() async throws {
+        @Test(.timeLimit(.minutes(1))) func shellChannelGetsUTF8Locale() async throws {
             let sshd = try TestSSHD()
             defer { sshd.stop() }
             let connection = makeConnection(sshd)
@@ -499,11 +544,9 @@
             let shell = try await connection.openShell(cols: 80, rows: 24)
             try await shell.write(Data("printenv LANG\n".utf8))
             var collected = Data()
-            let deadline = Date().addingTimeInterval(5)
             for await chunk in shell.output {
                 collected.append(chunk)
                 if String(data: collected, encoding: .utf8)?.contains("en_US.UTF-8") == true { break }
-                if Date() > deadline { break }
             }
             #expect(String(data: collected, encoding: .utf8)?.contains("en_US.UTF-8") == true)
             await connection.disconnect()

@@ -37,11 +37,19 @@
             )
             try await connection.connect()
 
-            let forward = try await connection.forwardPort(
-                localPort: TestSSHD.freePort(),
-                remoteHost: "127.0.0.1",
-                remotePort: sshd.port
-            )
+            var bound: PortForwardHandle?
+            for _ in 0..<20 where bound == nil {
+                do {
+                    bound = try await connection.forwardPort(
+                        localPort: TestSSHD.freePort(),
+                        remoteHost: "127.0.0.1",
+                        remotePort: sshd.port
+                    )
+                } catch let error as IOError where error.errnoCode == EADDRINUSE {
+                    continue
+                }
+            }
+            let forward = try #require(bound)
             #expect(forward.localPort > 0)
 
             let group = MultiThreadedEventLoopGroup.singleton

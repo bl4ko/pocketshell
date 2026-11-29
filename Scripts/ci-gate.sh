@@ -8,7 +8,49 @@ max_load=${PS_GATE_MAX_LOAD:-20}
 min_free=${PS_GATE_MIN_FREE:-10}
 max_wait=${PS_GATE_MAX_WAIT:-1800}
 skip=${PS_GATE_TEST_SKIP:-}
+deadline=${PS_GATE_DEADLINE:-5100}
+lock=$build/ci-gate.pgid
+group=$(ps -o pgid= -p $$ | tr -d ' ')
 started=$(date +%s)
+
+gate_group() {
+    case $(ps -o command= -p "$1" 2>/dev/null) in
+        *ci-gate.sh*) return 0 ;;
+        "") pgrep -g "$1" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+take_over() {
+    old=$(cat "$lock" 2>/dev/null) || return 0
+    [ -n "$old" ] && [ "$old" != "$group" ] && gate_group "$old" || return 0
+    echo "gate: stopping the earlier run (process group $old)"
+    kill -TERM -"$old" 2>/dev/null || true
+    n=0
+    while pgrep -g "$old" >/dev/null 2>&1 && [ "$n" -lt 10 ]; do
+        sleep 1
+        n=$((n + 1))
+    done
+    kill -KILL -"$old" 2>/dev/null || true
+}
+
+release() {
+    [ "$(cat "$lock" 2>/dev/null)" != "$group" ] || rm -f "$lock"
+    kill "${watchdog:-}" 2>/dev/null || true
+}
+
+mkdir -p "$build"
+take_over
+[ "${1:-}" != stop ] || exit 0
+echo "$group" > "$lock"
+trap release EXIT
+trap 'echo "error: gate stopped by a newer run or its deadline" >&2; exit 143' TERM
+(
+    end=$((started + deadline))
+    while [ "$(date +%s)" -lt "$end" ]; do sleep 10; done
+    kill -TERM -"$group"
+) </dev/null >/dev/null 2>&1 &
+watchdog=$!
 
 fail() {
     echo "error: $*" >&2
@@ -39,7 +81,6 @@ calm() {
 for tool in swift zig xcodegen xcodebuild; do
     command -v "$tool" >/dev/null || unavailable "$tool not found"
 done
-mkdir -p "$build"
 
 step "swift format lint"
 find . \( -name .build -o -name DerivedData -o -name .swiftpm -o -name node_modules -o -name '*.xcodeproj' \) -prune \

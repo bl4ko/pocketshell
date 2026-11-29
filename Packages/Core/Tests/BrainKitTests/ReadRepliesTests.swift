@@ -161,11 +161,13 @@ private let longAnswer = """
 @Test func aLongReplyIsSummarizedByTheModelAndAYesReadsItAllForSpeech() async throws {
     let summary = "Api: the migration runner now gives each test its own schema. Want the full answer?"
     let rig = try await ReplyRig(
-        ScriptedModel(try sendScript() + [.success([.text(summary), .finished("stop")])]))
+        ScriptedModel(
+            try sendScript() + [.success([.text(summary), .finished("stop")])], delay: .milliseconds(20)))
     rig.transcript = try claudeTranscript(prompt: sentText, answer: longAnswer)
     await rig.send("tell claude to run the migration tests again")
     try rig.finishAPI()
-    #expect(await eventually { rig.model.requests.count == 3 && rig.mouth.streamed.hasSuffix(summary) })
+    #expect(await eventually { rig.model.requests.count == 3 && rig.mouth.finishes == 3 })
+    #expect(rig.mouth.streamed.hasSuffix(summary))
     #expect(rig.mouth.spoken.isEmpty)
     let note = try #require(rig.model.requests.last?.last?.content)
     #expect(note.hasPrefix("[app: Claude in api finished the prompt you sent, «\(sentText)»"))

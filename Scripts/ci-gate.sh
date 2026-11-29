@@ -34,6 +34,20 @@ take_over() {
     kill -KILL -"$old" 2>/dev/null || true
 }
 
+orphan_shells() {
+    ps -U "$(id -u)" -o pid=,ppid=,command= | awk '$2 == 1 && $3 == "-zsh" && NF == 3 {print $1}'
+}
+
+hang_up_orphan_shells() {
+    shells=$(orphan_shells)
+    [ -n "$shells" ] || return 0
+    echo "gate: hanging up orphan login shells:" $shells
+    kill -HUP $shells 2>/dev/null || true
+    sleep 2
+    shells=$(orphan_shells)
+    [ -z "$shells" ] || kill -KILL $shells 2>/dev/null || true
+}
+
 release() {
     [ "$(cat "$lock" 2>/dev/null)" != "$group" ] || rm -f "$lock"
     kill "${watchdog:-}" 2>/dev/null || true
@@ -41,6 +55,7 @@ release() {
 
 mkdir -p "$build"
 take_over
+hang_up_orphan_shells
 [ "${1:-}" != stop ] || exit 0
 echo "$group" > "$lock"
 trap release EXIT

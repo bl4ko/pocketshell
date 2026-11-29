@@ -1,7 +1,5 @@
 import CoreGraphics
 
-/// The space-bar trackpad: one arrow per small movement near the anchor, and a held arrow whose rate grows
-/// with the distance from the anchor. A retreat ends the hold and re-anchors at the finger.
 struct TrackpadJoystick {
     static let horizontalStep: CGFloat = 5
     static let verticalStep: CGFloat = 2

@@ -329,7 +329,6 @@ UDID=${PICK%% *}
 [ "${PICK#* }" = "$SIM" ] || echo "PS_TEST_SIM not available, using: ${PICK#* }"
 DEST="id=$UDID"
 xcrun simctl boot "$UDID" 2>/dev/null || true
-# Extra keyboards for the IME test; SpringBoard only reads the list at launch.
 xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array \
     "en_US@sw=QWERTY;hw=Automatic" "ja_JP-Romaji@sw=Japanese-Romaji;hw=Automatic" \
     "ko_KR@sw=Korean 2-set;hw=Automatic" 2>/dev/null || true

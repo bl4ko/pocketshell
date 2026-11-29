@@ -1,6 +1,5 @@
 import Models
 
-/// A held touch acts as a joystick. Returning to the press point stops key repeat.
 enum CursorGesture {
     struct Movement: Equatable {
         let action: ToolbarKey.Action
@@ -19,8 +18,6 @@ enum CursorGesture {
         }
     }
 
-    /// Send one key on a drag, then pause before repeating. Direction changes and
-    /// crossing the dead zone cannot produce a burst of immediate keys.
     struct RepeatGate {
         private var action: ToolbarKey.Action?
         private var nextKeyAt = -Double.infinity

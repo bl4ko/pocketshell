@@ -11,9 +11,6 @@ public struct RecentDirectory: Identifiable, Hashable, Sendable {
 }
 
 public enum AgentHistory {
-    /// Claude Code names its project folders after an escaped path, which cannot be
-    /// unescaped reliably (a directory may itself contain a dash), so the real path
-    /// is read back out of the newest transcript in each folder.
     public static func recentDirectoriesCommand(limit: Int = 8) -> String {
         "for d in $(ls -1dt \"$HOME\"/.claude/projects/*/ 2>/dev/null | head -\(limit)); do"
             + " f=$(ls -1t \"$d\"*.jsonl 2>/dev/null | head -1);"

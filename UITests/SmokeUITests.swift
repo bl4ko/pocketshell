@@ -253,7 +253,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         sleep(1)
         XCTAssertGreaterThan(keyboard.frame.height, 200, "the software keyboard is not on screen")
-        // The slid terminal's accessibility frame still covers the strip, so only a real touch can tell.
         second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertEqual(
             XCTWaiter.wait(
@@ -453,7 +452,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(arrows.waitForExistence(timeout: 10))
         app.buttons["shortcuts.close"].tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        // The fixture keeps redrawing the same prompt. Manual close must last.
         sleep(2)
         XCTAssertFalse(arrows.exists)
         app.buttons["terminal.enter"].tap()
@@ -840,7 +838,6 @@ final class SmokeUITests: XCTestCase {
         terminal.tap()
         let path = "/tmp/psh-cursor-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: path) }
-        // Record the whole gesture and the quiet period after release, not just its first key.
         terminal.typeText(
             "stty -icanon -echo; /usr/bin/perl -e '$SIG{ALRM}=sub{exit}; alarm 8; "
                 + "open my $f, \">\", \"\(path)\"; while (sysread STDIN, my $b, 256) { print $f $b; }'; stty sane\n")
@@ -1179,15 +1176,11 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.descendants(matching: .any)["terminal.view"].firstMatch
         XCTAssertTrue(terminal.waitForExistence(timeout: 5))
         sleep(2)
-        // The view centre sits on the pane corner, so a centre tap can make any pane
-        // active; tap inside the top-left pane, where the parked caret is checked.
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
         sleep(2)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a pane tap raised the keyboard and slid the caret off screen")
 
         for frame in 0..<40 {
-            // Local input used to bypass display coalescing, exposing tmux's
-            // cursor hide and one partial repaint per split before the final park.
             app.buttons["esc"].firstMatch.tap()
             let capture = XCUIScreen.main.screenshot()
             if !caretVisible(capture.image, terminal: terminal.frame) {
@@ -1511,8 +1504,6 @@ final class SmokeUITests: XCTestCase {
         let diffItem = app.buttons["menu-diff"].firstMatch
         XCTAssertTrue(diffItem.waitForExistence(timeout: 5))
         diffItem.tap()
-        // The login directory is the developer's home: either a clean tree, a
-        // real diff, or "not a git repository" — all of them mean the sheet ran.
         XCTAssertTrue(app.buttons["diff.reload"].waitForExistence(timeout: 15))
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(app.buttons["terminal.voice"].waitForExistence(timeout: 10))
@@ -1563,8 +1554,6 @@ final class SmokeUITests: XCTestCase {
         field.tap()
         field.typeText("echo composed-ok")
 
-        // The draft belongs to the session, not to the screen: leaving and coming back
-        // must not lose a half-written prompt.
         app.navigationBars.buttons.firstMatch.tap()
         openHost("localbox")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -1600,7 +1589,6 @@ final class SmokeUITests: XCTestCase {
         app.buttons["composer.close"].tap()
     }
 
-    // A vertical-axis SwiftUI TextField surfaces as a text view, not a text field.
     @discardableResult
     private func openComposer() -> XCUIElement {
         let voice = app.buttons["terminal.voice"]
@@ -1985,12 +1973,8 @@ final class SmokeUITests: XCTestCase {
         }
         keyboardButton.tap()
         guard app.keyboards.element.waitForExistence(timeout: 5) else {
-            // The simulator hides it whenever a hardware keyboard is attached, and
-            // xcodebuild-driven runs usually have one.
             throw XCTSkip("no software keyboard on this simulator")
         }
-        // Japanese Romaji, not Korean: iOS composes kana through marked text, while the
-        // Korean keyboard hands over finished jamo that the terminal assembles itself.
         let globe = app.buttons["Next keyboard"]
         for _ in 0..<3 where globe.exists && !app.otherElements["terminal.composition"].exists {
             globe.tap()
@@ -2000,8 +1984,6 @@ final class SmokeUITests: XCTestCase {
             throw XCTSkip("no Japanese keyboard on this simulator")
         }
 
-        // Marked text never reaches the host and the renderer does not draw it, so this
-        // overlay is the only thing a CJK user sees while composing.
         app.keys["n"].tap()
         app.keys["i"].tap()
         let composition = app.otherElements["terminal.composition"]
@@ -2010,7 +1992,6 @@ final class SmokeUITests: XCTestCase {
                 "Japanese IME did not compose here: \(composition.value as? String ?? "no overlay")")
         }
 
-        // Enter commits: the bytes go to the shell and the overlay clears.
         app.keys["return"].firstMatch.tap()
         let cleared = NSPredicate(format: "value == '' OR exists == false")
         expectation(for: cleared, evaluatedWith: composition)
@@ -2460,10 +2441,6 @@ final class SmokeUITests: XCTestCase {
         return false
     }
 
-    /// Opens a saved host and lands in a terminal.
-    ///
-    /// A host that already has tmux or Herdr sessions shows the session picker first, so a
-    /// test that wants a shell has to say so; on a host with no sessions it never appears.
     func testTerminalClipboardButtonPastesTextAndImages() throws {
         guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
             throw XCTSkip("PS_TEST_PORT not set; clipboard paste test skipped")
@@ -2662,7 +2639,6 @@ final class SmokeUITests: XCTestCase {
         dismissSessionPicker()
     }
 
-    // Reading another app's paste blocks on the system "Allow Paste" prompt.
     private func readPasteboardAllowingPaste() -> String {
         nonisolated(unsafe) var text = ""
         let read = expectation(description: "pasteboard read")

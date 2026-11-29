@@ -126,8 +126,6 @@ public actor SSHConnection {
         return channel
     }
 
-    /// Opens a direct-tcpip channel on `parent` and runs a nested SSH client over it,
-    /// so the target is reached without exposing a local listening socket.
     private func jump(through parent: Channel, to host: HostConfig, key: DeviceKeyMaterial) async throws -> Channel {
         var lastError: Error = SSHError.notConnected
         for hostname in host.hostnames {

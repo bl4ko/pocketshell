@@ -12,7 +12,6 @@ public struct CaretPlacement: Equatable, Sendable {
     }
 }
 
-/// Slides an unresized terminal only as far as its parked caret needs, and holds while the caret stays visible.
 public struct KeyboardSlide: Equatable {
     public static let rowsBelow: CGFloat = 3
     public static let rowsAbove: CGFloat = 1

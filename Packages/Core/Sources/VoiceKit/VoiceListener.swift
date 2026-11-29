@@ -233,7 +233,6 @@
             }
         }
 
-        // Callbacks formed on the main actor trap when audio or speech threads call them.
         nonisolated private static func speechAuthorized() async -> Bool {
             await withCheckedContinuation { continuation in
                 SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }

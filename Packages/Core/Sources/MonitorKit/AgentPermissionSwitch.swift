@@ -114,9 +114,6 @@ public enum AgentPermissionSwitch {
         }
     }
 
-    /// Finds the shallowest Claude or Codex process below the pid printed by
-    /// `rootCommand`; without one, below the sshd process serving this
-    /// connection, which is also the parent of a plain shell tab.
     public static func probeCommand(rootCommand: String?) -> String {
         "sh -c \(shellQuote(probeScript)) sh \(shellQuote(rootCommand ?? ""))"
     }

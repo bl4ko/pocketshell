@@ -46,7 +46,6 @@ def call(method, path, body=None):
 apps = call("GET", f"/apps?filter[bundleId]={BUNDLE_ID}")["data"]
 app_id = apps[0]["id"]
 
-# The iOS and Catalyst uploads are two separate builds of the same version.
 cleared = set()
 for attempt in range(60):
     builds = call(

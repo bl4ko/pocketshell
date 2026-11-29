@@ -113,8 +113,6 @@
             }
         }
 
-        // MARK: - Font and theme
-
         var metrics: CellMetrics? { renderer?.metrics }
 
         private var displayScale: CGFloat {
@@ -175,8 +173,6 @@
         var themeForeground: UIColor { UIColor(red: palette.foreground) }
         var themeBackground: UIColor { UIColor(red: palette.background) }
 
-        // MARK: - Layout
-
         override func layoutSubviews() {
             super.layoutSubviews()
             let scale = displayScale
@@ -229,8 +225,6 @@
             }
             return true
         }
-
-        // MARK: - Terminal state
 
         var terminalCols: Int { terminal.cols }
         var terminalRows: Int { terminal.rows }
@@ -316,8 +310,6 @@
         }
 
         var lineHeight: CGFloat { metrics?.pointHeight ?? font.lineHeight }
-
-        // MARK: - Rendering
 
         func setNeedsRender() {
             renderPending = true
@@ -447,8 +439,6 @@
                 x: CGFloat(cursor.col) * metrics.pointWidth, y: CGFloat(cursor.row) * metrics.pointHeight,
                 width: metrics.pointWidth, height: metrics.pointHeight)
         }
-
-        // MARK: - Selection
 
         var selectionActive: Bool { terminal.hasSelection }
         var selectionHandleDragActive: Bool { handleGrab != nil }
@@ -587,8 +577,6 @@
             clearSelection()
         }
 
-        // MARK: - Find
-
         func find(_ term: String, forward: Bool) -> Bool {
             let needle = term.lowercased().map { String($0) }
             guard !needle.isEmpty else { return false }
@@ -665,8 +653,6 @@
             clearSelection()
         }
 
-        // MARK: - Responder
-
         override var canBecomeFirstResponder: Bool { true }
 
         override func becomeFirstResponder() -> Bool {
@@ -699,8 +685,6 @@
                 return abs(cell(at: point).row - (caretPaint?.row ?? cursorViewportRow())) <= 2
             #endif
         }
-
-        // MARK: - Clipboard
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             switch action {
@@ -740,8 +724,6 @@
             }
             onSend?(data)
         }
-
-        // MARK: - Hardware keyboard
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
             guard document.markedRange == nil else {

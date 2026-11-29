@@ -67,7 +67,6 @@
             if live { schedulePromptCheck() }
         }
 
-        // Layer-level, not view-level: hiding the view would resign first responder.
         private func suspendRendering(_ suspended: Bool) {
             guard let view, view.layer.isHidden != suspended else { return }
             view.setRenderingSuspended(suspended)
@@ -92,7 +91,6 @@
         private func schedulePromptCheck() {
             #if !targetEnvironment(macCatalyst)
                 guard gate.isLive, promptTask == nil else { return }
-                // Coalesce repaint chunks and inspect only the screen, not scrollback.
                 promptTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(150))
                     guard !Task.isCancelled, let self else { return }
@@ -155,7 +153,6 @@
             }
         }
 
-        /// Sends a prompt composed outside the terminal into the live session.
         public func sendComposed(_ text: String, clearing clear: [UInt8] = []) {
             let payload = ComposerMessage.payload(
                 text,

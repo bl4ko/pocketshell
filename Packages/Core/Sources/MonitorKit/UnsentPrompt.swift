@@ -1,6 +1,5 @@
 import Foundation
 
-/// Text an agent holds in its input box but has not submitted yet, read from the screen.
 public struct UnsentPrompt: Equatable, Sendable {
     public enum Agent: String, Sendable {
         case claude
@@ -10,7 +9,6 @@ public struct UnsentPrompt: Equatable, Sendable {
     public var agent: Agent
     public var text: String
     public var rows: Int
-    /// False when the box shows tokens like `[Pasted text #1 +14 lines]` that stand for text not on screen.
     public var isComplete: Bool
 
     public init(agent: Agent, text: String, rows: Int, isComplete: Bool = true) {
@@ -22,7 +20,6 @@ public struct UnsentPrompt: Equatable, Sendable {
 
     public var isEmpty: Bool { text.isEmpty && isComplete }
 
-    /// Ctrl+K/Ctrl+U pairs: they empty the box from any cursor position without interrupting a busy agent.
     public var clearSequence: [UInt8] {
         Self.clearSequence(rows: rows)
     }
@@ -36,7 +33,6 @@ public struct UnsentPrompt: Equatable, Sendable {
         return readClaude(lines) ?? readCodex(lines, columns: columns)
     }
 
-    /// Faint text is blanked: agents draw placeholders and suggestions faint.
     public static func plainLines(ansi: String, hidingFaint: Bool = true) -> [String] {
         var lines: [String] = []
         var line = String.UnicodeScalarView()
@@ -195,7 +191,6 @@ public struct UnsentPrompt: Equatable, Sendable {
     }
 }
 
-/// What the composer starts with when it opens over an agent tab.
 public struct ComposerPrefill: Equatable, Sendable {
     public var draft: String
     public var replacesBox: Bool

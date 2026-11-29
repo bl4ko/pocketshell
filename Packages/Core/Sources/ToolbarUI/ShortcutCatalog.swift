@@ -112,8 +112,6 @@ public enum ShortcutCatalog {
         }
     }
 
-    // Herdr's default prefix bindings. Keep this category available for shells
-    // where Herdr was started manually as well as PocketShell's Herdr attaches.
     private static func herdr(_ prefix: String) -> [ShortcutChip] {
         let actions = [
             ("w", "spaces"), ("g", "go to"), ("b", "sidebar"), ("?", "help"),

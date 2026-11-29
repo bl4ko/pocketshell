@@ -231,7 +231,6 @@ final class SessionMonitor: ObservableObject {
         }
         lastHerdrStatus = StatusCarryOver.pruned(
             lastHerdrStatus, observed: herdrKeys, unobservedPrefixes: unobservedPrefixes)
-        // An empty capture classifies as idle, so a failed exec would fake busy -> idle.
         let transitions = complete ? tracker.update(samples) : []
         for transition in transitions where transition.status == .idle {
             unseenFinished.insert(transition.key)
@@ -390,9 +389,6 @@ final class SessionMonitor: ObservableObject {
     }
 
     private func syncWorkspace(for host: HostConfig, using connection: any MonitorConnection) async {
-        // The e2e sshd points at a real user home: a test app syncing its
-        // throwaway tabs into ~/.config/pocketshell/workspace.json pollutes
-        // every device attached to that host.
         guard ProcessInfo.processInfo.environment["PS_UI_TEST"] != "1" else { return }
         let hostID = host.id.uuidString
         let output = (try? await connection.exec(WorkspaceSync.readCommand)) ?? ""

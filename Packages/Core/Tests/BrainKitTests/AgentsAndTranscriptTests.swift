@@ -162,8 +162,41 @@ import Testing
     }
 
     private func tearDown(home: URL, environment: [String: String]) async {
+        let children =
+            (try? await run("pgrep -P \"$(tmux display-message -p '#{pid}')\"", environment: environment)) ?? ""
         _ = try? await run("tmux kill-server; pkill -f '\(home.path)/bin/'; true", environment: environment)
+        let leaked = await survivors(of: children.split(separator: "\n").compactMap { pid_t($0) }, within: .seconds(10))
+        #expect(leaked.isEmpty, "tmux server children outlived kill-server: \(leaked)")
         try? FileManager.default.removeItem(at: home)
+    }
+
+    private func survivors(of pids: [pid_t], within grace: Duration) async -> [pid_t] {
+        let deadline = ContinuousClock.now + grace
+        var left = pids.filter { kill($0, 0) == 0 }
+        while !left.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+            left = left.filter { kill($0, 0) == 0 }
+        }
+        for pid in left { kill(pid, SIGKILL) }
+        return left
+    }
+
+    @Test func aProcessThatSurvivesTeardownIsReportedAndKilled() async throws {
+        let stubborn = Process()
+        stubborn.executableURL = URL(fileURLWithPath: "/bin/sh")
+        stubborn.arguments = ["-c", "trap '' HUP; exec sleep 60"]
+        try stubborn.run()
+        let quitting = Process()
+        quitting.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        quitting.arguments = ["60"]
+        try quitting.run()
+        try await Task.sleep(for: .milliseconds(100))
+        kill(stubborn.processIdentifier, SIGHUP)
+        kill(quitting.processIdentifier, SIGHUP)
+        let left = await survivors(of: [stubborn.processIdentifier, quitting.processIdentifier], within: .seconds(1))
+        #expect(left == [stubborn.processIdentifier])
+        while stubborn.isRunning || quitting.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(stubborn.terminationReason == .uncaughtSignal && stubborn.terminationStatus == SIGKILL)
     }
 
     private func listAndReadAgents(home: URL, environment: [String: String]) async throws {
@@ -183,7 +216,8 @@ import Testing
         _ = try await run(
             "tmux new-session -d -s brainwork -n api -c '\(project.path)' '\(fake.path)/claude --resume x'"
                 + " && tmux set-option -t brainwork automatic-rename off"
-                + " && tmux new-window -t brainwork -n shell"
+                + " && tmux set-option -g default-shell /bin/sh"
+                + " && tmux new-window -t brainwork -n shell 'sleep 600'"
                 + " && tmux new-session -d -t brainwork -s brainwork-psh-0a1b2c3d",
             environment: environment)
         try await Task.sleep(for: .milliseconds(600))

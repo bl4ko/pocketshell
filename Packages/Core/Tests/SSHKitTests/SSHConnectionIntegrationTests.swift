@@ -130,6 +130,8 @@
 
         func stop() {
             process.terminate()
+            let deadline = Date().addingTimeInterval(10)
+            while Self.accepts(port: port), Date() < deadline { usleep(20_000) }
             try? FileManager.default.removeItem(at: dir)
         }
     }
@@ -570,27 +572,27 @@
             #expect(await !connection.isConnected)
         }
 
-        @Test func runBoundedTimesOutHangingBodyAndDisconnects() async throws {
+        @Test(.timeLimit(.minutes(1)))
+        func runBoundedTimesOutHangingBodyAndDisconnects() async throws {
             let sshd = try TestSSHD()
             defer { sshd.stop() }
             let connection = makeConnection(sshd)
-            let clock = ContinuousClock()
-            let start = clock.now
+            let release = Gate()
             await #expect(throws: DeadlineExceeded.self) {
                 try await connection.runBounded(timeout: 0.5) { _ -> Int in
-                    await Task.detached { try? await Task.sleep(for: .seconds(5)) }.value
+                    await Task.detached { await release.wait() }.value
                     return 1
                 }
             }
-            #expect(clock.now - start < .seconds(4))
             #expect(await !connection.isConnected)
+            release.open()
         }
 
         @Test func runBoundedPropagatesConnectFailure() async throws {
             let sshd = try TestSSHD()
             let host = sshd.hostConfig()
             sshd.stop()
-            try await Task.sleep(for: .milliseconds(300))
+            #expect(!TestSSHD.accepts(port: host.port))
             let connection = SSHConnection(
                 host: host,
                 key: sshd.clientKeyMaterial,

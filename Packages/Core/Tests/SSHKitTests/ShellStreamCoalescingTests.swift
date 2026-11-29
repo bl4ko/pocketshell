@@ -1,10 +1,14 @@
-#if os(macOS)
-    import Foundation
-    import SSHKit
-    import Testing
+import Foundation
+import NIOCore
+import NIOEmbedded
+import NIOSSH
+import Testing
 
+@testable import SSHKit
+
+#if os(macOS)
     @Suite(.serialized) struct ShellStreamCoalescingTests {
-        @Test func coalescesBulkOutputIntoLargeChunks() async throws {
+        @Test func bulkShellOutputArrivesWhole() async throws {
             let sshd = try TestSSHD()
             defer { sshd.stop() }
             let file = FileManager.default.temporaryDirectory
@@ -28,8 +32,46 @@
                 chunks += 1
             }
             #expect(total > 8_000_000)
-            #expect(total / chunks > 4096, "avg chunk \(total / chunks)B across \(chunks) chunks")
+            #expect(chunks > 0)
             await connection.disconnect()
         }
     }
 #endif
+
+@Suite struct ShellDataHandlerTests {
+    private func channel() throws -> (EmbeddedChannel, AsyncStream<Data>) {
+        var continuation: AsyncStream<Data>.Continuation!
+        let output = AsyncStream<Data> { continuation = $0 }
+        let channel = EmbeddedChannel()
+        try channel.pipeline.syncOperations.addHandler(ShellDataHandler(continuation: continuation))
+        return (channel, output)
+    }
+
+    private func read(_ text: String, into channel: EmbeddedChannel) throws {
+        let buffer = channel.allocator.buffer(string: text)
+        channel.pipeline.fireChannelRead(SSHChannelData(type: .channel, data: .byteBuffer(buffer)))
+    }
+
+    @Test func readsUntilReadCompleteArriveAsOneChunk() async throws {
+        let (channel, output) = try channel()
+        for part in ["one ", "two ", "three"] { try read(part, into: channel) }
+        channel.pipeline.fireChannelReadComplete()
+        try read("four", into: channel)
+        channel.pipeline.fireChannelReadComplete()
+        channel.pipeline.fireChannelReadComplete()
+        _ = try channel.finish()
+        var chunks: [String] = []
+        for await chunk in output { chunks.append(String(decoding: chunk, as: UTF8.self)) }
+        #expect(chunks == ["one two three", "four"])
+    }
+
+    @Test func inactiveFlushesPendingBytesAndEndsTheStream() async throws {
+        let (channel, output) = try channel()
+        try read("tail", into: channel)
+        channel.pipeline.fireChannelInactive()
+        var chunks: [String] = []
+        for await chunk in output { chunks.append(String(decoding: chunk, as: UTF8.self)) }
+        #expect(chunks == ["tail"])
+        _ = try? channel.finish()
+    }
+}

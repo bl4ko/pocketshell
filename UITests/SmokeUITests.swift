@@ -2030,16 +2030,13 @@ final class SmokeUITests: XCTestCase {
 
         let mouth = app.descendants(matching: .any)["settings.speech.mouth"]
         let ears = app.descendants(matching: .any)["settings.speech.ears"]
-        let saveAudio = app.switches["settings.benchmark.saveAudio"]
-        for _ in 0..<4 where !(saveAudio.exists && saveAudio.isHittable) {
+        let sonioxKey = app.descendants(matching: .any)["settings.speech.sonioxKey"]
+        for _ in 0..<4 where !(sonioxKey.exists && sonioxKey.isHittable) {
             app.swipeUp()
         }
-        XCTAssertTrue(mouth.waitForExistence(timeout: 5))
+        XCTAssertTrue(sonioxKey.waitForExistence(timeout: 5))
+        XCTAssertTrue(mouth.exists)
         XCTAssertTrue(ears.exists)
-        XCTAssertTrue(app.descendants(matching: .any)["settings.speech.sonioxKey"].exists)
-        XCTAssertTrue(saveAudio.exists)
-        XCTAssertTrue(app.buttons["settings.benchmark.exportTimings"].exists)
-        XCTAssertTrue(app.buttons["settings.benchmark.exportAudio"].exists)
 
         choose("Soniox", in: mouth)
         XCTAssertTrue(waitForSetting(mouth, showing: "Soniox"))
@@ -2053,6 +2050,14 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(waitForSetting(ears, showing: "Soniox"))
         choose("On device", in: ears)
         XCTAssertTrue(waitForSetting(ears, showing: "On device"))
+
+        let exportAudio = app.buttons["settings.benchmark.exportAudio"]
+        for _ in 0..<4 where !(exportAudio.exists && exportAudio.isHittable) {
+            app.swipeUp()
+        }
+        XCTAssertTrue(exportAudio.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["settings.benchmark.saveAudio"].exists)
+        XCTAssertTrue(app.buttons["settings.benchmark.exportTimings"].exists)
     }
 
     func testSettingsBrainModelListsAndChecksModels() throws {

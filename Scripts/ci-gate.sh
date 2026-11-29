@@ -10,8 +10,30 @@ max_wait=${PS_GATE_MAX_WAIT:-1800}
 skip=${PS_GATE_TEST_SKIP:-}
 deadline=${PS_GATE_DEADLINE:-5100}
 lock=$build/ci-gate.pgid
+log=$build/step.log
 group=$(ps -o pgid= -p $$ | tr -d ' ')
 started=$(date +%s)
+
+summary() {
+    awk -v root="$PWD/" -v max=6 '
+        { gsub("\033\\[[0-9;]*m", "") }
+        /^error: (Build failed|fatalError|SwiftCompile |emit-module )/ { next }
+        /^✘ Test .* recorded an issue/ || /: error: / || /^error: / || /Fatal error/ {
+            while ((i = index($0, root)) > 0) $0 = substr($0, 1, i - 1) substr($0, i + length(root))
+            sub(/^✘ Test /, "✘ ")
+            sub(/ recorded an issue at /, " at ")
+            sub(/ recorded an issue /, " ")
+            if (seen[$0]++) next
+            if (++n <= max) print
+        }
+        END { if (n > max) print "... " n - max " more failure lines in the step log" }
+    ' "$1" | LC_ALL=en_US.UTF-8 cut -c1-160
+}
+
+[ "${1:-}" != summary ] || {
+    summary "$2"
+    exit 0
+}
 
 gate_group() {
     case $(ps -o command= -p "$1" 2>/dev/null) in
@@ -68,8 +90,21 @@ trap 'echo "error: gate stopped by a newer run or its deadline" >&2; exit 143' T
 watchdog=$!
 
 fail() {
+    [ ! -s "$log" ] || summary "$log" >&2
     echo "error: $*" >&2
     exit 1
+}
+
+run() {
+    : > "$log"
+    { "$@" 2>&1; echo $? > "$log.rc"; } | tee -a "$log" \
+        | grep --line-buffered -v -E "^(◇|✔|➜) |^Test (Case|Suite) '.*' (started|passed)|^↳ (Testing Library Version|Target Platform): " || true
+    return "$(cat "$log.rc")"
+}
+
+lint() {
+    find . \( -name .build -o -name DerivedData -o -name .swiftpm -o -name node_modules -o -name '*.xcodeproj' \) -prune \
+        -o -name '*.swift' -print0 | xargs -0 swift format lint --strict --parallel
 }
 
 unavailable() {
@@ -97,16 +132,19 @@ for tool in swift zig xcodegen xcodebuild; do
     command -v "$tool" >/dev/null || unavailable "$tool not found"
 done
 
+step "gate self-test"
+run Scripts/ci-gate-test.sh || fail "Scripts/ci-gate-test.sh"
+
 step "swift format lint"
-find . \( -name .build -o -name DerivedData -o -name .swiftpm -o -name node_modules -o -name '*.xcodeproj' \) -prune \
-    -o -name '*.swift' -print0 | xargs -0 swift format lint --strict --parallel || fail "swift format lint --strict"
+run lint || fail "swift format lint --strict"
 
 calm
 step "libghostty"
 key=$(cat Scripts/build-libghostty.sh Scripts/libghostty-*.patch | shasum -a 256 | cut -c1-16)-$(zig version)
 framework=Packages/Core/Frameworks/GhosttyVt.xcframework
 if [ ! -d "$cache/$key/GhosttyVt.xcframework" ]; then
-    PS_LIBGHOSTTY_BUILD="$cache/work" ZIG_GLOBAL_CACHE_DIR="$cache/zig" Scripts/build-libghostty.sh || fail "libghostty build"
+    run env PS_LIBGHOSTTY_BUILD="$cache/work" ZIG_GLOBAL_CACHE_DIR="$cache/zig" Scripts/build-libghostty.sh \
+        || fail "libghostty build"
     rm -rf "$cache/$key.tmp"
     mkdir -p "$cache/$key.tmp"
     cp -Rp "$framework" "$cache/$key.tmp/"
@@ -121,16 +159,16 @@ fi
 
 calm
 step "swift test"
-swift test --package-path Packages/Core --scratch-path "$build/core" ${skip:+--skip "$skip"} \
+run swift test --package-path Packages/Core --scratch-path "$build/core" ${skip:+--skip "$skip"} \
     || fail "swift test --package-path Packages/Core"
 
 calm
 step "xcodegen"
-xcodegen generate --quiet || fail "xcodegen generate"
+run xcodegen generate --quiet || fail "xcodegen generate"
 for destination in "generic/platform=iOS Simulator" "generic/platform=macOS,variant=Mac Catalyst"; do
     calm
     step "xcodebuild build $destination"
-    xcodebuild build -project pocketshell.xcodeproj -scheme pocketshell -destination "$destination" \
+    run xcodebuild build -project pocketshell.xcodeproj -scheme pocketshell -destination "$destination" \
         -derivedDataPath "$build/dd" -quiet CODE_SIGNING_ALLOWED=NO || fail "xcodebuild build $destination"
 done
 

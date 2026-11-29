@@ -50,11 +50,11 @@ final class SmokeUITests: XCTestCase {
         }
         if name.contains("testHerdrHostChoice") {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
-                #"{"sessions":[{"name":"default","default":true,"running":true}]}"#
+                #"{"sessions":[{"name":"psh-uitest-default","default":true,"running":true}]}"#
         }
         if name.contains("testHerdrSessionSwitch") {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
-                #"{"sessions":[{"name":"pskbdtest","default":false,"running":true}]}"#
+                #"{"sessions":[{"name":"psh-uitest-kbd","default":false,"running":true}]}"#
         }
         if name.contains("testHerdrSelectDrag") || name.contains("testKeyboardKeepsHerdr")
             || name.contains("testZHerdrNative"),
@@ -162,7 +162,7 @@ final class SmokeUITests: XCTestCase {
         let shellMode = app.buttons["Shells & tmux"].firstMatch
         XCTAssertTrue(shellMode.waitForExistence(timeout: 5))
         shellMode.tap()
-        let session = app.buttons["pskbdtest"].firstMatch
+        let session = app.buttons["psh-uitest-kbd"].firstMatch
         XCTAssertTrue(session.waitForExistence(timeout: 10))
         XCTAssertFalse(app.keyboards.element.exists)
         session.tap()

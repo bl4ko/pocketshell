@@ -35,15 +35,26 @@ VOICE_LOGS="$DIR/voice-logs"
 mkdir -p "$VOICE_LOGS"
 herdr_select() { herdr --session "psh-uitest-sel-$$" "$@"; }
 cleanup() {
-    if [ -n "$HERDR_SELECT" ]; then
-        herdr session stop "$HERDR_SELECT" >/dev/null 2>&1 || true
-        herdr session delete "$HERDR_SELECT" >/dev/null 2>&1 || true
+    if command -v herdr >/dev/null; then
+        for s in $HERDR_SELECT psh-uitest-default psh-uitest-kbd; do
+            herdr session stop "$s" >/dev/null 2>&1 || true
+            herdr session delete "$s" >/dev/null 2>&1 || true
+        done
     fi
     kill "${WATCHDOG_PID:-}" 2>/dev/null || true
     kill "${BRAIN_PID:-}" 2>/dev/null || true
     pkill -f "mock-brain.py $BRAIN_PORT" 2>/dev/null || true
     kill "${SSHD_PID:-}" 2>/dev/null || true
-    tmux -S "$TMUX_TMPDIR/tmux-$(id -u)/default" kill-server 2>/dev/null || true
+    sock="$TMUX_TMPDIR/tmux-$(id -u)/default"
+    server=$(tmux -S "$sock" display-message -p '#{pid}' 2>/dev/null || true)
+    kids=$([ -n "$server" ] && pgrep -P "$server" || true)
+    tmux -S "$sock" kill-server 2>/dev/null || true
+    if [ -n "$kids" ]; then
+        sleep 1
+        for p in $kids; do kill -HUP "$p" 2>/dev/null || true; done
+        sleep 1
+        for p in $kids; do kill -KILL "$p" 2>/dev/null || true; done
+    fi
     rm -rf "$DIR"
 }
 trap cleanup EXIT

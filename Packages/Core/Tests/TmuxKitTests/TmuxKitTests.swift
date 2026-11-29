@@ -174,7 +174,7 @@ import Models
 @Test func attachCommandWithWindow() {
     #expect(
         Tmux.attachCommand(session: "claude", windowIndex: 3, clientTag: "ab12cd")
-            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux -u new-session -d -t 'claude' -s 'claude-psh-ab12cd' \\; select-window -t 'claude-psh-ab12cd':3 \\; attach-session -t 'claude-psh-ab12cd' \\; set-option -t 'claude-psh-ab12cd' destroy-unattached on \\; set-option -t 'claude-psh-ab12cd' status off"
+            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux -u if-shell -F '#{@psh-swap}' 'set-option -gF default-shell \"#{@psh-shell}\" ; set-option -gF default-command \"#{@psh-command}\" ; set-option -gu @psh-swap ; set-option -gu @psh-shell ; set-option -gu @psh-command' \\; if-shell -F '#{S:#{?#{||:#{==:#{session_name},claude},#{==:#{session_group},claude}},1,}}' 'set-option -gF @psh-shell '\\''#{default-shell}'\\'' ; set-option -gF @psh-command '\\''#{default-command}'\\'' ; set-option -g @psh-swap 1 ; set-option -g default-shell /bin/sh ; set-option -g default-command true' \\; new-session -d -t 'claude' -s 'claude-psh-ab12cd' \\; if-shell -F '#{@psh-swap}' 'set-option -gF default-shell \"#{@psh-shell}\" ; set-option -gF default-command \"#{@psh-command}\" ; set-option -gu @psh-swap ; set-option -gu @psh-shell ; set-option -gu @psh-command' \\; select-window -t 'claude-psh-ab12cd':3 \\; attach-session -t 'claude-psh-ab12cd' \\; set-option -t 'claude-psh-ab12cd' destroy-unattached on \\; set-option -t 'claude-psh-ab12cd' status off"
     )
 }
 
@@ -204,18 +204,20 @@ import Models
 @Test func attachCommandWithoutWindow() {
     #expect(
         Tmux.attachCommand(session: "claude", windowIndex: nil, clientTag: "ab12cd")
-            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux -u new-session -d -t 'claude' -s 'claude-psh-ab12cd' \\; attach-session -t 'claude-psh-ab12cd' \\; set-option -t 'claude-psh-ab12cd' destroy-unattached on \\; set-option -t 'claude-psh-ab12cd' status off"
+            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux -u if-shell -F '#{@psh-swap}' 'set-option -gF default-shell \"#{@psh-shell}\" ; set-option -gF default-command \"#{@psh-command}\" ; set-option -gu @psh-swap ; set-option -gu @psh-shell ; set-option -gu @psh-command' \\; if-shell -F '#{S:#{?#{||:#{==:#{session_name},claude},#{==:#{session_group},claude}},1,}}' 'set-option -gF @psh-shell '\\''#{default-shell}'\\'' ; set-option -gF @psh-command '\\''#{default-command}'\\'' ; set-option -g @psh-swap 1 ; set-option -g default-shell /bin/sh ; set-option -g default-command true' \\; new-session -d -t 'claude' -s 'claude-psh-ab12cd' \\; if-shell -F '#{@psh-swap}' 'set-option -gF default-shell \"#{@psh-shell}\" ; set-option -gF default-command \"#{@psh-command}\" ; set-option -gu @psh-swap ; set-option -gu @psh-shell ; set-option -gu @psh-command' \\; attach-session -t 'claude-psh-ab12cd' \\; set-option -t 'claude-psh-ab12cd' destroy-unattached on \\; set-option -t 'claude-psh-ab12cd' status off"
     )
 }
 
 @Test func attachCommandTargetsEveryOptionAtTheClone() {
     let parts = Tmux.attachCommand(session: "claude", windowIndex: 3, clientTag: "ab12cd")
         .components(separatedBy: " \\; ")
-    for part in parts where part.contains("set-option") {
+    let cloneOptions = parts.filter { $0.contains("set-option") && !$0.contains("@psh-swap") }
+    #expect(cloneOptions.count == 2)
+    for part in cloneOptions {
         #expect(part.contains("-t 'claude-psh-ab12cd'"))
     }
     let attach = parts.firstIndex { $0.hasPrefix("attach-session") }
-    let firstOption = parts.firstIndex { $0.contains("set-option") }
+    let firstOption = parts.firstIndex { cloneOptions.contains($0) }
     #expect(attach != nil && firstOption != nil && attach! < firstOption!)
 }
 

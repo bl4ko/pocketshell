@@ -85,7 +85,7 @@ public struct ReconnectMachine: Equatable, Sendable {
             delay *= 2
             if delay >= maxDelay { break }
         }
-        if delay > maxDelay { delay = maxDelay }
+        delay = min(delay, maxDelay)
         state = .waitingToReconnect(failures: failures, delay: delay)
         return .scheduleRetry(after: delay)
     }

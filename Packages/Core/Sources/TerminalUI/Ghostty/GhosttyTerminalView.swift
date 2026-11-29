@@ -44,7 +44,8 @@
         private var caretPaint: CaretPaint?
         var committedCaret: CaretPaint? { caretPaint }
         var renderBackground: VTColor { palette.background }
-        private var caretTimer: Timer?
+        private(set) var caretTimer: Timer?
+        var caretClock: () -> Double = { CACurrentMediaTime() }
         private var previousSize = CGSize.zero
         private var resizeCount = 0
         private var keyRepeat: Timer?
@@ -247,7 +248,7 @@
         func feed(_ data: Data) {
             terminal.feed(data)
             caret.noteFeed(
-                at: CACurrentMediaTime(), sawHide: terminal.tracker.sawHide, sawSyncEnd: terminal.tracker.sawSyncEnd)
+                at: caretClock(), sawHide: terminal.tracker.sawHide, sawSyncEnd: terminal.tracker.sawSyncEnd)
             if !terminal.synchronizedOutput {
                 terminal.updateScreen()
                 updateCaret()
@@ -409,7 +410,7 @@
             let update = caret.update(
                 row: cursor.row, col: cursor.col, hidden: !cursor.visible, addressed: terminal.cursorAddressed,
                 cell: screen.cell(col: cursor.col, row: cursor.row).scalar,
-                previousCell: screen.cell(col: cursor.col - 1, row: cursor.row).scalar, now: CACurrentMediaTime())
+                previousCell: screen.cell(col: cursor.col - 1, row: cursor.row).scalar, now: caretClock())
             let style = CaretPaint.Style.block
             var wake = caret.parkWait
             switch update {

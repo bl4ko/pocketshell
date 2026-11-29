@@ -733,33 +733,67 @@ final class ScriptedEars: VoiceEars {
 @Test func fastTurnEndFinalizesAfterHalfASecondWithoutNewWords() async throws {
     let factory = SocketFactory()
     let clock = LockedClock(500)
+    let timer = ManualSleep()
     let ears = SonioxEars(
         apiKey: "test-key", microphone: FakeMicrophone(), turnEnd: .fast, connect: factory.connect,
-        clock: { clock.value })
+        clock: { clock.value }, sleep: { @MainActor in await timer.sleep($0) })
     var events: [EarsEvent] = []
     ears.onEvent = { events.append($0) }
     try await ears.start()
     let socket = try #require(factory.last)
     func finalizes() -> Int { socket.sentJSON.filter { $0["type"] as? String == "finalize" }.count }
+    func settle(_ timers: Int) async -> Bool {
+        timer.fire()
+        let resumed = await eventually { timer.returned == timers }
+        guard resumed else { return false }
+        let marker = "settled \(timers)"
+        ears.agentSaid(marker, end: false)
+        return await eventually { socket.sentJSON.contains { $0["text"] as? String == marker } }
+    }
     #expect(await eventually { socket.sentJSON.first?["endpoint_latency_adjustment_level"] as? Int == 3 })
     socket.push(#"{"tokens":[{"text":"What","is_final":false}]}"#)
-    try await Task.sleep(for: .milliseconds(250))
+    #expect(await eventually { timer.requested.count == 1 })
     socket.push(#"{"tokens":[{"text":"What","is_final":false},{"text":" now","is_final":false}]}"#)
-    try await Task.sleep(for: .milliseconds(350))
+    #expect(await eventually { timer.requested.count == 2 })
+    socket.push(#"{"tokens":[{"text":"What","is_final":false},{"text":" now","is_final":false}]}"#)
+    #expect(await eventually { socket.receives == 4 })
+    #expect(timer.requested == [.milliseconds(500), .milliseconds(500)])
     #expect(finalizes() == 0)
-    socket.push(#"{"tokens":[{"text":"What","is_final":false},{"text":" now","is_final":false}]}"#)
-    #expect(await eventually { finalizes() == 1 })
+    #expect(await settle(2))
+    #expect(finalizes() == 1)
     socket.push(
         #"{"tokens":[{"text":"What","is_final":true},{"text":" now","is_final":true},{"text":"<fin>","is_final":true}]}"#
     )
     #expect(await eventually { events.contains(.phrase("What now")) })
     socket.push(#"{"tokens":[{"text":"And","is_final":false}]}"#)
-    try await Task.sleep(for: .milliseconds(700))
-    #expect(finalizes() == 1)
+    #expect(await eventually { timer.requested.count == 3 })
+    #expect(await settle(3))
+    #expect(finalizes() == 1, "a second finalize within finalizeSpacing")
     clock.value = 503
     socket.push(#"{"tokens":[{"text":"And","is_final":false},{"text":" then","is_final":false}]}"#)
-    #expect(await eventually { finalizes() == 2 })
+    #expect(await eventually { timer.requested.count == 4 })
+    #expect(await settle(4))
+    #expect(finalizes() == 2)
     ears.stop()
+}
+
+@MainActor
+final class ManualSleep {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private(set) var requested: [Duration] = []
+    private(set) var returned = 0
+
+    func sleep(_ duration: Duration) async {
+        requested.append(duration)
+        await withCheckedContinuation { waiting.append($0) }
+        returned += 1
+    }
+
+    func fire() {
+        let ready = waiting
+        waiting = []
+        ready.forEach { $0.resume() }
+    }
 }
 
 final class LockedClock: @unchecked Sendable {

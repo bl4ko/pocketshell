@@ -54,6 +54,7 @@ pre-commit run --all-files                         # format + lint + Core tests 
 - UIKit-gated sources (`TerminalBridge`, `SSHTerminalView`, VNC views, `TerminalToolbar`) do not compile into macOS `swift test` — cover them with `#if os(iOS)` tests in the Core package (run by `Scripts/unittest-ios.sh`) or UI tests. Terminal screen content is not accessibility-visible (the Metal renderer draws it), so e2e asserts toolbar presence and absence of error text, not screen text.
 - New tests: unit tests go next to the module in `Packages/Core/Tests/<Module>Tests/`; e2e flows go in `UITests/SmokeUITests.swift` with an accessibility identifier on any new tappable control.
 - Every feature and bug fix needs regression coverage at the narrowest viable layer. Do not commit an implementation without a test that fails when the behavior regresses.
+- Voice brain tests wait for the end of a model round (`mouth.finishes == <rounds>`) before the next user phrase or any end-of-turn state: `requests.count` and streamed text are already true while the round still streams, so under load the next phrase lands as a barge-in. `ScriptedModel(delay:)` holds that window open in the regression tests. Timers that tests must cross take an injected sleep, never a wall-clock race: `SonioxEars(sleep:)` drives the quiet finalize.
 
 ## Architecture
 

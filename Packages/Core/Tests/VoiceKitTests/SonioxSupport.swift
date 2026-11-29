@@ -27,6 +27,7 @@ final class FakeSocket: SonioxSocket, @unchecked Sendable {
     private let lock = NSLock()
     private var outgoing: [SocketMessage] = []
     private var isClosed = false
+    private var calls = 0
     private let inbox: AsyncStream<SocketMessage>
     private let feed: AsyncStream<SocketMessage>.Continuation
     private var iterator: AsyncStream<SocketMessage>.AsyncIterator
@@ -41,13 +42,17 @@ final class FakeSocket: SonioxSocket, @unchecked Sendable {
     var sent: [SocketMessage] { lock.withLock { outgoing } }
     var sentJSON: [[String: Any]] { sent.map(json) }
     var closed: Bool { lock.withLock { isClosed } }
+    var receives: Int { lock.withLock { calls } }
 
     func send(_ message: SocketMessage) async throws {
         lock.withLock { outgoing.append(message) }
     }
 
     func receive() async throws -> SocketMessage {
-        var copy = lock.withLock { iterator }
+        var copy = lock.withLock {
+            calls += 1
+            return iterator
+        }
         guard let next = await copy.next() else { throw URLError(.networkConnectionLost) }
         lock.withLock { iterator = copy }
         return next

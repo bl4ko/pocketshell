@@ -998,29 +998,32 @@ private func sentTexts(_ rig: StagedRig) -> [String] {
 @MainActor
 @Test func aYesAfterTheReadBackSendsTheExactHeldTextAndANoDropsIt() async throws {
     let rig = try await StagedRig(
-        ScriptedModel([
-            .success([.text("Sending. "), try sendCall(inventedPrompt), .finished("tool_calls")]),
-            .success([.text("Send it?"), .finished("stop")]),
-            .success([.text("Sent."), .finished("stop")]),
-            .success([.text("Sending. "), try sendCall(inventedPrompt), .finished("tool_calls")]),
-            .success([.text("Send it?"), .finished("stop")]),
-            .success([.text("Okay, not sent."), .finished("stop")]),
-        ]))
+        ScriptedModel(
+            [
+                .success([.text("Sending. "), try sendCall(inventedPrompt), .finished("tool_calls")]),
+                .success([.text("Send it?"), .finished("stop")]),
+                .success([.text("Sent."), .finished("stop")]),
+                .success([.text("Sending. "), try sendCall(inventedPrompt), .finished("tool_calls")]),
+                .success([.text("Send it?"), .finished("stop")]),
+                .success([.text("Okay, not sent."), .finished("stop")]),
+            ], delay: .milliseconds(20)))
     rig.ears.phrase("work in subagents")
-    #expect(await eventually { rig.model.requests.count == 2 && rig.brain.pendingSend != nil })
+    #expect(await eventually { rig.model.requests.count == 2 && rig.mouth.finishes == 2 })
+    #expect(rig.brain.pendingSend != nil)
     rig.mouth.settle()
     rig.ears.phrase("yes send it")
     #expect(await eventually { sentTexts(rig).count == 1 })
     #expect(sentTexts(rig).first?.contains(inventedPrompt.replacingOccurrences(of: "'", with: "'\\''")) == true)
     #expect(await eventually { rig.brain.pendingSend == nil })
 
-    #expect(await eventually { rig.model.requests.count == 3 })
+    #expect(await eventually { rig.model.requests.count == 3 && rig.mouth.finishes == 3 })
     rig.mouth.settle()
     rig.ears.phrase("work in subagents")
-    #expect(await eventually { rig.model.requests.count == 5 && rig.brain.pendingSend != nil })
+    #expect(await eventually { rig.model.requests.count == 5 && rig.mouth.finishes == 5 })
+    #expect(rig.brain.pendingSend != nil)
     rig.mouth.settle()
     rig.ears.phrase("no")
-    #expect(await eventually { rig.model.requests.count == 6 })
+    #expect(await eventually { rig.model.requests.count == 6 && rig.mouth.finishes == 6 })
     #expect(sentTexts(rig).count == 1)
     #expect(rig.brain.pendingSend == nil)
     let note = try #require(rig.model.requests.last?.last?.content)

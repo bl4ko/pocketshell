@@ -22,6 +22,7 @@
         private let permission: @MainActor () async -> Bool
         private let timeline: AudioTimeline
         private let clock: @Sendable () -> TimeInterval
+        private let sleep: @Sendable (Duration) async -> Void
         private let flag = LockedFlag()
         private var socket: SonioxSocket?
         private var outbox: AsyncStream<SocketMessage>.Continuation?
@@ -36,7 +37,8 @@
             turnEnd: TurnEnd = .balanced,
             connect: @escaping SonioxConnect = WebSocketConnection.connect,
             permission: @escaping @MainActor () async -> Bool = { true },
-            clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+            clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+            sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
         ) {
             self.apiKey = apiKey
             self.microphone = microphone
@@ -45,6 +47,7 @@
             self.connect = connect
             self.permission = permission
             self.clock = clock
+            self.sleep = sleep
             timeline = AudioTimeline(clock: clock)
         }
 
@@ -101,8 +104,9 @@
             partial = text
             quietTask?.cancel()
             guard !text.isEmpty else { return }
+            let sleep = sleep
             quietTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(quiet))
+                await sleep(.seconds(quiet))
                 guard let self, !Task.isCancelled, self.partial == text, !self.muted,
                     self.clock() - self.finalizedAt >= Self.finalizeSpacing
                 else { return }

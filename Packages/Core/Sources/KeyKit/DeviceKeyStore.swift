@@ -31,9 +31,11 @@ public struct DeviceKeyStore: Sendable {
     }
 
     private let service: String
+    private let keychain: Keychain
 
-    public init(service: String = "com.bl4ko.pocketshell.keys") {
+    public init(service: String = "com.bl4ko.pocketshell.keys", keychain: Keychain = .system) {
         self.service = service
+        self.keychain = keychain
     }
 
     public func loadOrCreate(
@@ -63,8 +65,7 @@ public struct DeviceKeyStore: Sendable {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let (status, result) = keychain.copy(query)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data, let marker = data.first else {
             throw StoreError.keychain(status)
@@ -94,7 +95,7 @@ public struct DeviceKeyStore: Sendable {
     }
 
     public func delete(tag: String) throws {
-        let status = SecItemDelete(baseQuery(tag: tag) as CFDictionary)
+        let status = keychain.delete(baseQuery(tag: tag))
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw StoreError.keychain(status)
         }
@@ -104,7 +105,7 @@ public struct DeviceKeyStore: Sendable {
         var query = baseQuery(tag: tag)
         query[kSecValueData as String] = data
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let status = keychain.add(query)
         guard status == errSecSuccess else {
             throw StoreError.keychain(status)
         }

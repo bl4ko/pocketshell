@@ -7,8 +7,7 @@ cache=${PS_LIBGHOSTTY_CACHE:-$build/libghostty}
 max_load=${PS_GATE_MAX_LOAD:-20}
 min_free=${PS_GATE_MIN_FREE:-10}
 max_wait=${PS_GATE_MAX_WAIT:-1800}
-keychain='KeyKitTests\.(loadOrCreatePersistsSameKeyAcrossCalls|softwareKeyKindWhenEnclaveNotPreferred|deleteRemovesKey|signProducesValidSignature|setGetRoundtrip|setOverwritesExistingPassword)\('
-skip=${PS_GATE_TEST_SKIP-$keychain}
+skip=${PS_GATE_TEST_SKIP:-}
 started=$(date +%s)
 
 fail() {

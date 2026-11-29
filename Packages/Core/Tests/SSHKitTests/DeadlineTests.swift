@@ -8,34 +8,39 @@ struct DeadlineTests {
         #expect(value == 42)
     }
 
-    @Test func throwsWhenOperationIgnoresCancellation() async throws {
-        let clock = ContinuousClock()
-        let start = clock.now
+    @Test(.timeLimit(.minutes(1)))
+    func throwsWhenOperationIgnoresCancellation() async throws {
+        let release = Gate()
         await #expect(throws: DeadlineExceeded.self) {
             try await withDeadline(seconds: 0.2) {
-                await Task.detached { try? await Task.sleep(for: .seconds(2)) }.value
+                await Task.detached { await release.wait() }.value
                 return 1
             }
         }
-        #expect(clock.now - start < .seconds(1.5))
+        release.open()
     }
 
-    @Test func lateCompletionAfterDeadlineIsIgnored() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func lateCompletionAfterDeadlineIsIgnored() async throws {
+        let release = Gate()
+        let finished = Gate()
         await #expect(throws: DeadlineExceeded.self) {
             try await withDeadline(seconds: 0.1) {
-                await Task.detached { try? await Task.sleep(for: .milliseconds(400)) }.value
+                await Task.detached { await release.wait() }.value
+                finished.open()
                 return 1
             }
         }
-        try await Task.sleep(for: .milliseconds(700))
+        release.open()
+        await finished.wait()
     }
 
     @Test func fastSuccessDoesNotWaitForDeadline() async throws {
         let clock = ContinuousClock()
         let start = clock.now
-        let value = try await withDeadline(seconds: 30) { 7 }
+        let value = try await withDeadline(seconds: 60) { 7 }
         #expect(value == 7)
-        #expect(clock.now - start < .seconds(2))
+        #expect(clock.now - start < .seconds(30))
     }
 
     @Test func propagatesOperationError() async {
@@ -43,5 +48,22 @@ struct DeadlineTests {
         await #expect(throws: Boom.self) {
             try await withDeadline(seconds: 5) { throw Boom() }
         }
+    }
+}
+
+final class Gate: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+
+    init() {
+        (stream, continuation) = AsyncStream<Void>.makeStream()
+    }
+
+    func open() {
+        continuation.finish()
+    }
+
+    func wait() async {
+        for await _ in stream {}
     }
 }

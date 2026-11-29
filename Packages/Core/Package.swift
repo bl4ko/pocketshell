@@ -92,7 +92,10 @@ let package = Package(
         .testTarget(
             name: "VTKitTests", dependencies: ["VTKit"], resources: [.copy("Fixtures")], swiftSettings: strict),
         .testTarget(name: "KeyKitTests", dependencies: ["KeyKit"], swiftSettings: strict),
-        .testTarget(name: "SSHKitTests", dependencies: ["SSHKit"], swiftSettings: strict),
+        .testTarget(
+            name: "SSHKitTests",
+            dependencies: ["SSHKit", .product(name: "NIOEmbedded", package: "swift-nio")],
+            swiftSettings: strict),
         .testTarget(name: "ReconnectKitTests", dependencies: ["ReconnectKit"], swiftSettings: strict),
         .testTarget(name: "TmuxKitTests", dependencies: ["TmuxKit"], swiftSettings: strict),
         .testTarget(

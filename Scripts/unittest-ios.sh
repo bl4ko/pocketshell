@@ -4,7 +4,16 @@ set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SIM=${PS_TEST_SIM:-iPhone 17 Pro}
 BUILD=${PS_BUILD_DIR:-$REPO/DerivedData}
-UDID=$(xcrun simctl list devices available | sed -n "s/^ *$SIM (\([0-9A-F-]*\)).*/\1/p" | head -1)
+PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os "${PS_TEST_SIM_OS:-}" '
+    [.devices | to_entries | sort_by(.key) | reverse[]
+        | select(.key | test("SimRuntime\\.iOS-"))
+        | select($os == "" or (.key | endswith("iOS-" + ($os | gsub("\\."; "-")))))
+        | .value[]]
+    | (map(select(.name == $name)) + map(select(.deviceTypeIdentifier | test("\\.iPhone-")))) | .[0] // empty
+    | "\(.udid) \(.name)"')
+[ -n "$PICK" ] || { echo "no available iPhone simulator" >&2; exit 1; }
+UDID=${PICK%% *}
+[ "${PICK#* }" = "$SIM" ] || echo "PS_TEST_SIM not available, using: ${PICK#* }"
 DEST="id=$UDID"
 cd "$REPO"
 

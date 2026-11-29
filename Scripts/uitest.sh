@@ -306,22 +306,26 @@ if command -v herdr >/dev/null; then
 fi
 
 cd "$REPO"
-if ! xcrun simctl list devices available | grep -q "$SIM ("; then
-    SIM=$(xcrun simctl list devices available | sed -n 's/^ *\(iPhone[^(]*[^ (]\) *(.*/\1/p' | head -1)
-    echo "PS_TEST_SIM not available, using: $SIM"
-fi
-UDID=$(xcrun simctl list devices available | sed -n "s/^ *$SIM (\([0-9A-F-]*\)).*/\1/p" | head -1)
+PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os "${PS_TEST_SIM_OS:-}" '
+    [.devices | to_entries | sort_by(.key) | reverse[]
+        | select(.key | test("SimRuntime\\.iOS-"))
+        | select($os == "" or (.key | endswith("iOS-" + ($os | gsub("\\."; "-")))))
+        | .value[]]
+    | (map(select(.name == $name)) + map(select(.deviceTypeIdentifier | test("\\.iPhone-")))) | .[0] // empty
+    | "\(.udid) \(.name)"')
+[ -n "$PICK" ] || { echo "no available iPhone simulator" >&2; exit 1; }
+UDID=${PICK%% *}
+[ "${PICK#* }" = "$SIM" ] || echo "PS_TEST_SIM not available, using: ${PICK#* }"
 DEST="id=$UDID"
-[ -n "${PS_TEST_SIM_OS:-}" ] && DEST="platform=iOS Simulator,name=$SIM,OS=$PS_TEST_SIM_OS"
-xcrun simctl boot "$SIM" 2>/dev/null || true
+xcrun simctl boot "$UDID" 2>/dev/null || true
 # Extra keyboards for the IME test; SpringBoard only reads the list at launch.
-xcrun simctl spawn "$SIM" defaults write -g AppleKeyboards -array \
+xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array \
     "en_US@sw=QWERTY;hw=Automatic" "ja_JP-Romaji@sw=Japanese-Romaji;hw=Automatic" \
     "ko_KR@sw=Korean 2-set;hw=Automatic" 2>/dev/null || true
-xcrun simctl spawn "$SIM" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false \
+xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false \
     2>/dev/null || true
-xcrun simctl spawn "$SIM" launchctl stop com.apple.SpringBoard 2>/dev/null || true
-xcrun simctl uninstall "$SIM" com.bl4ko.pocketshell 2>/dev/null || true
+xcrun simctl spawn "$UDID" launchctl stop com.apple.SpringBoard 2>/dev/null || true
+xcrun simctl uninstall "$UDID" com.bl4ko.pocketshell 2>/dev/null || true
 if [ "$#" -eq 0 ]; then
     set -- "-only-testing:pocketshellUITests"
 fi

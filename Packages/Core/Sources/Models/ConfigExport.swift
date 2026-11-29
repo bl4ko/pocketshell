@@ -6,7 +6,6 @@ public struct TabRecord: Codable, Equatable, Sendable {
     public var windowIndex: Int?
     public var number: Int?
     public var windowName: String?
-    // tmux window_id (@N): survives renumber-windows, which shifts indexes.
     public var windowID: String?
     public var tabGroup: String?
     public var herdrSession: String?
@@ -44,8 +43,6 @@ public struct TabRecord: Codable, Equatable, Sendable {
         return windowIndex == other.windowIndex
     }
 
-    // A workspace written by a device that has not polled a window yet carries
-    // nil names for it; applying that wholesale wipes names this device knows.
     public static func preservingNames(local: [TabRecord], remote: [TabRecord]) -> [TabRecord] {
         remote.map { record in
             let match = local.first {

@@ -34,7 +34,6 @@
                 _ = try await connection.uploadFile(at: sshd.dir, root: sshd.dir.path)
                 Issue.record("A directory must not be attached as a file")
             } catch is CocoaError {
-                // The picker can return only a readable file.
             }
             await connection.disconnect()
         }

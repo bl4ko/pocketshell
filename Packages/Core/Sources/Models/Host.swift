@@ -50,7 +50,6 @@ public struct HostConfig: Identifiable, Codable, Hashable, Sendable {
 }
 
 extension HostConfig {
-    /// Bastions to traverse before reaching `host`, outermost first.
     public static func jumpChain(to host: HostConfig, in hosts: [HostConfig]) -> [HostConfig] {
         var chain: [HostConfig] = []
         var visited: Set<UUID> = [host.id]

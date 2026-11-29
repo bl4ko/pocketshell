@@ -5,7 +5,6 @@ public struct TmuxWindow: Equatable, Hashable, Sendable, Identifiable {
     public var index: Int
     public var name: String
     public var active: Bool
-    // tmux window_id (@N): stable across renumber-windows, unlike the index.
     public var windowID: String?
     public var command: String?
     public var title: String?
@@ -134,8 +133,6 @@ public enum AgentStatus: Equatable, Sendable {
 public enum Tmux {
     static let tmux = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux"
 
-    // tmux drops tabs from pane titles and rejects them in window names, so a tab
-    // separates the two fields that can contain '|'.
     public static func listWindowsCommand(session: String) -> String {
         "\(tmux) list-windows -t \(shellQuote(session)) -F "
             + "'#{window_index}|#{window_id}|#{window_active}|#{pane_current_command}|#{host}|#{pane_title}\t#{window_name}'"
@@ -155,8 +152,6 @@ public enum Tmux {
         return [sessions, clients, panes].joined(separator: "; ")
     }
 
-    // tmux-resurrect saves whatever sessions exist, clones included, so a restored
-    // session can already carry a clone suffix. Cloning that again nests forever.
     public static func cloneName(session: String, clientTag: String) -> String {
         "\(baseSessionName(session))-psh-\(clientTag)"
     }
@@ -176,12 +171,6 @@ public enum Tmux {
         Int(output.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    // Every option needs an explicit -t: an untargeted set-option in the attach
-    // chain resolves against a client that has not attached yet, so it lands
-    // either nowhere (clones never expire) or on the whole server (which turns
-    // destroy-unattached into "kill every detached session").
-    // Select by window_id when known: with renumber-windows on, a saved index
-    // can point at a different window by the time the device reattaches.
     public static func attachCommand(session: String, windowIndex: Int?, windowID: String? = nil, clientTag: String)
         -> String
     {
@@ -195,7 +184,6 @@ public enum Tmux {
             restoreShellSwap,
         ]
         if let windowID, windowID.count > 1, windowID.hasPrefix("@"), windowID.dropFirst().allSatisfy(\.isNumber) {
-            // A killed window's id would abort the whole chain, so fall back to the index.
             let exists = shellQuote("#{W:#{?#{==:#{window_id},\(windowID)},1,}}")
             let byIndex = windowIndex.map { " " + shellQuote("select-window -t \(clone):\($0)") } ?? ""
             parts.append(
@@ -203,8 +191,6 @@ public enum Tmux {
         } else if let windowIndex {
             parts.append("select-window -t \(clone):\(windowIndex)")
         }
-        // destroy-unattached has to be set after the client is on the clone:
-        // set while the -d session is still unattached, it destroys it at once.
         parts.append("attach-session -t \(clone)")
         parts.append("set-option -t \(clone) destroy-unattached on")
         parts.append("set-option -t \(clone) status off")
@@ -235,9 +221,6 @@ public enum Tmux {
             .replacingOccurrences(of: "}", with: "#}")
     }
 
-    // Clones left behind by older builds, or by a tmux that never ran the
-    // destroy-unattached check. A clone remains grouped after its base session
-    // is deleted; a same-named session restored by tmux-resurrect is standalone.
     public static func cleanupClonesCommand() -> String {
         let list = "\(tmux) list-sessions -F '#{session_name}|#{session_attached}|#{session_group}|#{session_created}'"
         let guards = "[ \"$a\" = 0 ] && [ -n \"$g\" ] && [ -n \"$c\" ] && [ $((now - c)) -gt 60 ]"
@@ -280,7 +263,6 @@ public enum Tmux {
             "for w in $(\(tmux) list-windows -t \(target) -F '#{window_index}'); do echo \"@@pane:$w@@\"; \(tmux) capture-pane -p -t \(target):$w; done"
     }
 
-    // window_name goes last: it is the only field that can contain '|'.
     public static func capturePaneSnapshotCommand(target: String) -> String {
         let target = shellQuote(target)
         return
@@ -406,8 +388,6 @@ public enum Tmux {
         }
     }
 
-    // tmux sets pane_title to the hostname until the program sets one; shells set
-    // prompt titles, so only a pane running something else names a session.
     public static func sessionTitle(paneTitle: String, command: String, host: String, cwd: String? = nil) -> String? {
         guard !isInteractiveShell(command) else { return nil }
         guard let title = SessionTitle.clean(paneTitle, host: host, cwd: cwd), !isPlaceholderWindowName(title),
@@ -416,8 +396,6 @@ public enum Tmux {
         return title
     }
 
-    // automatic-rename sets window_name to "[tmux]" while a pane is in copy
-    // mode and "[dead]" when it died - transient placeholders, never real names.
     public static func isPlaceholderWindowName(_ name: String) -> Bool {
         name.isEmpty || name == "[tmux]" || name == "[dead]" || name == "[tmux][dead]"
     }
@@ -514,7 +492,6 @@ public enum Tmux {
         "\(tmux) new-window -t \(shellQuote(session))"
     }
 
-    /// Prints the new window's index so the caller can attach to it directly.
     public static func newWindowCommand(session: String, directory: String) -> String {
         "\(tmux) new-window -t \(shellQuote(session)) -c \(shellQuote(directory)) -P -F '#{window_index}'"
     }

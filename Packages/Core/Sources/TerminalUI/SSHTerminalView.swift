@@ -54,7 +54,6 @@
                     bridge.keyboardHold = height
                 }
                 guard shortcutInputHeight != height else { return }
-                // UIKit pins an input view to the frame height it had when first shown; later frame changes are ignored.
                 let input = Self.makeShortcutInput(height: height)
                 if let host = shortcutHost { embed(host.view, in: input) }
                 let shown = terminalView.customInputView === shortcutInput
@@ -81,7 +80,7 @@
                 guard terminalView.customInputView == nil, terminalView.isFirstResponder,
                     let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
                     let screenSize, frame.minY < screenSize.height,
-                    frame.height > 150  // ponytail: skips the hardware-keyboard bar
+                    frame.height > 150
                 else { return }
                 if Self.keyboardHeights.record(frame.height, screen: screenSize) {
                     Self.keyboardHeights.save(to: .standard)
@@ -101,7 +100,6 @@
                 matchTypingKeyboard()
                 let input: UIView? = bridge.shortcutsActive ? shortcutInput : nil
                 if terminalView.customInputView !== input {
-                    // UIKit posts no show for the keyboard replacing a same-height panel, only the panel's hide.
                     let hold = input == nil && terminalView.isFirstResponder ? typingKeyboardHeight : nil
                     if bridge.keyboardHold != hold { bridge.keyboardHold = hold }
                     terminalView.customInputView = input
@@ -128,7 +126,6 @@
                 } else {
                     let host = UIHostingController(rootView: panel)
                     shortcutHost = host
-                    // UIKit installs input views in its keyboard window, outside this controller's hierarchy.
                     host.view.backgroundColor = .clear
                     host.view.translatesAutoresizingMaskIntoConstraints = false
                     embed(host.view, in: shortcutInput)
@@ -172,7 +169,6 @@
                 )
                 escapeCommand.wantsPriorityOverSystemBehavior = true
                 addKeyCommand(escapeCommand)
-                // Catalyst's focus engine eats shift+tab before the terminal sees it.
                 let backTabCommand = UIKeyCommand(
                     input: "\t",
                     modifierFlags: .shift,
@@ -217,7 +213,6 @@
                 sendBytes?(Data("\u{1b}[Z".utf8))
             }
 
-            // pressesBegan repeats on a fixed timer; UIKeyCommand follows the system key-repeat rate.
             @objc private func handleArrow(_ command: UIKeyCommand) {
                 let letter: String
                 switch command.input {

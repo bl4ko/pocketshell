@@ -38,7 +38,6 @@
             keygen.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
             keygen.arguments = ["-t", "ed25519", "-N", "", "-f", hostKey.path, "-q"]
             try keygen.run()
-            // waitUntilExit can block forever on a Swift concurrency thread.
             while keygen.isRunning { usleep(10_000) }
 
             let authorizedKeys = dir.appendingPathComponent("authorized_keys")

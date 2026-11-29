@@ -360,7 +360,6 @@ struct HostsListView: View {
         } ?? false
     }
 
-    /// Only the tabs worth surfacing on the hosts list: busy, waiting, or finished-unseen.
     private func attentionRows(host: HostConfig, records: [TabRecord], windows: [SessionSnapshot.Window])
         -> [AttentionRow]
     {

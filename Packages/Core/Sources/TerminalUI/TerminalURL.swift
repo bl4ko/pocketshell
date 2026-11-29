@@ -3,8 +3,6 @@ import Foundation
 public enum TerminalURL {
     private static let trailing = CharacterSet(charactersIn: ".,;:!?)]}'\"")
 
-    /// The URL under `column` of `row`, joining rows the terminal wrapped so a
-    /// link split across the screen edge still resolves.
     public static func find(lines: [String], wrapped: [Bool], row: Int, column: Int) -> String? {
         guard lines.indices.contains(row) else { return nil }
         var start = row

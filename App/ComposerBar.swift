@@ -2,11 +2,6 @@ import Models
 import SwiftUI
 import VoiceKit
 
-/// Writes a prompt outside the TUI, then sends it into the live session as one block.
-///
-/// Two reasons it exists: agent prompts are long and editing them inside a TUI on a phone is
-/// painful, and it is a plain iOS text field, so every IME composes in it even when a TUI
-/// swallows composition events.
 struct ComposerBar: View {
     @Binding var text: String
     let theme: TerminalTheme

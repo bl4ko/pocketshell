@@ -63,7 +63,6 @@ public struct CaretController: Sendable {
         }
     }
 
-    // TUIs such as Claude Code hide the cursor but still park it on their input line.
     private mutating func notePark(row: Int, addressed: Bool, redrawAnchor: Bool, now: TimeInterval) {
         parkWait = nil
         guard !redrawAnchor else { return }

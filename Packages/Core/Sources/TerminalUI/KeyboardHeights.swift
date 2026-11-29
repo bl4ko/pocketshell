@@ -1,8 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// The typing keyboard's measured height per screen size, so the shortcut panel replaces it at
-/// exactly that height, also on the first swap after a launch or a rotation.
 public struct KeyboardHeights: Equatable {
     static let defaultsKey = "pocketshell.keyboardHeights"
     private(set) var heights: [String: Double]

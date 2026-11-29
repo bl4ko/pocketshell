@@ -36,8 +36,6 @@ final class KeyboardObserver: ObservableObject {
     }
 }
 
-// Input-view replacement can emit a hide notification for the old keyboard after
-// the new one appears. The native guide tracks the keyboard that is actually visible.
 private struct KeyboardLayoutProbe: UIViewRepresentable {
     let observer: KeyboardObserver
 
@@ -95,14 +93,10 @@ private enum UITestFlags {
     static let camera = ProcessInfo.processInfo.environment["PS_UI_TEST_CAMERA"] == "1"
 }
 
-// Approximates UIKit's private keyboard curve 7 so the toolbar stays glued to the keyboard.
 private func keyboardMotion(duration: Double) -> Animation {
     .timingCurve(0.38, 0.7, 0.125, 1, duration: duration)
 }
 
-// Animate only the visible clip and toolbar position. Terminal layout changes once,
-// so keyboard motion does not reflow scrollback or send a PTY resize on every frame.
-// Full-screen apps redraw for the new size anyway, so their content stays still under the keyboard.
 private struct KeyboardReveal: AnimatableModifier {
     let layout: CGFloat
     let slides: Bool
@@ -180,7 +174,6 @@ private struct KeyboardTarget: Equatable {
     var active: Bool
 }
 
-// UI tests observe actual intermediate display offsets, not a timer or animation flag.
 private struct KeyboardMotionProbe: UIViewRepresentable {
     let offset: CGFloat
     let layout: CGFloat
@@ -547,9 +540,6 @@ struct TerminalScreen: View {
                         connection.bridge.clearFind()
                         return
                     }
-                    // A fresh forward search starts at row 0 of the scrollback, which
-                    // on a long buffer lands thousands of lines from the prompt; a
-                    // reverse search starts at the bottom, on the newest match.
                     runFind(forward: false, fromStart: true)
                 }
                 .accessibilityIdentifier("find-field")
@@ -657,8 +647,6 @@ struct TerminalScreen: View {
     }
 
     private func followKeyboard(_ inset: CGFloat, animated: Bool) {
-        // A resize makes Claude Code inside Herdr or tmux reprint its answer, so multiplexers keep their size
-        // and slide only as far as the parked caret needs.
         let multiplexer = connection.isMultiplexerAttached
         let layout = multiplexer ? 0 : inset
         keyboardSlides = multiplexer || !connection.bridge.isFullScreenApp

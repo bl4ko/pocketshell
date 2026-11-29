@@ -1,7 +1,6 @@
 #if os(iOS)
     import UIKit
 
-    /// Marked text never reaches the host or the renderer, so the composition is drawn here at the caret.
     final class IMECompositionView: UIView {
         private let label = UILabel()
 
@@ -12,8 +11,6 @@
             label.numberOfLines = 1
             label.lineBreakMode = .byTruncatingHead
             addSubview(label)
-            // Terminal content is not accessibility-visible, so this is the only handle
-            // a UI test has on what an IME is composing.
             isAccessibilityElement = true
             accessibilityIdentifier = "terminal.composition"
         }
@@ -42,8 +39,6 @@
                     .underlineColor: foreground,
                 ]
             )
-            // The IME marks the clause it is currently converting; iOS text fields show it
-            // with a heavier underline, and CJK users read that to know what Enter commits.
             let full = NSRange(location: 0, length: attributed.length)
             if clause.length > 0, NSIntersectionRange(clause, full) == clause {
                 attributed.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: clause)
@@ -57,7 +52,6 @@
                 visible: visible
             )
             label.frame = bounds
-            // Opaque, so the glyphs the composition sits on top of do not show through.
             backgroundColor = background
             isHidden = false
         }

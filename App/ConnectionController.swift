@@ -24,14 +24,9 @@ final class ConnectionController: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var findVisible = false
     @Published private(set) var isUploadingFile = false
-    // Composer state lives here, not in the view: HostTabsScreen state dies on navigation
-    // and a half-written prompt must survive a trip to the session list.
     @Published var composerVisible = false {
         didSet { if oldValue, !composerVisible { discardComposerDraft() } }
     }
-    // Per host, not per tab: HostTabsScreen state (and this controller with it) dies on
-    // navigation, and losing a half-written prompt on a trip to the session list is worse
-    // than two tabs on one host sharing a draft.
     @Published var composerDraft = "" {
         didSet { UserDefaults.standard.set(composerDraft, forKey: Self.draftKey(host)) }
     }
@@ -128,8 +123,6 @@ final class ConnectionController: ObservableObject {
         bridge.processOutgoing(Data(text.utf8))
     }
 
-    // Focus-in counts as client activity for tmux window-size latest without
-    // reaching the pane, so the focused device wins the sizing battle.
     func nudgeTmuxSizing() {
         guard phase == .attached, isTmuxAttached else { return }
         bridge.sendToHost?(Data("\u{1b}[I".utf8))
@@ -433,8 +426,6 @@ final class ConnectionController: ObservableObject {
         return AgentHistory.parseRecentDirectories(output)
     }
 
-    /// Opens a tmux window rooted in `path`, so a directory picked from history
-    /// keeps the persistence a plain shell would not.
     func openDirectory(_ path: String) async {
         guard let connection else { return }
         let folder = (path as NSString).lastPathComponent
@@ -452,8 +443,6 @@ final class ConnectionController: ObservableObject {
         return try? await connection.exec(command)
     }
 
-    /// The directory the attached pane sits in; a plain shell has no pane to ask,
-    /// so the caller falls back to the login directory.
     func currentDirectory() async -> String? {
         guard let connection, let cloneTag, case .tmux(let session, _, _) = pendingShell else {
             return (try? await connection?.exec("pwd"))??.trimmingCharacters(in: .whitespacesAndNewlines)

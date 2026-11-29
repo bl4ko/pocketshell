@@ -12,8 +12,6 @@ ahead=$(git rev-list --count '@{upstream}..HEAD')
 key="$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
 [ -f "$key" ] || { echo "missing $key" >&2; exit 1; }
 
-# Minutes since 2020, so build numbers only ever climb. Commit counts do not:
-# rewriting history lowers them and App Store Connect rejects the reused number.
 build=$(( ($(date +%s) - 1577836800) / 60 ))
 
 xcodegen generate
@@ -47,6 +45,4 @@ ship "generic/platform=iOS"
 ship "generic/platform=macOS,variant=Mac Catalyst"
 echo "uploaded build $build (iOS + Mac Catalyst) to TestFlight"
 
-# Answer the per-build export-compliance question (standard algorithms, exempt)
-# so builds reach TestFlight without clicking through App Store Connect.
 uv run --no-project --python "$(xcrun --find python3)" --with cryptography python3 Scripts/asc-compliance.py "$build"

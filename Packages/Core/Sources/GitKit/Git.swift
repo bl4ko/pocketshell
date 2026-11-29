@@ -54,8 +54,6 @@ public struct GitDiffFile: Identifiable, Hashable, Sendable {
 }
 
 public enum Git {
-    /// `cd` rather than `-C`: the path comes from tmux and may be a symlinked
-    /// worktree the caller wants resolved the same way the shell would.
     public static func command(_ arguments: String, in directory: String) -> String {
         "cd \(shellQuote(directory)) && git --no-pager \(arguments) 2>&1"
     }
@@ -83,7 +81,6 @@ public enum Git {
             guard line.count > 3 else { return nil }
             let characters = Array(line)
             let path = String(characters[3...])
-            // Renames read "old -> new"; the new path is what the diff uses.
             let resolved = path.components(separatedBy: " -> ").last ?? path
             return GitFileChange(path: resolved, index: characters[0], worktree: characters[1])
         }

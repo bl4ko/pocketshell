@@ -78,7 +78,6 @@
                 }
                 bar
             }
-            // Keyboard glass tints from what is behind it: constant while the layout settles, the theme under dark glass.
             .background(alignment: .top) { Palette.keyboard(theme).frame(height: 1000) }
         }
 
@@ -163,7 +162,6 @@
                         .frame(height: Self.keyHeight)
                     }
                 }
-                // .contextMenu breaks the secure paste: its press effect drops the authentication and iOS prompts.
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in clipboardMenu = true })
                 .confirmationDialog("Clipboard", isPresented: $clipboardMenu) {
                     if let onCopy { Button("Copy selection") { onCopy() } }

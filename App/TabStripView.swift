@@ -91,7 +91,6 @@ struct TabStripView: View {
         #if targetEnvironment(macCatalyst)
             return drag
         #else
-            // Long press first so the strip still scrolls with a plain swipe.
             return LongPressGesture(minimumDuration: 0.28).sequenced(before: drag)
         #endif
     }

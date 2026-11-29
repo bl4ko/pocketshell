@@ -186,7 +186,14 @@ public enum Tmux {
         -> String
     {
         let clone = shellQuote(cloneName(session: session, clientTag: clientTag))
-        var parts = ["\(tmux) -u new-session -d -t \(shellQuote(session)) -s \(clone)"]
+        let base = formatEscape(session)
+        let grouped = "#{S:#{?#{||:#{==:#{session_name},\(base)},#{==:#{session_group},\(base)}},1,}}"
+        var parts = [
+            "\(tmux) -u \(restoreShellSwap)",
+            "if-shell -F \(shellQuote(grouped)) \(shellQuote(swapShell))",
+            "new-session -d -t \(shellQuote(session)) -s \(clone)",
+            restoreShellSwap,
+        ]
         if let windowID, windowID.count > 1, windowID.hasPrefix("@"), windowID.dropFirst().allSatisfy(\.isNumber) {
             // A killed window's id would abort the whole chain, so fall back to the index.
             let exists = shellQuote("#{W:#{?#{==:#{window_id},\(windowID)},1,}}")
@@ -204,13 +211,37 @@ public enum Tmux {
         return parts.joined(separator: " \\; ")
     }
 
+    static let swapShell = [
+        "set-option -gF @psh-shell '#{default-shell}'",
+        "set-option -gF @psh-command '#{default-command}'",
+        "set-option -g @psh-swap 1",
+        "set-option -g default-shell /bin/sh",
+        "set-option -g default-command true",
+    ].joined(separator: " ; ")
+
+    static let restoreShellSwap =
+        "if-shell -F '#{@psh-swap}' "
+        + shellQuote(
+            [
+                "set-option -gF default-shell \"#{@psh-shell}\"",
+                "set-option -gF default-command \"#{@psh-command}\"",
+                "set-option -gu @psh-swap",
+                "set-option -gu @psh-shell",
+                "set-option -gu @psh-command",
+            ].joined(separator: " ; "))
+
+    static func formatEscape(_ value: String) -> String {
+        value.replacingOccurrences(of: "#", with: "##").replacingOccurrences(of: ",", with: "#,")
+            .replacingOccurrences(of: "}", with: "#}")
+    }
+
     // Clones left behind by older builds, or by a tmux that never ran the
     // destroy-unattached check. A clone remains grouped after its base session
     // is deleted; a same-named session restored by tmux-resurrect is standalone.
     public static func cleanupClonesCommand() -> String {
         let list = "\(tmux) list-sessions -F '#{session_name}|#{session_attached}|#{session_group}|#{session_created}'"
         let guards = "[ \"$a\" = 0 ] && [ -n \"$g\" ] && [ -n \"$c\" ] && [ $((now - c)) -gt 60 ]"
-        return "s=$(\(list) 2>/dev/null); now=$(date +%s);"
+        return "\(tmux) \(restoreShellSwap) 2>/dev/null; s=$(\(list) 2>/dev/null); now=$(date +%s);"
             + " printf '%s\\n' \"$s\" | while IFS='|' read -r n a g c; do"
             + " case \"$n\" in *-psh-????????) \(guards) && \(tmux) kill-session -t \"$n\";; esac;"
             + " done; true"

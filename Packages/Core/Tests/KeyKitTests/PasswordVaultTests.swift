@@ -1,32 +1,49 @@
 import Foundation
+import Security
 import Testing
 
 @testable import KeyKit
 
 @Test func setGetRoundtrip() {
-    let account = "test-\(UUID().uuidString)"
-    defer { PasswordVault.delete(account: account) }
-
-    PasswordVault.set("s3cret", account: account)
-    #expect(PasswordVault.get(account: account) == "s3cret")
+    let keychain = MemoryKeychain().keychain
+    PasswordVault.set("s3cret", account: "a", keychain: keychain)
+    #expect(PasswordVault.get(account: "a", keychain: keychain) == "s3cret")
+    #expect(PasswordVault.get(account: "b", keychain: keychain) == nil)
 }
 
 @Test func setOverwritesExistingPassword() {
-    let account = "test-\(UUID().uuidString)"
-    defer { PasswordVault.delete(account: account) }
-
-    PasswordVault.set("first", account: account)
-    PasswordVault.set("second", account: account)
-    #expect(PasswordVault.get(account: account) == "second")
+    let memory = MemoryKeychain()
+    PasswordVault.set("first", account: "a", keychain: memory.keychain)
+    PasswordVault.set("second", account: "a", keychain: memory.keychain)
+    #expect(PasswordVault.get(account: "a", keychain: memory.keychain) == "second")
+    #expect(memory.count == 1)
 }
 
 @Test func getMissingAccountReturnsNil() {
-    #expect(PasswordVault.get(account: "missing-\(UUID().uuidString)") == nil)
+    #expect(PasswordVault.get(account: "missing", keychain: MemoryKeychain().keychain) == nil)
 }
 
 @Test func deleteRemovesPassword() {
-    let account = "test-\(UUID().uuidString)"
-    PasswordVault.set("gone", account: account)
-    PasswordVault.delete(account: account)
-    #expect(PasswordVault.get(account: account) == nil)
+    let memory = MemoryKeychain()
+    PasswordVault.set("gone", account: "a", keychain: memory.keychain)
+    #expect(memory.count == 1)
+    PasswordVault.delete(account: "a", keychain: memory.keychain)
+    #expect(PasswordVault.get(account: "a", keychain: memory.keychain) == nil)
+    #expect(memory.count == 0)
+}
+
+@Test func aLockedKeychainReadsAsNoPassword() {
+    let memory = MemoryKeychain()
+    PasswordVault.set("s3cret", account: "a", keychain: memory.keychain)
+    memory.failure = errSecInteractionNotAllowed
+    #expect(PasswordVault.get(account: "a", keychain: memory.keychain) == nil)
+}
+
+@Test func storesKeepToTheirOwnService() throws {
+    let memory = MemoryKeychain()
+    PasswordVault.set("pw", account: "shared", keychain: memory.keychain)
+    let store = DeviceKeyStore(service: "com.bl4ko.pocketshell.tests", keychain: memory.keychain)
+    _ = try store.loadOrCreate(tag: "shared", preferEnclave: false)
+    #expect(memory.count == 2)
+    #expect(PasswordVault.get(account: "shared", keychain: memory.keychain) == "pw")
 }

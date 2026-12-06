@@ -28,10 +28,10 @@ final class ConnectionController: ObservableObject {
         didSet { if oldValue, !composerVisible { discardComposerDraft() } }
     }
     @Published var composerDraft = "" {
-        didSet { UserDefaults.standard.set(composerDraft, forKey: Self.draftKey(host)) }
+        didSet { defaults.set(composerDraft, forKey: Self.draftKey(host)) }
     }
     var composerReplacesBox = false {
-        didSet { UserDefaults.standard.set(composerReplacesBox, forKey: Self.draftKey(host) + ".replacesBox") }
+        didSet { defaults.set(composerReplacesBox, forKey: Self.draftKey(host) + ".replacesBox") }
     }
 
     private static func draftKey(_ host: HostConfig) -> String {
@@ -45,6 +45,7 @@ final class ConnectionController: ObservableObject {
     private let key: DeviceKeyMaterial
     private let knownHosts: KnownHostsStore
     private let hops: [SSHHop]
+    private let defaults: UserDefaults
     private var connection: SSHConnection?
     private var shell: ShellStream?
     private var machine = ReconnectMachine(baseDelay: .seconds(3))
@@ -66,14 +67,18 @@ final class ConnectionController: ObservableObject {
     private var writeFailures = 0
     private var lastWriteAt: Date?
 
-    init(host: HostConfig, key: DeviceKeyMaterial, knownHosts: KnownHostsStore, hops: [SSHHop] = []) {
+    init(
+        host: HostConfig, key: DeviceKeyMaterial, knownHosts: KnownHostsStore, hops: [SSHHop] = [],
+        defaults: UserDefaults = .standard
+    ) {
         self.host = host
         self.key = key
         self.knownHosts = knownHosts
         self.hops = hops
+        self.defaults = defaults
         herdr = HerdrState(hostID: host.id)
-        composerDraft = UserDefaults.standard.string(forKey: Self.draftKey(host)) ?? ""
-        composerReplacesBox = UserDefaults.standard.bool(forKey: Self.draftKey(host) + ".replacesBox")
+        composerDraft = defaults.string(forKey: Self.draftKey(host)) ?? ""
+        composerReplacesBox = defaults.bool(forKey: Self.draftKey(host) + ".replacesBox")
         composerVisible = !composerDraft.isEmpty
     }
 

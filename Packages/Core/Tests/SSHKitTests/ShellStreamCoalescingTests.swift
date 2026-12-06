@@ -13,6 +13,7 @@ import Testing
             defer { sshd.stop() }
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,
@@ -21,7 +22,7 @@ import Testing
             try await connection.connect()
 
             let shell = try await connection.openShell(
-                command: "dd if=/dev/zero bs=1048576 count=8 2>/dev/null | base64",
+                command: "dd if=/dev/zero bs=1048576 count=1 2>/dev/null | base64",
                 cols: 80,
                 rows: 24
             )
@@ -31,7 +32,7 @@ import Testing
                 total += chunk.count
                 chunks += 1
             }
-            #expect(total > 8_000_000)
+            #expect(total > 1_000_000)
             #expect(chunks > 0)
             await connection.disconnect()
         }

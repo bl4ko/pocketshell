@@ -6,6 +6,7 @@
     final class GhosttyGestureCoordinator: NSObject, UIGestureRecognizerDelegate {
         private let bridge: TerminalBridge
         private weak var view: GhosttyTerminalView?
+        private let defaults: UserDefaults
         private var scrollTracker = PanScrollTracker(step: 1)
         private var pinchBaseSize: Double = 0
         private var lastPresenceNudge = Date.distantPast
@@ -17,9 +18,10 @@
             var cursorGesture: CursorGestureController?
         #endif
 
-        init(bridge: TerminalBridge, view: GhosttyTerminalView) {
+        init(bridge: TerminalBridge, view: GhosttyTerminalView, defaults: UserDefaults = .standard) {
             self.bridge = bridge
             self.view = view
+            self.defaults = defaults
         }
 
         func gestureRecognizer(
@@ -250,7 +252,7 @@
                     view.setFont(UIFont.monospacedSystemFont(ofSize: CGFloat(size.rounded()), weight: .regular))
                 }
             case .ended:
-                UserDefaults.standard.set(
+                defaults.set(
                     Double(view.font.pointSize) / zoomScale, forKey: SSHTerminalView.Coordinator.fontSizeKey)
             default:
                 break
@@ -265,9 +267,9 @@
             let size = FontZoom.size(base: base, scale: zoomScale).rounded()
             view.setFont(UIFont.monospacedSystemFont(ofSize: CGFloat(size), weight: .regular))
             if step == .reset {
-                UserDefaults.standard.removeObject(forKey: SSHTerminalView.Coordinator.fontSizeKey)
+                defaults.removeObject(forKey: SSHTerminalView.Coordinator.fontSizeKey)
             } else {
-                UserDefaults.standard.set(base, forKey: SSHTerminalView.Coordinator.fontSizeKey)
+                defaults.set(base, forKey: SSHTerminalView.Coordinator.fontSizeKey)
             }
         }
 

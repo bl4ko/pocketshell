@@ -124,15 +124,20 @@ final class SessionMonitor: ObservableObject {
     private var relayProbe = HookPushCache()
     private var relayAttempted: Set<String> = []
     private let relayPairing: any RelayAutoPairing
+    private let defaults: UserDefaults
     private var notifiedAt: [String: Date] = [:]
     private var backoff = HostBackoff<UUID>()
     private var lastHerdrStatus: [String: HerdrAgentStatus] = [:]
     private var backgroundRefreshTask: BGAppRefreshTask?
     private var backgroundRefreshWork: Task<Void, Never>?
 
-    init(store: AppStore, connector: Connector? = nil, relayPairing: (any RelayAutoPairing)? = nil) {
+    init(
+        store: AppStore, connector: Connector? = nil, relayPairing: (any RelayAutoPairing)? = nil,
+        defaults: UserDefaults = .standard
+    ) {
         self.store = store
         self.relayPairing = relayPairing ?? PushRelayClient.shared
+        self.defaults = defaults
         self.connector =
             connector ?? { [store] host in
                 guard let key = try? store.key(for: host) else { return nil }
@@ -149,7 +154,7 @@ final class SessionMonitor: ObservableObject {
     }
 
     var enabled: Bool {
-        UserDefaults.standard.bool(forKey: AppSettings.agentNotifyKey)
+        defaults.bool(forKey: AppSettings.agentNotifyKey)
     }
 
     static func windowKey(hostID: UUID, session: String, windowIndex: Int) -> String {

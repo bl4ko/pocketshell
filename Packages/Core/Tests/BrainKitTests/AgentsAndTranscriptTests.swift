@@ -183,17 +183,20 @@ import Testing
 
     @Test func aProcessThatSurvivesTeardownIsReportedAndKilled() async throws {
         let stubborn = Process()
+        let readyPipe = Pipe()
         stubborn.executableURL = URL(fileURLWithPath: "/bin/sh")
-        stubborn.arguments = ["-c", "trap '' HUP; exec sleep 60"]
+        stubborn.arguments = ["-c", "trap '' HUP; echo r; exec sleep 60"]
+        stubborn.standardOutput = readyPipe
         try stubborn.run()
+        _ = readyPipe.fileHandleForReading.readData(ofLength: 1)
         let quitting = Process()
         quitting.executableURL = URL(fileURLWithPath: "/bin/sleep")
         quitting.arguments = ["60"]
         try quitting.run()
-        try await Task.sleep(for: .milliseconds(100))
         kill(stubborn.processIdentifier, SIGHUP)
         kill(quitting.processIdentifier, SIGHUP)
-        let left = await survivors(of: [stubborn.processIdentifier, quitting.processIdentifier], within: .seconds(1))
+        let left = await survivors(
+            of: [stubborn.processIdentifier, quitting.processIdentifier], within: .milliseconds(150))
         #expect(left == [stubborn.processIdentifier])
         while stubborn.isRunning || quitting.isRunning { try await Task.sleep(for: .milliseconds(20)) }
         #expect(stubborn.terminationReason == .uncaughtSignal && stubborn.terminationStatus == SIGKILL)
@@ -220,9 +223,14 @@ import Testing
                 + " && tmux new-window -t brainwork -n shell 'sleep 600'"
                 + " && tmux new-session -d -t brainwork -s brainwork-psh-0a1b2c3d",
             environment: environment)
-        try await Task.sleep(for: .milliseconds(600))
-        let output = try await run(HostAgents.listCommand(), environment: environment)
-        let agents = HostAgents.parse(output, current: CurrentTarget(tmuxSession: "brainwork", windowIndex: 0))
+        var agents: [BrainAgent] = []
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            let output = try await run(HostAgents.listCommand(), environment: environment)
+            agents = HostAgents.parse(output, current: CurrentTarget(tmuxSession: "brainwork", windowIndex: 0))
+            if agents.first?.preview.contains("Hello from the agent") == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
         #expect(agents.count == 1)
         let agent = try #require(agents.first)
         let pid = try #require(agent.pid)

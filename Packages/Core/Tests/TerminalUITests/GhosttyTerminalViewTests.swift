@@ -473,13 +473,14 @@
 
         @Test func brainViewStepsTheFontLikeAPinchAndResetsIt() {
             let key = SSHTerminalView.Coordinator.fontSizeKey
-            let saved = UserDefaults.standard.object(forKey: key)
-            defer { UserDefaults.standard.set(saved, forKey: key) }
+            let suite = "ghostty-font-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
             let bridge = TerminalBridge()
             let view = makeGhostty()
             bridge.view = view
             #expect(!bridge.stepFont(.bigger))
-            let gestures = GhosttyGestureCoordinator(bridge: bridge, view: view)
+            let gestures = GhosttyGestureCoordinator(bridge: bridge, view: view, defaults: defaults)
             gestures.zoomScale = 1.5
             bridge.fontStepper = { [weak gestures] in gestures?.stepFont($0) }
             view.setFont(.monospacedSystemFont(ofSize: 21, weight: .regular))
@@ -488,14 +489,14 @@
             #expect(bridge.stepFont(.bigger))
             view.layoutIfNeeded()
             #expect(bridge.fontSize == 24)
-            #expect(UserDefaults.standard.double(forKey: key) == 16)
+            #expect(defaults.double(forKey: key) == 16)
             #expect(view.terminalRows < rows)
             #expect(bridge.stepFont(.smaller))
             #expect(bridge.stepFont(.smaller))
             #expect(bridge.fontSize == 18)
             #expect(bridge.stepFont(.reset))
             #expect(bridge.fontSize == 21)
-            #expect(UserDefaults.standard.object(forKey: key) == nil)
+            #expect(defaults.object(forKey: key) == nil)
         }
 
         @Test func hiddenTabsReleaseTheDrawableAndRestoreItWhenShown() {

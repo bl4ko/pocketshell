@@ -100,10 +100,10 @@ struct RelayAutoPairTests {
 @MainActor
 struct PushRelayClientTests {
     @Test func configurePublishesNormalizedURL() async throws {
-        let key = AppSettings.pushRelayURLKey
-        let previous = UserDefaults.standard.string(forKey: key)
-        defer { UserDefaults.standard.set(previous, forKey: key) }
-        let client = PushRelayClient()
+        let suite = "push-relay-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = PushRelayClient(defaults: defaults)
         var published: [String?] = []
         let subscription = client.$configuredURL.dropFirst().sink { published.append($0) }
         defer { subscription.cancel() }

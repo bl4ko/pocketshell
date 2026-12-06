@@ -12,7 +12,42 @@
         case notListening
     }
 
-    final class TestSSHD {
+    private final class PortAllocator: @unchecked Sendable {
+        static let shared = PortAllocator()
+        private let lock = NSLock()
+        private var cursor: Int?
+        private var lastRange: ClosedRange<Int>?
+
+        func next(in range: ClosedRange<Int>) -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            let count = range.upperBound - range.lowerBound + 1
+            let current: Int
+            if let cursor, lastRange == range {
+                current = cursor
+            } else {
+                lastRange = range
+                current = Int.random(in: range)
+            }
+            cursor = range.lowerBound + (current - range.lowerBound + 1) % count
+            return current
+        }
+    }
+
+    struct SharedSSHDTrait: SuiteTrait, TestScoping {
+        func provideScope(
+            for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
+        ) async throws {
+            let sshd = try TestSSHD()
+            defer { sshd.stop() }
+            try await TestSSHD.$current.withValue(sshd) {
+                try await function()
+            }
+        }
+    }
+
+    final class TestSSHD: @unchecked Sendable {
+        @TaskLocal static var current: TestSSHD?
         let port: Int
         let dir: URL
         let clientKeyMaterial: DeviceKeyMaterial
@@ -124,8 +159,9 @@
 
         static func freePort() -> Int {
             let range = portRange()
-            for _ in 0..<200 {
-                let candidate = Int.random(in: range)
+            let limit = min(200, range.upperBound - range.lowerBound + 1)
+            for _ in 0..<limit {
+                let candidate = PortAllocator.shared.next(in: range)
                 let fd = socket(AF_INET, SOCK_STREAM, 0)
                 defer { close(fd) }
                 var addr = sockaddr_in()
@@ -139,7 +175,7 @@
                 }
                 if rc == 0 { return candidate }
             }
-            return Int.random(in: range)
+            return PortAllocator.shared.next(in: range)
         }
 
         static func portRange(_ value: String? = ProcessInfo.processInfo.environment["PS_TEST_PORT_RANGE"])
@@ -173,10 +209,7 @@
     }
 
     private func makeConnection(_ sshd: TestSSHD, knownHostsFile: URL? = nil) -> SSHConnection {
-        let file =
-            knownHostsFile
-            ?? FileManager.default.temporaryDirectory
-            .appendingPathComponent("kh-\(UUID().uuidString).json")
+        let file = knownHostsFile ?? sshd.dir.appendingPathComponent("kh-\(UUID().uuidString).json")
         return SSHConnection(
             host: sshd.hostConfig(),
             key: sshd.clientKeyMaterial,
@@ -184,10 +217,9 @@
         )
     }
 
-    @Suite(.serialized) struct SSHConnectionIntegrationTests {
+    @Suite(.serialized, SharedSSHDTrait()) struct SSHConnectionIntegrationTests {
         @Test func connectsAndExecsCommand() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             try await connection.connect()
             let output = try await connection.exec("echo hello")
@@ -196,8 +228,7 @@
         }
 
         @Test func startsOnAnotherPortWhenThePickedOneIsTaken() async throws {
-            let holder = try TestSSHD()
-            defer { holder.stop() }
+            let holder = try #require(TestSSHD.current)
             var picks = [holder.port]
             let sshd = try TestSSHD(pickPort: { picks.popLast() ?? TestSSHD.freePort() })
             defer { sshd.stop() }
@@ -210,17 +241,15 @@
         }
 
         @Test func fallsBackToAlternateHostname() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             var host = sshd.hostConfig()
             host.hostname = "127.0.0.2"
             host.alternateHostnames = ["127.0.0.1"]
+            let file = sshd.dir.appendingPathComponent("kh-\(UUID().uuidString).json")
             let connection = SSHConnection(
                 host: host,
                 key: sshd.clientKeyMaterial,
-                knownHosts: KnownHostsStore(
-                    fileURL: FileManager.default.temporaryDirectory
-                        .appendingPathComponent("kh-\(UUID().uuidString).json"))
+                knownHosts: KnownHostsStore(fileURL: file)
             )
 
             try await connection.connect()
@@ -229,32 +258,13 @@
             await connection.disconnect()
         }
 
-        @Test func connectsThroughJumpHost() async throws {
+        @Test func connectsThroughJumpHostAndRecordsBothHostKeys() async throws {
+            let target = try #require(TestSSHD.current)
             let bastion = try TestSSHD()
             defer { bastion.stop() }
-            let target = try TestSSHD()
-            defer { target.stop() }
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
-            let connection = SSHConnection(
-                host: target.hostConfig(),
-                key: target.clientKeyMaterial,
-                knownHosts: KnownHostsStore(fileURL: file),
-                hops: [SSHHop(host: bastion.hostConfig(), key: bastion.clientKeyMaterial)]
-            )
-            try await connection.connect()
-            let output = try await connection.exec("echo jumped")
-            #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "jumped")
-            await connection.disconnect()
-        }
-
-        @Test func jumpHostRecordsBothHostKeys() async throws {
-            let bastion = try TestSSHD()
-            defer { bastion.stop() }
-            let target = try TestSSHD()
-            defer { target.stop() }
-            let file = FileManager.default.temporaryDirectory
-                .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
             let store = KnownHostsStore(fileURL: file)
             let connection = SSHConnection(
                 host: target.hostConfig(),
@@ -263,13 +273,14 @@
                 hops: [SSHHop(host: bastion.hostConfig(), key: bastion.clientKeyMaterial)]
             )
             try await connection.connect()
+            let output = try await connection.exec("echo jumped")
+            #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "jumped")
             await connection.disconnect()
             #expect(try store.entries().count == 2)
         }
 
         @Test(.timeLimit(.minutes(1))) func shellChannelEchoesInput() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             try await connection.connect()
             let shell = try await connection.openShell(cols: 80, rows: 24)
@@ -286,10 +297,10 @@
         }
 
         @Test func recordsHostKeyOnFirstUseAndMatchesOnSecondConnect() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
 
             let first = makeConnection(sshd, knownHostsFile: file)
             try await first.connect()
@@ -308,10 +319,10 @@
         }
 
         @Test func mismatchedHostKeyFailsConnection() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
             let store = KnownHostsStore(fileURL: file)
             try store.trust(
                 host: "127.0.0.1",
@@ -326,10 +337,8 @@
         }
 
         @Test func wrongKeyFailsAuthenticationQuickly() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
-            let file = FileManager.default.temporaryDirectory
-                .appendingPathComponent("kh-\(UUID().uuidString).json")
+            let sshd = try #require(TestSSHD.current)
+            let file = sshd.dir.appendingPathComponent("kh-\(UUID().uuidString).json")
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: .software(P256.Signing.PrivateKey()),
@@ -359,8 +368,7 @@
 
         @Test func failedChannelSetupClosesChildChannel() async throws {
             struct SetupFailure: Error {}
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             try await connection.connect()
             for _ in 0..<15 {
@@ -394,8 +402,7 @@
             _ call: @escaping @Sendable (SSHConnection) async throws -> Void
         ) async throws {
             struct SetupFailure: Error {}
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             try await connection.connect()
             let log = ChannelLog()
@@ -430,10 +437,9 @@
         }
 
         @Test func daemonDiesWhenOwnerIsKilled() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
-            let config = sshd.dir.appendingPathComponent("orphan_config")
-            let pidFile = sshd.dir.appendingPathComponent("orphan.pid")
+            let sshd = try #require(TestSSHD.current)
+            let config = sshd.dir.appendingPathComponent("orphan_config-\(UUID().uuidString)")
+            let pidFile = sshd.dir.appendingPathComponent("orphan-\(UUID().uuidString).pid")
             let envp = ["DAEMON_SCRIPT=\(TestSSHD.daemonScript)", "PATH=/usr/bin:/bin:/usr/sbin"]
             let argv = ["/bin/sh", "-c", "/bin/sh -c \"$DAEMON_SCRIPT\" sh '\(config.path)' $$ & wait"]
             let cArgv = argv.map { strdup($0) } + [nil]
@@ -483,8 +489,7 @@
         }
 
         @Test func execWorksWhileShellChannelOpen() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             try await connection.connect()
             let shell = try await connection.openShell(cols: 80, rows: 24)
@@ -526,8 +531,7 @@
         }
 
         @Test func execChannelGetsUTF8Locale() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             try await connection.connect()
             let output = try await connection.exec("printenv LANG")
@@ -536,8 +540,7 @@
         }
 
         @Test(.timeLimit(.minutes(1))) func shellChannelGetsUTF8Locale() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             try await connection.connect()
             let shell = try await connection.openShell(cols: 80, rows: 24)
@@ -563,6 +566,7 @@
             )
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
             let connection = SSHConnection(
                 host: host,
                 key: .software(P256.Signing.PrivateKey()),
@@ -591,8 +595,7 @@
         }
 
         @Test func runBoundedReturnsValueAndDisconnects() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             let value = try await connection.runBounded(timeout: 10) { conn in
                 let connected = await conn.isConnected
@@ -605,8 +608,7 @@
 
         @Test func runBoundedRethrowsBodyErrorAndDisconnects() async throws {
             struct Boom: Error {}
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             await #expect(throws: Boom.self) {
                 try await connection.runBounded(timeout: 10) { _ -> Int in throw Boom() }
@@ -616,8 +618,7 @@
 
         @Test(.timeLimit(.minutes(1)))
         func runBoundedTimesOutHangingBodyAndDisconnects() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             let release = Gate()
             await #expect(throws: DeadlineExceeded.self) {
@@ -631,16 +632,17 @@
         }
 
         @Test func runBoundedPropagatesConnectFailure() async throws {
-            let sshd = try TestSSHD()
-            let host = sshd.hostConfig()
-            sshd.stop()
-            #expect(!TestSSHD.accepts(port: host.port))
+            let port = TestSSHD.freePort()
+            #expect(!TestSSHD.accepts(port: port))
+            let host = HostConfig(
+                name: "test", hostname: "127.0.0.1", port: port, username: NSUserName(), keyTag: "test")
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
             let connection = SSHConnection(
                 host: host,
-                key: sshd.clientKeyMaterial,
-                knownHosts: KnownHostsStore(
-                    fileURL: FileManager.default.temporaryDirectory
-                        .appendingPathComponent("kh-\(UUID().uuidString).json"))
+                key: .software(P256.Signing.PrivateKey()),
+                knownHosts: KnownHostsStore(fileURL: file)
             )
             let ran = OutcomeBox()
             let clock = ContinuousClock()
@@ -657,8 +659,7 @@
         }
 
         @Test func corruptKnownHostsFailsHandshakeAndLeavesFileUntouched() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
             defer { try? FileManager.default.removeItem(at: file) }
@@ -688,8 +689,7 @@
         }
 
         @Test func execReturnsExitStatusFailure() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)
             try await connection.connect()
             await #expect(throws: (any Error).self) {

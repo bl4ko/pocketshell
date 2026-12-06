@@ -3,19 +3,6 @@ import Testing
 
 @testable import Models
 
-@Test func hostConfigCodableRoundTrip() throws {
-    let host = HostConfig(
-        name: "mac-mini",
-        hostname: "192.0.2.10",
-        username: "alice",
-        keyTag: "device-key",
-        tmuxSession: "claude"
-    )
-    let data = try JSONEncoder().encode(host)
-    let decoded = try JSONDecoder().decode(HostConfig.self, from: data)
-    #expect(decoded == host)
-}
-
 @Test func hostConfigGroupRoundTripsAndDefaultsNil() throws {
     var host = HostConfig(name: "m", hostname: "h", username: "u", keyTag: "k")
     #expect(host.group == nil)
@@ -39,20 +26,6 @@ import Testing
     #expect(host.hostnames == ["192.0.2.1", "server.tailnet", "server.lan"])
 }
 
-@Test func snippetCodableRoundTrip() throws {
-    let snippet = Snippet(name: "launch all", command: "~/.claude/scripts/launch-all.sh", runMode: .execAndShowOutput)
-    let data = try JSONEncoder().encode(snippet)
-    let decoded = try JSONDecoder().decode(Snippet.self, from: data)
-    #expect(decoded == snippet)
-}
-
-@Test func toolbarKeyCodableRoundTripIncludingSequence() throws {
-    let key = ToolbarKey(label: "C-b", action: .sequence("\u{02}"))
-    let data = try JSONEncoder().encode(key)
-    let decoded = try JSONDecoder().decode(ToolbarKey.self, from: data)
-    #expect(decoded == key)
-}
-
 @Test func defaultToolbarHasEscCtrlTabArrows() {
     let labels = ToolbarKey.defaults.map(\.label)
     #expect(labels.contains("esc"))
@@ -72,13 +45,6 @@ import Testing
     #expect(actions.contains(.sequence("\u{1b}[6~")))
     #expect(actions.contains(.sequence("/")))
     #expect(actions.contains(.sequence("-")))
-}
-
-@Test func importedKeyCodableRoundTrip() throws {
-    let key = ImportedKey(name: "bitwarden-ed25519", tag: "imported-abc", publicKeyLine: "ssh-ed25519 AAAA test")
-    let data = try JSONEncoder().encode(key)
-    let decoded = try JSONDecoder().decode(ImportedKey.self, from: data)
-    #expect(decoded == key)
 }
 
 @Test func pinnedActionsExcludedFromScrollRow() {

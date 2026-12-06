@@ -34,6 +34,7 @@
         private let firstAudioTimeout: TimeInterval
         private let stallTimeout: TimeInterval
         private let keepaliveInterval: Duration
+        private let tickInterval: Duration
         private let clock: @Sendable () -> TimeInterval
         private var socket: SonioxSocket?
         private var outbox: AsyncStream<SocketMessage>.Continuation?
@@ -78,6 +79,7 @@
             line: @escaping @MainActor () -> AudioLine?, connect: @escaping SonioxConnect = WebSocketConnection.connect,
             firstAudioTimeout: TimeInterval = 4, stallTimeout: TimeInterval = 2,
             keepaliveInterval: Duration = .seconds(20),
+            tickInterval: Duration = .milliseconds(50),
             clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
         ) {
             self.apiKey = apiKey
@@ -88,6 +90,7 @@
             self.firstAudioTimeout = firstAudioTimeout
             self.stallTimeout = stallTimeout
             self.keepaliveInterval = keepaliveInterval
+            self.tickInterval = tickInterval
             self.clock = clock
         }
 
@@ -207,9 +210,10 @@
 
         private func startTicker() {
             ticker?.cancel()
+            let tickInterval = tickInterval
             ticker = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(50))
+                    try? await Task.sleep(for: tickInterval)
                     guard let self, !Task.isCancelled, self.isSpeaking else { return }
                     self.tick()
                 }

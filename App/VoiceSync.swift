@@ -37,14 +37,18 @@ final class VoiceSync: ObservableObject {
     private var marks: SyncedFields
     private var observer: AnyCancellable?
 
-    init(defaults: UserDefaults = .standard, vault: Vault = .keychain) {
+    init(
+        defaults: UserDefaults = .standard,
+        vault: Vault = .keychain,
+        debounce: DispatchQueue.SchedulerTimeType.Stride = .seconds(1)
+    ) {
         self.defaults = defaults
         self.vault = vault
         state = Self.load(Self.settingsStateKey, from: defaults)
         marks = Self.load(Self.keyMarksKey, from: defaults) ?? SyncedFields()
         settings()
         observer = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: defaults)
-            .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
+            .debounce(for: debounce, scheduler: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.noteEdits() } }
     }
 

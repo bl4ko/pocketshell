@@ -5,7 +5,7 @@
     import Testing
     import VoiceKit
 
-    @Test func streamedMicrophoneBuffersBecomePhrasesAndCommands() async throws {
+    @Test(.timeLimit(.minutes(1))) func streamedMicrophoneBuffersBecomePhrasesAndCommands() async throws {
         guard #available(macOS 26, *) else { return }
         guard await SpeechTranscriber.installedLocales.contains(where: { $0.language.languageCode == .english }) else {
             return

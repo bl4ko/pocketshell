@@ -29,17 +29,18 @@ private final class ReplyRig {
                     return ""
                 },
                 focus: { _ in true },
-                current: { CurrentTarget(tmuxSession: "work", windowIndex: 2, windowID: "@7") }))
+                current: { CurrentTarget(tmuxSession: "work", windowIndex: 2, windowID: "@7") },
+                sleep: { _ in }))
         brain = VoiceBrain(
             hostID: "host-1", hostName: "devbox", ears: ears, mouth: mouth, model: model, toolbox: toolbox,
-            pollInterval: .seconds(60), clock: { [weak self] in self?.time ?? 0 })
+            pollInterval: .seconds(60), tickInterval: .milliseconds(10), clock: { [weak self] in self?.time ?? 0 })
         brain.readsReplies = readsReplies
         await brain.start()
         _ = await eventually { !self.brain.toolbox.agents.isEmpty }
     }
 
-    deinit {
-        MainActor.assumeIsolated { brain.end() }
+    isolated deinit {
+        brain.end()
     }
 
     var transcriptReads: Int { commands.filter { $0.contains("@@psh-file:") }.count }
@@ -112,7 +113,7 @@ private let longAnswer = """
     await rig.send("tell claude to run the migration tests again")
     rig.brain.noteAgents(try rig.agents(api: .busy))
     rig.brain.noteAgents(try rig.agents(api: .idle))
-    try await Task.sleep(for: .milliseconds(100))
+    try await Task.sleep(for: .milliseconds(30))
     #expect(rig.transcriptReads == 0, "one idle frame is not the end of the turn")
     rig.brain.noteAgents(try rig.agents(api: .idle))
     #expect(await eventually { rig.mouth.spoken == ["Api: All 42 migration tests pass."] })
@@ -149,7 +150,7 @@ private let longAnswer = """
     rig.brain.noteAgents(try rig.agents(api: .idle))
     rig.brain.noteAgents(try rig.agents(api: .idle))
     #expect(await eventually { rig.transcriptReads == 1 })
-    try await Task.sleep(for: .milliseconds(100))
+    try await Task.sleep(for: .milliseconds(30))
     #expect(rig.mouth.spoken.isEmpty, "an older turn in the transcript is not the reply")
     rig.transcript = try claudeTranscript(prompt: sentText, answer: "Done, all green.")
     rig.brain.noteAgents(try rig.agents(api: .idle))
@@ -262,11 +263,11 @@ private let longAnswer = """
     rig.ears.partial("so what about")
     try rig.finishAPI()
     #expect(await eventually { rig.transcriptReads == 1 })
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty)
     rig.ears.phrase("so what about codex")
     #expect(await eventually { rig.mouth.finishes == 3 })
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty, "the reply waits until the answer to the user is done")
     rig.mouth.settle()
     rig.time = 12
@@ -294,7 +295,7 @@ private let longAnswer = """
     #expect(await eventually { rig.model.requests.count == 4 && rig.mouth.finishes == 4 })
     rig.mouth.settle()
     rig.time = 30
-    try await Task.sleep(for: .milliseconds(400))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty)
 }
 
@@ -313,7 +314,7 @@ private let longAnswer = """
     #expect(rig.mouth.spoken.first?.hasPrefix("Codex in reviewer asks about UniFi site") == true)
     rig.mouth.settle()
     rig.time = 20
-    try await Task.sleep(for: .milliseconds(400))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.count == 1, "an open question holds the reply")
     rig.brain.noteAgents(try rig.agents(api: .idle))
     #expect(await eventually { rig.mouth.spoken.last == "Api: All tests pass." })
@@ -332,7 +333,7 @@ private let longAnswer = """
     #expect(await eventually { rig.mouth.spoken.first?.hasPrefix("Claude in api asks about UniFi site") == true })
     rig.mouth.settle()
     rig.time = 30
-    try await Task.sleep(for: .milliseconds(400))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.count == 1)
     #expect(rig.transcriptReads == 0)
 }

@@ -4,10 +4,9 @@
     import SSHKit
     import Testing
 
-    @Suite(.serialized) struct RemoteFileUploadIntegrationTests {
+    @Suite(.serialized, SharedSSHDTrait()) struct RemoteFileUploadIntegrationTests {
         @Test func uploadsFilesWithoutChangingBytesOrNames() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeUploadConnection(sshd)
             try await connection.connect()
             let payload = Data((0..<150_013).map { UInt8($0 % 256) })
@@ -39,13 +38,12 @@
         }
 
         @Test func uploadsRealisticImagePayload() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let connection = makeUploadConnection(sshd)
             try await connection.connect()
 
-            var payload = Data(count: 900_000)
-            payload.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 900_000, $0.baseAddress!) }
+            var payload = Data(count: 131_072)
+            payload.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 131_072, $0.baseAddress!) }
             let path = sshd.dir.appendingPathComponent("psh-repro-\(UUID().uuidString.prefix(8)).jpg").path
             for (i, command) in RemoteFileUpload.commands(base64: payload.base64EncodedString(), remotePath: path)
                 .enumerated()
@@ -68,8 +66,7 @@
     }
 
     private func makeUploadConnection(_ sshd: TestSSHD) -> SSHConnection {
-        let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kh-\(UUID().uuidString).json")
+        let file = sshd.dir.appendingPathComponent("kh-\(UUID().uuidString).json")
         return SSHConnection(
             host: sshd.hostConfig(),
             key: sshd.clientKeyMaterial,

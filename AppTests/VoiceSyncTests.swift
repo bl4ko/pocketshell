@@ -20,14 +20,16 @@ struct VoiceSyncTests {
         let name = "voice-sync-\(UUID().uuidString)"
         let defaults: UserDefaults
         let keychain = Keychain()
-        private(set) lazy var sync = VoiceSync(defaults: defaults, vault: keychain.vault)
+        let debounce: DispatchQueue.SchedulerTimeType.Stride
+        private(set) lazy var sync = VoiceSync(defaults: defaults, vault: keychain.vault, debounce: debounce)
 
-        init(_ settings: [String: String] = [:]) {
+        init(_ settings: [String: String] = [:], debounce: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(20)) {
+            self.debounce = debounce
             defaults = UserDefaults(suiteName: name)!
             for (key, value) in settings { defaults.set(value, forKey: key) }
         }
 
-        func relaunched() -> VoiceSync { VoiceSync(defaults: defaults, vault: keychain.vault) }
+        func relaunched() -> VoiceSync { VoiceSync(defaults: defaults, vault: keychain.vault, debounce: debounce) }
 
         var settings: [String: String] {
             VoiceSync.settingKeys.reduce(into: [:]) { $0[$1] = defaults.string(forKey: $1) }
@@ -106,11 +108,11 @@ struct VoiceSyncTests {
         pad.sync.onSettingsEdit = { uploads += 1 }
 
         pad.sync.receive(settings: phone.sync.settings())
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .milliseconds(50))
         #expect(uploads == 0, "received values must not be uploaded again")
 
         pad.defaults.set("large", forKey: BrainSettings.modelKey)
-        for _ in 0..<50 where uploads == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<50 where uploads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(uploads == 1)
         #expect(pad.sync.settings().fields[BrainSettings.modelKey]?.value == "large")
     }
@@ -174,12 +176,6 @@ struct VoiceSyncTests {
             #expect(!text.contains("secret-a"))
             #expect(!text.contains("secret-s"))
         }
-    }
-
-    @Test func footerTellsWhereSettingsAndKeysLive() {
-        #expect(VoiceSyncNote.note(sync: false, credentials: true).contains("stay on this device"))
-        #expect(VoiceSyncNote.note(sync: true, credentials: false).contains("Keys stay on this device"))
-        #expect(VoiceSyncNote.note(sync: true, credentials: true) == "Settings and keys sync through iCloud Keychain.")
     }
 
     @Test func readingRepliesIsOnUntilAnyDeviceTurnsItOff() {

@@ -69,6 +69,7 @@ public final class VoiceBrain: ObservableObject {
     private let clock: @MainActor () -> TimeInterval
     private let now: @MainActor () -> Date
     private let pollInterval: Duration
+    private let tickInterval: Duration
     private var machine: TurnTaking
     private var events = AgentEventQueue()
     private var detector = AgentEventDetector()
@@ -112,6 +113,7 @@ public final class VoiceBrain: ObservableObject {
         hostID: String, hostName: String, ears: VoiceEars, mouth: VoiceMouth, model: BrainModel?,
         toolbox: AgentToolbox, store: ConversationStore? = nil, audio: Audio = .none,
         pollInterval: Duration = .seconds(5),
+        tickInterval: Duration = .milliseconds(150),
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
@@ -124,6 +126,7 @@ public final class VoiceBrain: ObservableObject {
         self.store = store
         self.audio = audio
         self.pollInterval = pollInterval
+        self.tickInterval = tickInterval
         self.clock = clock
         self.now = now
         conversation = Conversation(hostID: hostID, now: now())
@@ -185,10 +188,11 @@ public final class VoiceBrain: ObservableObject {
             return
         }
         guard mode == .starting else { return }
+        let tickInterval = tickInterval
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.feed(.tick)
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: tickInterval)
             }
         }
         guard model != nil else {

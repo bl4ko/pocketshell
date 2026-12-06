@@ -19,14 +19,20 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
 
     @Published private(set) var status: String?
     @Published private(set) var isWorking = false
-    @Published private(set) var configuredURL = UserDefaults.standard.string(forKey: AppSettings.pushRelayURLKey)
+    @Published private(set) var configuredURL: String?
 
     private static let pairingAccount = "push-relay-pairing"
     private static let hostAccountPrefix = "push-relay-host-"
+    private let defaults: UserDefaults
     private var deviceToken: String?
 
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        configuredURL = defaults.string(forKey: AppSettings.pushRelayURLKey)
+    }
+
     var isConfigured: Bool {
-        UserDefaults.standard.string(forKey: AppSettings.pushRelayURLKey) != nil
+        defaults.string(forKey: AppSettings.pushRelayURLKey) != nil
             && PasswordVault.get(account: Self.pairingAccount) != nil
     }
 
@@ -55,12 +61,12 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
         let url = try Self.validatedURL(urlString)
         let secret = newSecret.isEmpty ? PasswordVault.get(account: Self.pairingAccount) : newSecret
         guard let secret, secret.count >= 16 else { throw PushRelayError.invalidPairingSecret }
-        UserDefaults.standard.set(url.absoluteString, forKey: AppSettings.pushRelayURLKey)
+        defaults.set(url.absoluteString, forKey: AppSettings.pushRelayURLKey)
         configuredURL = url.absoluteString
         PasswordVault.set(secret, account: Self.pairingAccount)
         registerWithAPNs()
         if deviceToken != nil {
-            try await updateDevice(enabled: UserDefaults.standard.bool(forKey: AppSettings.agentNotifyKey))
+            try await updateDevice(enabled: defaults.bool(forKey: AppSettings.agentNotifyKey))
         }
         status = savedStatus
     }
@@ -79,7 +85,7 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
         deviceToken = data.map { String(format: "%02x", $0) }.joined()
         Task {
             do {
-                let enabled = UserDefaults.standard.bool(forKey: AppSettings.agentNotifyKey)
+                let enabled = defaults.bool(forKey: AppSettings.agentNotifyKey)
                 try await updateDevice(enabled: enabled)
                 status = enabled ? "This iPhone is registered for agent alerts." : status
                 if !enabled { UIApplication.shared.unregisterForRemoteNotifications() }
@@ -177,7 +183,7 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
     }
 
     private func relayURL() throws -> URL {
-        guard let value = UserDefaults.standard.string(forKey: AppSettings.pushRelayURLKey) else {
+        guard let value = defaults.string(forKey: AppSettings.pushRelayURLKey) else {
             throw PushRelayError.notConfigured
         }
         return try Self.validatedURL(value)

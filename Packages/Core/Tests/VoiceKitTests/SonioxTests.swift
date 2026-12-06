@@ -292,7 +292,9 @@ import Testing
     let factory = SocketFactory()
     let line = FakeLine()
     let clock = LockedClock(100)
-    let mouth = SonioxMouth(apiKey: "test-key", line: { line }, connect: factory.connect, clock: { clock.value })
+    let mouth = SonioxMouth(
+        apiKey: "test-key", line: { line }, connect: factory.connect, tickInterval: .milliseconds(10),
+        clock: { clock.value })
     let log = MouthLog(mouth)
     mouth.speak("Hello there world.")
     let socket = try #require(factory.last)
@@ -304,7 +306,7 @@ import Testing
     #expect(log.events.suffix(2) == [.upcoming("world."), .heard(" there", reply: nil)])
     socket.push(audioReply("s1", Data(), end: true))
     socket.push(#"{"terminated":true,"stream_id":"s1"}"#)
-    try await Task.sleep(for: .milliseconds(120))
+    try await Task.sleep(for: .milliseconds(35))
     #expect(log.events.count == 5)
     clock.value = 101
     line.playAll()
@@ -319,12 +321,13 @@ import Testing
     let line = FakeLine()
     let clock = LockedClock(50)
     let mouth = SonioxMouth(
-        apiKey: "test-key", line: { line }, connect: factory.connect, stallTimeout: 2, clock: { clock.value })
+        apiKey: "test-key", line: { line }, connect: factory.connect, stallTimeout: 2, tickInterval: .milliseconds(10),
+        clock: { clock.value })
     mouth.stream("Claude in the API project is still wai", reply: 2)
     let socket = try #require(factory.last)
     #expect(await eventually { socket.sent.count == 2 })
     clock.value = 51.9
-    try await Task.sleep(for: .milliseconds(120))
+    try await Task.sleep(for: .milliseconds(35))
     #expect(socket.sent.count == 2)
     clock.value = 52.1
     #expect(await eventually { socket.sent.count == 3 })
@@ -344,11 +347,12 @@ import Testing
 @Test func sonioxMouthKeepsAtMostThreeStreamsOpen() async throws {
     let factory = SocketFactory()
     let line = FakeLine()
-    let mouth = SonioxMouth(apiKey: "test-key", line: { line }, connect: factory.connect)
+    let mouth = SonioxMouth(
+        apiKey: "test-key", line: { line }, connect: factory.connect, tickInterval: .milliseconds(10))
     for text in ["One.", "Two.", "Three.", "Four."] { mouth.speak(text) }
     let socket = try #require(factory.last)
     #expect(await eventually { socket.sent.count == 6 })
-    try await Task.sleep(for: .milliseconds(50))
+    try await Task.sleep(for: .milliseconds(25))
     #expect(socket.sent.count == 6)
     socket.push(audioReply("s1", pcm(samples: 240), end: true))
     socket.push(#"{"terminated":true,"stream_id":"s1"}"#)
@@ -361,7 +365,8 @@ import Testing
 @Test func sonioxMouthStopCancelsStreamsAndIgnoresLateAudio() async throws {
     let factory = SocketFactory()
     let line = FakeLine()
-    let mouth = SonioxMouth(apiKey: "test-key", line: { line }, connect: factory.connect)
+    let mouth = SonioxMouth(
+        apiKey: "test-key", line: { line }, connect: factory.connect, tickInterval: .milliseconds(10))
     let log = MouthLog(mouth)
     mouth.stream("Long reply that the user interrupts. ", reply: 1)
     let socket = try #require(factory.last)
@@ -372,7 +377,7 @@ import Testing
     #expect(line.stopCount == 1)
     #expect(await eventually { socket.sentJSON.contains { $0["cancel"] as? Bool == true } })
     socket.push(audioReply("s1", pcm(samples: 480), marks: marks(" that")))
-    try await Task.sleep(for: .milliseconds(50))
+    try await Task.sleep(for: .milliseconds(25))
     #expect(line.scheduled.count == 1)
     #expect(log.events == [.started, .upcoming("Long"), .heard("Long", reply: 1), .idle])
     mouth.speak("Next turn.")
@@ -401,14 +406,15 @@ import Testing
 
     let clock = LockedClock(10)
     let slow = SonioxMouth(
-        apiKey: "key", line: { line }, connect: factory.connect, firstAudioTimeout: 4, clock: { clock.value })
+        apiKey: "key", line: { line }, connect: factory.connect, firstAudioTimeout: 4, tickInterval: .milliseconds(10),
+        clock: { clock.value })
     slow.onFailure = { failures.append(($0, $1, $2)) }
     slow.stream("Hello", reply: 3)
     slow.stream(" there", reply: 3)
     clock.value = 11.5
     slow.finish()
     clock.value = 15.4
-    try await Task.sleep(for: .milliseconds(120))
+    try await Task.sleep(for: .milliseconds(35))
     #expect(failures.count == 1)
     clock.value = 15.6
     #expect(await eventually { failures.count == 2 })
@@ -577,7 +583,8 @@ final class ScriptedMouth: ProviderMouth {
     let line = FakeLine()
     let clock = LockedClock(10)
     let primary = SonioxMouth(
-        apiKey: "test-key", line: { line }, connect: factory.connect, firstAudioTimeout: 4, clock: { clock.value })
+        apiKey: "test-key", line: { line }, connect: factory.connect, firstAudioTimeout: 4,
+        tickInterval: .milliseconds(10), clock: { clock.value })
     let fallback = TimedMouth(secondsPerCharacter: 0.0001)
     let mouth = FallbackMouth(primary: primary, fallback: fallback, clock: { clock.value })
     mouth.stream("Hmm, let me check.", reply: 1)
@@ -588,7 +595,7 @@ final class ScriptedMouth: ProviderMouth {
     #expect(await eventually { mouth.usingFallback })
     #expect(fallback.spoken == ["Hmm, let me check."])
     socket.push(audioReply("s1", pcm(samples: 2400), end: true, marks: marks("Hmm, let me check.")))
-    try await Task.sleep(for: .milliseconds(100))
+    try await Task.sleep(for: .milliseconds(35))
     #expect(line.scheduled.isEmpty)
     #expect(fallback.spoken == ["Hmm, let me check."])
 }
@@ -599,7 +606,8 @@ final class ScriptedMouth: ProviderMouth {
     let line = FakeLine()
     let clock = LockedClock(10)
     let mouth = SonioxMouth(
-        apiKey: "test-key", line: { line }, connect: factory.connect, firstAudioTimeout: 4, clock: { clock.value })
+        apiKey: "test-key", line: { line }, connect: factory.connect, firstAudioTimeout: 4,
+        tickInterval: .milliseconds(10), clock: { clock.value })
     var failures: [SonioxError] = []
     mouth.onFailure = { error, _, _ in failures.append(error) }
     for text in ["One.", "Two.", "Three.", "Four."] { mouth.speak(text) }
@@ -608,13 +616,13 @@ final class ScriptedMouth: ProviderMouth {
     for id in ["s3", "s2", "s1"] { socket.push(audioReply(id, pcm(samples: 240))) }
     #expect(await eventually { line.scheduled.count == 1 })
     clock.value = 16
-    try await Task.sleep(for: .milliseconds(150))
+    try await Task.sleep(for: .milliseconds(35))
     #expect(failures.isEmpty)
     socket.push(audioReply("s1", Data(), end: true))
     socket.push(#"{"terminated":true,"stream_id":"s1"}"#)
     #expect(await eventually { socket.sentJSON.last?["text"] as? String == "Four." })
     clock.value = 19.9
-    try await Task.sleep(for: .milliseconds(150))
+    try await Task.sleep(for: .milliseconds(35))
     #expect(failures.isEmpty)
     clock.value = 20.1
     #expect(await eventually { failures.count == 1 })
@@ -678,8 +686,10 @@ final class ScriptedEars: VoiceEars {
     let factory = SocketFactory()
     let microphone = FakeMicrophone()
     let clock = LockedClock(500)
+    let timer = ManualSleep()
     let ears = SonioxEars(
-        apiKey: "test-key", microphone: microphone, connect: factory.connect, clock: { clock.value })
+        apiKey: "test-key", microphone: microphone, connect: factory.connect, clock: { clock.value },
+        sleep: { @MainActor in await timer.sleep($0) })
     #expect(ears.hearsAgentText)
     var events: [EarsEvent] = []
     ears.onEvent = { events.append($0) }
@@ -712,7 +722,7 @@ final class ScriptedEars: VoiceEars {
     let said = socket.sentJSON.filter { $0["type"] as? String == "agent_text" }
     #expect(said.map { $0["text"] as? String } == ["Claude is ", ""])
     #expect(said.map { $0["end_of_segment"] as? Bool } == [false, true])
-    try await Task.sleep(for: .milliseconds(700))
+    #expect(timer.requested.isEmpty)
     #expect(!socket.sentJSON.contains { $0["type"] as? String == "finalize" })
 
     ears.muted = true

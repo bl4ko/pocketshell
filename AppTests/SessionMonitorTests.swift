@@ -118,12 +118,13 @@ struct SessionMonitorTests {
 
     func makeMonitor(
         hosts: [HostConfig],
+        defaults: UserDefaults = .standard,
         connector: @escaping SessionMonitor.Connector
     ) -> SessionMonitor {
         let store = AppStore()
         store.savedTabs = [:]
         store.hosts = hosts
-        return SessionMonitor(store: store, connector: connector)
+        return SessionMonitor(store: store, connector: connector, defaults: defaults)
     }
 
     func makeMonitor(host: HostConfig, script: Script) -> (SessionMonitor, FakeConnection) {
@@ -278,23 +279,17 @@ struct SessionMonitorTests {
         let script = Script()
         let connection = FakeConnection { try script.reply($0) }
         let calls = CallCounter()
-        let monitor = makeMonitor(hosts: [host]) { host in
+        let suite = "session-monitor-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: AppSettings.agentNotifyKey)
+        let monitor = makeMonitor(hosts: [host], defaults: defaults) { host in
             calls.record(host.id)
             if calls.count(host.id) == 2 { await gate.wait() }
             return connection
         }
         await monitor.pollOnce()
         let published = monitor.snapshot
-        let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: AppSettings.agentNotifyKey)
-        defaults.set(true, forKey: AppSettings.agentNotifyKey)
-        defer {
-            if let previous {
-                defaults.set(previous, forKey: AppSettings.agentNotifyKey)
-            } else {
-                defaults.removeObject(forKey: AppSettings.agentNotifyKey)
-            }
-        }
         monitor.stopPolling()
         script.capture = busyCapture
 

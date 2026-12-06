@@ -77,7 +77,7 @@ release() {
 
 mkdir -p "$build"
 take_over
-hang_up_orphan_shells
+[ "${PS_GATE_REAP_SHELLS:-0}" != 1 ] || hang_up_orphan_shells
 [ "${1:-}" != stop ] || exit 0
 echo "$group" > "$lock"
 trap release EXIT

@@ -30,6 +30,7 @@
 
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,

@@ -328,7 +328,21 @@ PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os
 UDID=${PICK%% *}
 [ "${PICK#* }" = "$SIM" ] || echo "PS_TEST_SIM not available, using: ${PICK#* }"
 DEST="id=$UDID"
-xcrun simctl boot "$UDID" 2>/dev/null || true
+boot_sim() {
+    err=$(xcrun simctl bootstatus "$1" -b 2>&1) && return 0
+    case "$err" in
+        *"NSPOSIXErrorDomain"*4*|*"code 4"*|*"Interrupted system call"*)
+            launchctl kickstart -k "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" 2>/dev/null \
+                || launchctl kickstart -k "gui/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" 2>/dev/null \
+                || true
+            xcrun simctl bootstatus "$1" -b
+            return $?
+            ;;
+    esac
+    echo "$err" >&2
+    return 1
+}
+boot_sim "$UDID"
 xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array \
     "en_US@sw=QWERTY;hw=Automatic" "ja_JP-Romaji@sw=Japanese-Romaji;hw=Automatic" \
     "ko_KR@sw=Korean 2-set;hw=Automatic" 2>/dev/null || true

@@ -15,6 +15,21 @@ PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os
 UDID=${PICK%% *}
 [ "${PICK#* }" = "$SIM" ] || echo "PS_TEST_SIM not available, using: ${PICK#* }"
 DEST="id=$UDID"
+boot_sim() {
+    err=$(xcrun simctl bootstatus "$1" -b 2>&1) && return 0
+    case "$err" in
+        *"NSPOSIXErrorDomain"*4*|*"code 4"*|*"Interrupted system call"*)
+            launchctl kickstart -k "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" 2>/dev/null \
+                || launchctl kickstart -k "gui/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" 2>/dev/null \
+                || true
+            xcrun simctl bootstatus "$1" -b
+            return $?
+            ;;
+    esac
+    echo "$err" >&2
+    return 1
+}
+boot_sim "$UDID"
 cd "$REPO"
 
 xcodegen generate

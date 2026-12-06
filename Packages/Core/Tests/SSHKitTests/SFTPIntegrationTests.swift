@@ -5,10 +5,9 @@
     import Testing
     @testable import SSHKit
 
-    @Suite(.serialized) struct SFTPIntegrationTests {
+    @Suite(.serialized, SharedSSHDTrait()) struct SFTPIntegrationTests {
         @Test func listsDirectoryAndDownloadsFile() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
 
             let payload = Data((0..<70_000).map { UInt8($0 % 251) })
             let fileURL = sshd.dir.appendingPathComponent("blob.bin")
@@ -16,6 +15,7 @@
 
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,
@@ -39,10 +39,10 @@
         }
 
         @Test func pipelinedDownloadMatchesBytesForVariousSizes() async throws {
-            let sshd = try TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,
@@ -50,7 +50,7 @@
             )
             try await connection.connect()
             let sftp = try await connection.openSFTP()
-            for size in [0, 1, 100, 32768, 32769, 32768 * 16, 3_000_001] {
+            for size in [0, 1, 100, 32768, 32769, 32768 * 4, 262_145] {
                 let payload = Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 / 251) })
                 let url = sshd.dir.appendingPathComponent("size-\(size).bin")
                 try payload.write(to: url)

@@ -5,17 +5,36 @@ import VoiceKit
 
 @testable import BrainKit
 
+final class StreamGate: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+
+    init() {
+        (stream, continuation) = AsyncStream<Void>.makeStream()
+    }
+
+    func open() { continuation.finish() }
+
+    func wait() async {
+        for await _ in stream {}
+    }
+}
+
 final class ScriptedModel: BrainModel, @unchecked Sendable {
     private let lock = NSLock()
     private var replies: [Result<[BrainStreamEvent], BrainError>]
+    private var gates: [StreamGate]
     private var received: [[ChatMessage]] = []
     private var receivedTools: [[ToolDefinition]] = []
     private var warmed = 0
     let delay: Duration
 
-    init(_ replies: [Result<[BrainStreamEvent], BrainError>], delay: Duration = .zero) {
+    init(
+        _ replies: [Result<[BrainStreamEvent], BrainError>], delay: Duration = .zero, gates: [StreamGate] = []
+    ) {
         self.replies = replies
         self.delay = delay
+        self.gates = gates
     }
 
     var requests: [[ChatMessage]] { lock.withLock { received } }
@@ -27,14 +46,21 @@ final class ScriptedModel: BrainModel, @unchecked Sendable {
     }
 
     func stream(_ messages: [ChatMessage], tools: [ToolDefinition]) -> AsyncThrowingStream<BrainStreamEvent, Error> {
-        let reply = lock.withLock { () -> Result<[BrainStreamEvent], BrainError> in
+        let (reply, gate) = lock.withLock { () -> (Result<[BrainStreamEvent], BrainError>, StreamGate?) in
             received.append(messages)
             receivedTools.append(tools)
-            return replies.isEmpty ? .success([.text("Okay."), .finished("stop")]) : replies.removeFirst()
+            let reply = replies.isEmpty ? .success([.text("Okay."), .finished("stop")]) : replies.removeFirst()
+            let gate = gates.isEmpty ? nil : gates.removeFirst()
+            return (reply, gate)
         }
         let delay = delay
         return AsyncThrowingStream { continuation in
             let task = Task {
+                if let gate { await gate.wait() }
+                if Task.isCancelled {
+                    continuation.finish()
+                    return
+                }
                 switch reply {
                 case .failure(let error):
                     continuation.finish(throwing: error)
@@ -69,7 +95,8 @@ private func makeToolbox(
                 return ""
             },
             focus: { _ in true },
-            current: { CurrentTarget(tmuxSession: "work", windowIndex: 2, windowID: "@7") }))
+            current: { CurrentTarget(tmuxSession: "work", windowIndex: 2, windowID: "@7") },
+            sleep: { _ in }))
 }
 
 @MainActor
@@ -94,13 +121,13 @@ private final class StagedRig {
             })
         brain = VoiceBrain(
             hostID: "host-1", hostName: "devbox", ears: ears, mouth: mouth, model: model, toolbox: toolbox,
-            pollInterval: .seconds(60), clock: { [weak self] in self?.time ?? 0 })
+            pollInterval: .seconds(60), tickInterval: .milliseconds(10), clock: { [weak self] in self?.time ?? 0 })
         await brain.start()
         _ = await eventually { !self.brain.toolbox.agents.isEmpty }
     }
 
-    deinit {
-        MainActor.assumeIsolated { brain.end() }
+    isolated deinit {
+        brain.end()
     }
 
     var spoken: [ChatMessage] { brain.conversation.messages.filter { $0.content?.hasPrefix("[app:") != true } }
@@ -133,14 +160,16 @@ private final class Rig {
                 },
                 focus: { _ in true },
                 unsentPrompt: { [weak self] agent in agent.isCurrent ? self?.unsent : nil },
-                current: { CurrentTarget(tmuxSession: "work", windowIndex: 2, windowID: "@7") }))
+                current: { CurrentTarget(tmuxSession: "work", windowIndex: 2, windowID: "@7") },
+                sleep: { _ in }))
         brain = VoiceBrain(
             hostID: "host-1", hostName: "devbox", ears: ears, mouth: mouth, model: model, toolbox: toolbox,
-            store: store, pollInterval: .seconds(60), clock: clock ?? { [weak self] in self?.time ?? 0 }, now: { now })
+            store: store, pollInterval: .seconds(60), tickInterval: .milliseconds(10),
+            clock: clock ?? { [weak self] in self?.time ?? 0 }, now: { now })
     }
 
-    deinit {
-        MainActor.assumeIsolated { brain.end() }
+    isolated deinit {
+        brain.end()
     }
 
     func phrase(_ text: String) {
@@ -317,7 +346,7 @@ private func call(_ id: String, _ name: String, _ arguments: String = "{}") -> T
     rig.brain.noteAgents(finished)
     rig.ears.phrase("words nobody said")
     rig.time = 60
-    try await Task.sleep(for: .milliseconds(400))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty)
     #expect(rig.model.requests.count == 1)
     #expect(rig.brain.caption == VoiceBrain.Caption(.app, VoiceBrain.pausedCaption))
@@ -338,14 +367,14 @@ private func call(_ id: String, _ name: String, _ arguments: String = "{}") -> T
     let rig = try Rig(ScriptedModel([]))
     await rig.brain.start()
     #expect(await eventually { !rig.brain.toolbox.agents.isEmpty })
-    try await Task.sleep(for: .milliseconds(50))
+    try await Task.sleep(for: .milliseconds(20))
     let agents = HostAgents.parse(try fixture("list-agents.txt"))
     var finished = agents
     finished[0].status = .idle
     rig.brain.noteAgents(agents)
     rig.brain.noteAgents(finished)
     rig.brain.noteAgents(finished)
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty)
     rig.time = 2
     #expect(await eventually { rig.mouth.spoken == ["Claude in api finished."] })
@@ -663,17 +692,25 @@ private func call(_ id: String, _ name: String, _ arguments: String = "{}") -> T
 @Test func fillersAreShortAndTheSameOneIsNotPlayedTwiceInARow() async throws {
     #expect(VoiceBrain.fillers.allSatisfy { $0.split(separator: " ").count <= 3 })
     #expect(Set(VoiceBrain.fillers).count == VoiceBrain.fillers.count)
+    let firstGate = StreamGate()
+    let secondGate = StreamGate()
+    defer {
+        firstGate.open()
+        secondGate.open()
+    }
     let rig = try await StagedRig(
         ScriptedModel(
             [.success([.text("One."), .finished("stop")]), .success([.text("Two."), .finished("stop")])],
-            delay: .milliseconds(800)))
+            gates: [firstGate, secondGate]))
     rig.time = 10
     rig.ears.phrase("first")
+    #expect(await eventually { rig.model.requests.count == 1 })
     rig.time = 11.9
-    try await Task.sleep(for: .milliseconds(200))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty)
     rig.time = 12.1
     #expect(await eventually { rig.mouth.spoken.count == 1 })
+    firstGate.open()
     #expect(await eventually { rig.mouth.finishes == 1 })
     rig.mouth.hear(rig.mouth.spoken[0] + " ")
     rig.mouth.settle()
@@ -682,10 +719,12 @@ private func call(_ id: String, _ name: String, _ arguments: String = "{}") -> T
 
     rig.time = 20
     rig.ears.phrase("second")
+    #expect(await eventually { rig.model.requests.count == 2 })
     rig.time = 22.5
     #expect(await eventually { rig.mouth.spoken.count == 2 })
     #expect(rig.mouth.spoken[0] != rig.mouth.spoken[1])
     #expect(rig.mouth.spoken.allSatisfy(VoiceBrain.fillers.contains))
+    secondGate.open()
     #expect(await eventually { rig.mouth.finishes == 2 })
     rig.mouth.hear("Two.", reply: rig.mouth.reply)
     rig.mouth.settle()
@@ -745,7 +784,7 @@ private func showPrompt(_ rig: StagedRig) async {
     #expect(rig.brain.waitingPrompts.map(\.agentName) == ["Codex in reviewer"])
     #expect(rig.brain.waitingPrompts.first?.prompt.choices.map(\.label) == ["Off site-wide (Recommended)", "Keep on"])
     let streamed = rig.mouth.streamed
-    try await Task.sleep(for: .milliseconds(200))
+    try await Task.sleep(for: .milliseconds(60))
     #expect(rig.mouth.streamed == streamed, "the cancelled reply must not continue")
     #expect(rig.spoken.map(\.content) == ["tell me everything", "Sentence 1.…", askSentence])
     #expect(rig.model.requests.count == 1)
@@ -758,17 +797,17 @@ private func showPrompt(_ rig: StagedRig) async {
     let rig = try await StagedRig(ScriptedModel([.success([.text("Codex is fine."), .finished("stop")])]))
     rig.ears.partial("so what about")
     await showPrompt(rig)
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty)
     #expect(rig.mouth.stops == 0)
     #expect(rig.brain.waitingPrompts.count == 1, "the card shows at once")
     rig.ears.phrase("so what about codex")
     #expect(await eventually { rig.mouth.finishes == 1 && rig.spoken.last?.content == "Codex is fine." })
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty)
     rig.mouth.settle()
     rig.time = 0.4
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.isEmpty)
     rig.time = 1
     #expect(await eventually { rig.mouth.spoken == [askSentence] })
@@ -853,7 +892,7 @@ private func showPrompt(_ rig: StagedRig) async {
     rig.time += VoiceBrain.toolGrace + 1
     rig.brain.noteAgents(agents)
     rig.time += 1
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.mouth.spoken.count == 1, "the question was not asked a second time")
 }
 
@@ -924,7 +963,7 @@ private func showPrompt(_ rig: StagedRig) async {
     if let agents = await rig.brain.toolbox.listAgents() { rig.brain.noteAgents(agents) }
     rig.mouth.settle()
     rig.time += 2
-    try await Task.sleep(for: .milliseconds(300))
+    try await Task.sleep(for: .milliseconds(40))
     #expect(rig.brain.waitingPrompts.isEmpty)
     #expect(rig.mouth.spoken == [askSentence])
 }

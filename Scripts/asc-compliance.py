@@ -10,6 +10,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 API = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "com.bl4ko.pocketshell"
+EXTERNAL_GROUP = "friends"
+WHATS_NEW = "Latest changes from main."
 build_version = sys.argv[1]
 
 
@@ -40,7 +42,8 @@ def call(method, path, body=None):
         req.add_header("Content-Type", "application/json")
         req.data = json.dumps(body).encode()
     with urllib.request.urlopen(req) as resp:
-        return json.load(resp)
+        raw = resp.read()
+        return json.loads(raw) if raw else None
 
 
 apps = call("GET", f"/apps?filter[bundleId]={BUNDLE_ID}")["data"]
@@ -71,8 +74,30 @@ for attempt in range(60):
         cleared.add(b["id"])
         print(f"export compliance cleared: build {build_version} ({b['id']})")
     if len(cleared) >= 2:
-        sys.exit(0)
+        break
     time.sleep(20)
+else:
+    sys.exit(f"gave up waiting: {len(cleared)}/2 builds of {build_version} visible")
 
-print(f"gave up waiting: {len(cleared)}/2 builds of {build_version} visible", file=sys.stderr)
-sys.exit(1)
+for attempt in range(90):
+    states = {i: call("GET", f"/builds/{i}?fields[builds]=processingState")["data"]["attributes"]["processingState"] for i in cleared}
+    if set(states.values()) == {"VALID"}:
+        break
+    if {"FAILED", "INVALID"} & set(states.values()):
+        sys.exit(f"build {build_version} processing failed: {states}")
+    time.sleep(20)
+else:
+    sys.exit(f"gave up waiting for build {build_version} processing: {states}")
+
+group = call("GET", f"/betaGroups?filter[app]={app_id}&filter[name]={EXTERNAL_GROUP}")["data"][0]["id"]
+call("POST", f"/betaGroups/{group}/relationships/builds", {"data": [{"type": "builds", "id": i} for i in cleared]})
+for i in cleared:
+    if call("GET", f"/builds/{i}/buildBetaDetail")["data"]["attributes"]["externalBuildState"] != "READY_FOR_BETA_SUBMISSION":
+        continue
+    locs = call("GET", f"/builds/{i}/betaBuildLocalizations")["data"]
+    if locs:
+        call("PATCH", f"/betaBuildLocalizations/{locs[0]['id']}", {"data": {"type": "betaBuildLocalizations", "id": locs[0]["id"], "attributes": {"whatsNew": WHATS_NEW}}})
+    else:
+        call("POST", "/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "en-US", "whatsNew": WHATS_NEW}, "relationships": {"build": {"data": {"type": "builds", "id": i}}}}})
+    call("POST", "/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions", "relationships": {"build": {"data": {"type": "builds", "id": i}}}}})
+    print(f"submitted build {build_version} ({i}) to {EXTERNAL_GROUP} beta review")

@@ -135,6 +135,9 @@ done
 step "gate self-test"
 run Scripts/ci-gate-test.sh || fail "Scripts/ci-gate-test.sh"
 
+step "ship script test"
+run python3 -I Scripts/asc-compliance-test.py || fail "Scripts/asc-compliance-test.py"
+
 step "swift format lint"
 run lint || fail "swift format lint --strict"
 

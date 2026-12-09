@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -12,6 +13,7 @@ API = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "com.bl4ko.pocketshell"
 EXTERNAL_GROUP = "friends"
 WHATS_NEW = "Latest changes from main."
+SUBMITTED = {"WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"}
 build_version = sys.argv[1]
 
 
@@ -41,9 +43,17 @@ def call(method, path, body=None):
     if body is not None:
         req.add_header("Content-Type", "application/json")
         req.data = json.dumps(body).encode()
-    with urllib.request.urlopen(req) as resp:
-        raw = resp.read()
-        return json.loads(raw) if raw else None
+    try:
+        with urllib.request.urlopen(req) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as err:
+        print(f"{method} {path}: HTTP {err.code}: {err.read().decode(errors='replace')}", file=sys.stderr)
+        raise
+    return json.loads(raw) if raw else None
+
+
+def external_state(build_id):
+    return call("GET", f"/builds/{build_id}/buildBetaDetail")["data"]["attributes"]["externalBuildState"]
 
 
 apps = call("GET", f"/apps?filter[bundleId]={BUNDLE_ID}")["data"]
@@ -92,12 +102,19 @@ else:
 group = call("GET", f"/betaGroups?filter[app]={app_id}&filter[name]={EXTERNAL_GROUP}")["data"][0]["id"]
 call("POST", f"/betaGroups/{group}/relationships/builds", {"data": [{"type": "builds", "id": i} for i in cleared]})
 for i in cleared:
-    if call("GET", f"/builds/{i}/buildBetaDetail")["data"]["attributes"]["externalBuildState"] != "READY_FOR_BETA_SUBMISSION":
+    if external_state(i) != "READY_FOR_BETA_SUBMISSION":
         continue
     locs = call("GET", f"/builds/{i}/betaBuildLocalizations")["data"]
     if locs:
         call("PATCH", f"/betaBuildLocalizations/{locs[0]['id']}", {"data": {"type": "betaBuildLocalizations", "id": locs[0]["id"], "attributes": {"whatsNew": WHATS_NEW}}})
     else:
         call("POST", "/betaBuildLocalizations", {"data": {"type": "betaBuildLocalizations", "attributes": {"locale": "en-US", "whatsNew": WHATS_NEW}, "relationships": {"build": {"data": {"type": "builds", "id": i}}}}})
-    call("POST", "/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions", "relationships": {"build": {"data": {"type": "builds", "id": i}}}}})
+    try:
+        call("POST", "/betaAppReviewSubmissions", {"data": {"type": "betaAppReviewSubmissions", "relationships": {"build": {"data": {"type": "builds", "id": i}}}}})
+    except urllib.error.HTTPError as err:
+        state = external_state(i) if err.code == 422 else None
+        if state not in SUBMITTED:
+            sys.exit(f"beta review submission of build {build_version} ({i}) failed: HTTP {err.code}, state {state}")
+        print(f"build {build_version} ({i}) already submitted to beta review: {state}")
+        continue
     print(f"submitted build {build_version} ({i}) to {EXTERNAL_GROUP} beta review")

@@ -10,6 +10,7 @@ public struct TabRecord: Codable, Equatable, Sendable {
     public var tabGroup: String?
     public var herdrSession: String?
     public var herdrWorkspaceID: String?
+    public var herdrMachine: HerdrMachine?
 
     public init(
         name: String? = nil,
@@ -20,7 +21,8 @@ public struct TabRecord: Codable, Equatable, Sendable {
         windowID: String? = nil,
         tabGroup: String? = nil,
         herdrSession: String? = nil,
-        herdrWorkspaceID: String? = nil
+        herdrWorkspaceID: String? = nil,
+        herdrMachine: HerdrMachine? = nil
     ) {
         self.name = name
         self.tmuxSession = tmuxSession
@@ -31,10 +33,15 @@ public struct TabRecord: Codable, Equatable, Sendable {
         self.tabGroup = tabGroup
         self.herdrSession = herdrSession
         self.herdrWorkspaceID = herdrWorkspaceID
+        self.herdrMachine = herdrMachine
     }
 
     public var groupName: String {
         herdrSession == nil ? tabGroup ?? tmuxSession ?? "Shells" : "Shells"
+    }
+
+    public func sameHerdrServer(as other: TabRecord) -> Bool {
+        herdrSession != nil && herdrSession == other.herdrSession && herdrMachine?.id == other.herdrMachine?.id
     }
 
     public func matchesWindow(of other: TabRecord) -> Bool {
@@ -47,7 +54,7 @@ public struct TabRecord: Codable, Equatable, Sendable {
         remote.map { record in
             let match = local.first {
                 if record.tmuxSession != nil { return $0.matchesWindow(of: record) }
-                if record.herdrSession != nil { return $0.herdrSession == record.herdrSession }
+                if record.herdrSession != nil { return $0.sameHerdrServer(as: record) }
                 return $0.tmuxSession == nil && $0.number == record.number
             }
             guard let match else { return record }
@@ -67,9 +74,7 @@ public struct TabRecord: Codable, Equatable, Sendable {
             {
                 continue
             }
-            if let session = record.herdrSession,
-                unique.contains(where: { $0.herdrSession == session })
-            {
+            if record.herdrSession != nil, unique.contains(where: { $0.sameHerdrServer(as: record) }) {
                 continue
             }
             unique.append(record)

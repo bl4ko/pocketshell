@@ -256,7 +256,7 @@ extension Herdr {
         "cline", "grok", "devin", "agy", "omp", "mastracode", "hermes", "kilo", "qodercli", "letta", "maki", "muse",
     ]
 
-    public static func focusCommand(session: String, paneID: String, in snapshot: HerdrSnapshot) -> String {
+    public static func focusCommand(session: HerdrServer, paneID: String, in snapshot: HerdrSnapshot) -> String {
         let outline = HerdrOutline(snapshot)
         guard let tab = outline.tab(containing: paneID) else {
             return zoomFocusCommand(session: session, paneID: paneID)
@@ -272,11 +272,11 @@ extension Herdr {
             : zoomFocusCommand(session: session, paneID: paneID)
     }
 
-    public static func zoomFocusCommand(session: String, paneID: String) -> String {
+    public static func zoomFocusCommand(session: HerdrServer, paneID: String) -> String {
         "\(zoomCommand(session: session, paneID: paneID, on: true)) && \(zoomCommand(session: session, paneID: paneID, on: false))"
     }
 
-    public static func zoomCommand(session: String, paneID: String, on: Bool) -> String {
+    public static func zoomCommand(session: HerdrServer, paneID: String, on: Bool) -> String {
         "\(commandPrefix(session: session)) pane zoom \(shellQuote(paneID)) \(on ? "--on" : "--off")"
     }
 
@@ -288,7 +288,8 @@ extension Herdr {
         return (paneID, tab.tabID)
     }
 
-    public static func unzoomCommands(session: String, tabIDs: Set<String>, in snapshot: HerdrSnapshot) -> [String] {
+    public static func unzoomCommands(session: HerdrServer, tabIDs: Set<String>, in snapshot: HerdrSnapshot) -> [String]
+    {
         (snapshot.layouts ?? []).filter { tabIDs.contains($0.tabID) && $0.zoomed }.compactMap { layout in
             (layout.focusedPaneID ?? layout.panes.first?.paneID).map {
                 zoomCommand(session: session, paneID: $0, on: false)
@@ -297,7 +298,7 @@ extension Herdr {
     }
 
     public static func createCommand(
-        session: String, item: HerdrNewItem, label: String = "", cwd: String? = nil, branch: String = ""
+        session: HerdrServer, item: HerdrNewItem, label: String = "", cwd: String? = nil, branch: String = ""
     ) -> String {
         var arguments: [String]
         switch item {
@@ -322,7 +323,7 @@ extension Herdr {
         return action("\(commandPrefix(session: session)) \(arguments.joined(separator: " ")) --focus")
     }
 
-    public static func startAgentCommand(session: String, name: String, kind: String, paneID: String) -> String {
+    public static func startAgentCommand(session: HerdrServer, name: String, kind: String, paneID: String) -> String {
         action(
             "\(commandPrefix(session: session)) agent start \(shellQuote(name)) --kind \(shellQuote(kind)) --pane \(shellQuote(paneID))"
         )
@@ -349,7 +350,7 @@ extension Herdr {
         }
     }
 
-    public static func renameCommand(session: String, target: HerdrTarget, label: String) -> String {
+    public static func renameCommand(session: HerdrServer, target: HerdrTarget, label: String) -> String {
         let label = label.trimmingCharacters(in: .whitespaces)
         let prefix = commandPrefix(session: session)
         switch target {
@@ -362,7 +363,7 @@ extension Herdr {
         }
     }
 
-    public static func closeCommand(session: String, target: HerdrTarget) -> String {
+    public static func closeCommand(session: HerdrServer, target: HerdrTarget) -> String {
         let prefix = commandPrefix(session: session)
         switch target {
         case .workspace(let id): return action("\(prefix) workspace close \(shellQuote(id))")

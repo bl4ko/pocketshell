@@ -196,7 +196,9 @@ struct HostTabsScreen: View {
         }
         .sheet(isPresented: $showHerdrSwitcher) {
             if let activeController {
-                HerdrSwitcherSheet(controller: activeController, hostName: host.name)
+                HerdrSwitcherSheet(
+                    controller: activeController, hostName: host.name, localServer: localHerdrServer,
+                    onOpen: { openHerdrSessionInNewTab(session: $0, workspaceID: nil) })
             }
         }
         .sheet(isPresented: $showDiff) {
@@ -235,7 +237,7 @@ struct HostTabsScreen: View {
                 if let herdrSession {
                     consumePendingTarget()
                     if tabs.isEmpty {
-                        openHerdrSessionInNewTab(session: herdrSession, workspaceID: herdrWorkspaceID)
+                        openHerdrSessionInNewTab(session: .local(herdrSession), workspaceID: herdrWorkspaceID)
                     }
                 } else if !(store.savedTabs[host.id.uuidString] ?? []).isEmpty {
                     restoreTabs()
@@ -359,7 +361,7 @@ struct HostTabsScreen: View {
             } label: {
                 Label("Snippets", systemImage: "text.badge.plus")
             }
-            if let selectedTab, tabStatuses[selectedTab] != nil {
+            if let selectedTab, tabStatuses[selectedTab] != nil, activeController?.herdrMachine == nil {
                 Button {
                     requestSkipPermissions(selectedTab)
                 } label: {
@@ -421,6 +423,12 @@ struct HostTabsScreen: View {
 
     private var herdrOnly: Bool { herdrSession != nil }
 
+    private var localHerdrServer: HerdrServer {
+        if let session = activeController?.herdrTarget?.session.localSession { return .local(session) }
+        let open = tabs.lazy.compactMap { $0.controller.herdrTarget?.session.localSession }.first
+        return .local(open ?? herdrSession ?? "default")
+    }
+
     private func debugReport() async -> String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
@@ -437,7 +445,7 @@ struct HostTabsScreen: View {
                 tab.id == selectedTab ? "selected" : "hidden",
                 "label=\(tabLabel(tab))",
                 "group=\(tab.group)",
-                "target=\(herdr.map { "herdr:\($0.session):\($0.workspaceID ?? "-")" } ?? tmux.map { "tmux:\($0.session):\($0.windowIndex.map(String.init) ?? "-"):\($0.windowID ?? "-")" } ?? "plain")",
+                "target=\(herdr.map { "herdr:\($0.session.key):\($0.workspaceID ?? "-")" } ?? tmux.map { "tmux:\($0.session):\($0.windowIndex.map(String.init) ?? "-"):\($0.windowID ?? "-")" } ?? "plain")",
                 tab.controller.diagnosticSummary,
             ].joined(separator: " | ")
         }.joined(separator: "\n")
@@ -507,7 +515,7 @@ struct HostTabsScreen: View {
         else { return "" }
         let pending = router.pending == nil ? "consumed" : "pending"
         if let target = activeController?.herdrTarget {
-            return "herdr:\(target.session):\(target.workspaceID ?? "-"):\(pending):\(tabs.count)"
+            return "herdr:\(target.session.key):\(target.workspaceID ?? "-"):\(pending):\(tabs.count)"
         }
         if let target = activeController?.tmuxTarget {
             return "tmux:\(target.session):\(target.windowIndex.map(String.init) ?? "-"):\(pending)"
@@ -619,8 +627,8 @@ struct HostTabsScreen: View {
             let backend: AppTab.Backend
             if let tmux = tab.controller.tmuxTarget {
                 backend = .tmux(session: tmux.session, windowIndex: tmux.windowIndex, windowID: tmux.windowID)
-            } else if let herdr = tab.controller.herdrTarget {
-                backend = .herdr(session: herdr.session, workspaceID: herdr.workspaceID)
+            } else if let herdr = tab.controller.herdrTarget, let session = herdr.session.localSession {
+                backend = .herdr(session: session, workspaceID: herdr.workspaceID)
             } else {
                 backend = .shell
             }
@@ -650,12 +658,12 @@ struct HostTabsScreen: View {
             return true
         case .herdrWorkspace(let session, let workspaceID), .herdrTab(let session, let workspaceID, _),
             .herdrPane(let session, let workspaceID, _, _):
-            if let tab = tabs.first(where: { $0.controller.herdrTarget?.session == session }) {
+            if let tab = tabs.first(where: { $0.controller.herdrTarget?.session.localSession == session }) {
                 selectedTab = tab.id
                 return true
             }
             guard !herdrOnly else { return false }
-            openHerdrSessionInNewTab(session: session, workspaceID: workspaceID.isEmpty ? nil : workspaceID)
+            openHerdrSessionInNewTab(session: .local(session), workspaceID: workspaceID.isEmpty ? nil : workspaceID)
             return true
         }
     }
@@ -684,6 +692,9 @@ struct HostTabsScreen: View {
         guard let tab = tabs.first(where: { $0.id == id }), tab.controller.phase == .attached else {
             return "The tab is not connected yet."
         }
+        if tab.controller.herdrMachine != nil {
+            return "Skip Permissions works only for agents on this host, not on a saved Herdr machine."
+        }
         let process = await tab.controller.agentProbe().flatMap(AgentPermissionSwitch.parseProbe)
         switch AgentPermissionSwitch.plan(for: process, status: tabStatuses[id]) {
         case .failure(let refusal):
@@ -708,7 +719,9 @@ struct HostTabsScreen: View {
 
     private var brainTarget: CurrentTarget? {
         guard let controller = activeController else { return nil }
-        if let herdr = controller.herdrTarget { return CurrentTarget(herdrSession: herdr.session) }
+        if let herdr = controller.herdrTarget {
+            return herdr.session.localSession.map { CurrentTarget(herdrSession: $0) }
+        }
         guard let tmux = controller.tmuxTarget else { return nil }
         return CurrentTarget(tmuxSession: tmux.session, windowIndex: tmux.windowIndex, windowID: tmux.windowID)
     }
@@ -720,14 +733,15 @@ struct HostTabsScreen: View {
             openWindowInNewTab(session: session, windowIndex: windowIndex, windowID: windowID)
             return true
         case .herdr(let session, let paneID, _, _):
-            guard let tab = tabs.first(where: { $0.controller.herdrTarget?.session == session }) else {
+            guard let tab = tabs.first(where: { $0.controller.herdrTarget?.session.localSession == session }) else {
                 if herdrOnly { return false }
-                openHerdrSessionInNewTab(session: session, workspaceID: nil)
+                openHerdrSessionInNewTab(session: .local(session), workspaceID: nil)
                 return true
             }
             selectedTab = tab.id
             guard let snapshot = await tab.controller.currentHerdrSnapshot() else { return false }
-            return await tab.controller.run(Herdr.focusCommand(session: session, paneID: paneID, in: snapshot)) != nil
+            return await tab.controller.run(Herdr.focusCommand(session: .local(session), paneID: paneID, in: snapshot))
+                != nil
         }
     }
 
@@ -767,7 +781,7 @@ struct HostTabsScreen: View {
     }
 
     private func requestSkipPermissions(_ id: UUID) {
-        guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        guard let tab = tabs.first(where: { $0.id == id }), tab.controller.herdrMachine == nil else { return }
         selectedTab = id
         skipPermissions.request(tab.controller) { tabStatuses[id] }
     }
@@ -865,14 +879,14 @@ struct HostTabsScreen: View {
         router.pending = nil
         guard let session = target.session else { return }
         if target.backend == "herdr" {
-            openHerdrSessionInNewTab(session: session, workspaceID: target.workspaceID)
+            openHerdrSessionInNewTab(session: .local(session), workspaceID: target.workspaceID)
         } else {
             openWindowInNewTab(session: session, windowIndex: target.windowIndex, windowID: target.windowID)
         }
     }
 
-    private func openHerdrSessionInNewTab(session: String, workspaceID: String?) {
-        if let tab = tabs.first(where: { $0.controller.herdrTarget?.session == session }) {
+    private func openHerdrSessionInNewTab(session: HerdrServer, workspaceID: String?) {
+        if let tab = tabs.first(where: { $0.controller.herdrTarget?.session.key == session.key }) {
             selectedTab = tab.id
             if let workspaceID {
                 Task { await tab.controller.focusHerdrWorkspace(workspaceID) }
@@ -881,6 +895,7 @@ struct HostTabsScreen: View {
         }
         let controller = makeController()
         controller.presetHerdr(session: session, workspaceID: workspaceID)
+        if session.machine != nil { controller.bridge.skipPermissions = nil }
         let tab = TerminalTab(controller: controller, group: "Shells", number: nextTabNumber)
         controller.onExit = { closeTab(id: tab.id) }
         insertTab(tab)
@@ -934,8 +949,9 @@ struct HostTabsScreen: View {
                 windowName: tab.tmuxWindowName,
                 windowID: target?.windowID,
                 tabGroup: tab.group,
-                herdrSession: herdr?.session,
-                herdrWorkspaceID: herdr?.workspaceID
+                herdrSession: herdr.map { $0.session.machine?.session ?? $0.session.key },
+                herdrWorkspaceID: herdr?.workspaceID,
+                herdrMachine: herdr?.session.machine
             )
         }
     }
@@ -952,8 +968,9 @@ struct HostTabsScreen: View {
         let controller = makeController()
         if let session = record.tmuxSession {
             controller.preset(session: session, windowIndex: record.windowIndex, windowID: record.windowID)
-        } else if let session = record.herdrSession {
-            controller.presetHerdr(session: session, workspaceID: record.herdrWorkspaceID)
+        } else if let server = record.herdrServer {
+            controller.presetHerdr(session: server, workspaceID: record.herdrWorkspaceID)
+            if server.machine != nil { controller.bridge.skipPermissions = nil }
         } else {
             controller.presetPlain()
         }
@@ -1005,8 +1022,8 @@ struct HostTabsScreen: View {
             if let id = record.windowID, let targetID = target?.windowID { return id == targetID }
             return target?.windowIndex == record.windowIndex
         }
-        if let session = record.herdrSession {
-            return tab.controller.herdrTarget?.session == session
+        if let server = record.herdrServer {
+            return tab.controller.herdrTarget?.session.key == server.key
         }
         guard let number = record.number else { return false }
         return target == nil && tab.controller.herdrTarget == nil && tab.number == number
@@ -1068,12 +1085,14 @@ struct HostTabsScreen: View {
             guard let snapshot = await tab.controller.currentHerdrSnapshot() else { return nil }
             let status = snapshot.workspaces.first { $0.id == snapshot.focusedWorkspaceID }?.status.tabStatus
             updateTabStatus(tab, status: status)
-            if tab.id == selectedTab, let target = tab.controller.herdrTarget, let workspaceID = target.workspaceID {
+            if tab.id == selectedTab, let target = tab.controller.herdrTarget, let workspaceID = target.workspaceID,
+                let session = target.session.localSession
+            {
                 monitor.visibleWindowKey = SessionMonitor.herdrWorkspaceKey(
-                    hostID: host.id, session: target.session, workspaceID: workspaceID)
+                    hostID: host.id, session: session, workspaceID: workspaceID)
                 monitor.markHerdrSeen(
                     hostID: host.id,
-                    session: target.session,
+                    session: session,
                     paneIDs: snapshot.agents.filter { $0.workspaceID == workspaceID }.map(\.paneID)
                 )
             }
@@ -1188,7 +1207,9 @@ struct HostTabsScreen: View {
 
     private func tabLabel(_ tab: TerminalTab) -> String {
         tab.name ?? tab.tmuxWindowName
-            ?? tab.controller.herdrTarget.map { $0.session == "default" ? "herdr" : $0.session }
+            ?? tab.controller.herdrTarget.map {
+                $0.session.machine?.label ?? ($0.session.key == "default" ? "herdr" : $0.session.key)
+            }
             ?? "\(tab.number)"
     }
 

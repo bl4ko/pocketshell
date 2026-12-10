@@ -53,7 +53,7 @@ final class ConnectionController: ObservableObject {
     private var monitor: NWPathMonitor?
     private enum PendingShell {
         case tmux(session: String, windowIndex: Int?, windowID: String?)
-        case herdr(session: String, workspaceID: String?)
+        case herdr(session: HerdrServer, workspaceID: String?)
         case plain(String?)
     }
 
@@ -113,7 +113,7 @@ final class ConnectionController: ObservableObject {
     }
 
     func selectHerdrSession(_ session: HerdrSession) async {
-        pendingShell = .herdr(session: session.name, workspaceID: nil)
+        pendingShell = .herdr(session: .local(session.name), workspaceID: nil)
         phase = .connecting
         await openShellAndPump()
     }
@@ -145,6 +145,8 @@ final class ConnectionController: ObservableObject {
 
     var isMultiplexerAttached: Bool { isTmuxAttached || isHerdrAttached }
 
+    var herdrMachine: HerdrMachine? { herdrTarget?.session.machine }
+
     var tmuxTarget: (session: String, windowIndex: Int?, windowID: String?)? {
         if case .tmux(let session, let windowIndex, let windowID) = pendingShell {
             return (session, windowIndex, windowID)
@@ -157,7 +159,7 @@ final class ConnectionController: ObservableObject {
         return Tmux.cloneName(session: session, clientTag: cloneTag)
     }
 
-    var herdrTarget: (session: String, workspaceID: String?)? {
+    var herdrTarget: (session: HerdrServer, workspaceID: String?)? {
         if case .herdr(let session, let workspaceID) = pendingShell {
             return (session, workspaceID)
         }
@@ -204,7 +206,7 @@ final class ConnectionController: ObservableObject {
         pendingShell = .plain("\(cd) && " + (host.onConnectCommand ?? "exec \"${SHELL:-/bin/sh}\" -l"))
     }
 
-    func presetHerdr(session: String, workspaceID: String? = nil) {
+    func presetHerdr(session: HerdrServer, workspaceID: String? = nil) {
         pendingShell = .herdr(session: session, workspaceID: workspaceID)
     }
 
@@ -318,7 +320,7 @@ final class ConnectionController: ObservableObject {
         bridge.sendComposed(text, clearing: clear)
     }
 
-    func herdrExec(_ command: (String) -> String) async -> String? {
+    func herdrExec(_ command: (HerdrServer) -> String) async -> String? {
         guard let connection, case .herdr(let session, _) = pendingShell else { return nil }
         return try? await connection.exec(command(session))
     }
@@ -364,7 +366,8 @@ final class ConnectionController: ObservableObject {
             guard let cloneTag else { return nil }
             root = Tmux.panePIDCommand(target: Tmux.cloneName(session: session, clientTag: cloneTag))
         case .herdr(let session, _):
-            guard let output = try? await connection.exec(Herdr.snapshotCommand(session: session)),
+            guard session.machine == nil,
+                let output = try? await connection.exec(Herdr.snapshotCommand(session: session)),
                 let pane = Herdr.parseFocusedPaneID(output)
             else { return nil }
             root = Herdr.paneShellPIDCommand(session: session, paneID: pane)
@@ -587,7 +590,9 @@ final class ConnectionController: ObservableObject {
                 session: session, windowIndex: windowIndex, windowID: windowID, clientTag: tag)
         case .herdr(let session, let workspaceID):
             cloneTag = nil
-            guard await prepareHerdr(session: session, using: connection) else { return }
+            if let local = session.localSession {
+                guard await prepareHerdr(session: local, using: connection) else { return }
+            }
             if let workspaceID {
                 _ = try? await connection.exec(Herdr.focusWorkspaceCommand(session: session, workspaceID: workspaceID))
             }
@@ -636,8 +641,8 @@ final class ConnectionController: ObservableObject {
     }
 
     private func prepareHerdr(session: String, using connection: SSHConnection, mayUpdate: Bool = true) async -> Bool {
-        let client = (try? await connection.exec(Herdr.clientStatusCommand(session: session))) ?? ""
-        let server = (try? await connection.exec(Herdr.serverStatusCommand(session: session))) ?? ""
+        let client = (try? await connection.exec(Herdr.clientStatusCommand(session: .local(session)))) ?? ""
+        let server = (try? await connection.exec(Herdr.serverStatusCommand(session: .local(session)))) ?? ""
         switch Herdr.compatibility(clientOutput: client, serverOutput: server, session: session) {
         case .compatible:
             return true

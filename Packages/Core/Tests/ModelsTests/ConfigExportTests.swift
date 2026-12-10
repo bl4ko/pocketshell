@@ -140,3 +140,15 @@ import Testing
     let merged = ConfigExport.mergeByID(existing: [a, b], incoming: [aUpdated, c])
     #expect(merged == [aUpdated, b, c])
 }
+
+@Test func herdrMachineTabRecordStaysApartFromTheLocalHerdrTab() throws {
+    let machine = HerdrMachine(id: "m1a2b3", label: "macbook", target: "laptop.example")
+    let local = TabRecord(number: 1, herdrSession: "default")
+    let remote = TabRecord(number: 2, herdrSession: "default", herdrWorkspaceID: "w1", herdrMachine: machine)
+    let data = try JSONEncoder().encode(remote)
+    #expect(try JSONDecoder().decode(TabRecord.self, from: data) == remote)
+    #expect(try JSONDecoder().decode(TabRecord.self, from: JSONEncoder().encode(local)).herdrMachine == nil)
+    #expect(TabRecord.grouped([local, remote, remote]) == [local, remote])
+    let named = TabRecord(name: "laptop", number: 2, herdrSession: "default", herdrMachine: machine)
+    #expect(TabRecord.preservingNames(local: [named], remote: [local, remote]).map(\.name) == [nil, "laptop"])
+}

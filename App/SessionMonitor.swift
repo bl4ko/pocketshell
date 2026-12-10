@@ -333,7 +333,7 @@ final class SessionMonitor: ObservableObject {
             await syncWorkspace(for: host, using: connection)
         }
         for session in herdrSessions {
-            guard let output = try? await connection.exec(Herdr.snapshotCommand(session: session.name)),
+            guard let output = try? await connection.exec(Herdr.snapshotCommand(session: .local(session.name))),
                 let snapshot = Herdr.parseSnapshot(output)
             else {
                 result.unobservedPrefixes.append("\(herdrPrefix)\(session.name):")

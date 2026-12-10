@@ -61,6 +61,7 @@
         init(
             key: DeviceKeyMaterial = .software(P256.Signing.PrivateKey()),
             sftpServer: String = "/usr/libexec/sftp-server",
+            kexAlgorithms: String? = nil,
             pickPort: () -> Int = TestSSHD.freePort
         ) throws {
             dir = FileManager.default.temporaryDirectory
@@ -97,6 +98,7 @@
                     LogLevel QUIET
                     AcceptEnv LANG LC_*
                     Subsystem sftp \(sftpServer)
+                    \(kexAlgorithms.map { "KexAlgorithms \($0)" } ?? "")
                     """
                 try config.write(to: configURL, atomically: true, encoding: .utf8)
                 try? FileManager.default.removeItem(at: pidFile)

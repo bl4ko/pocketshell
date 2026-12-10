@@ -117,7 +117,7 @@ public enum SessionCommands {
         switch endpoint {
         case .tmux(let target): "\(tmux) capture-pane -p -t \(quote(target))"
         case .herdr(let session, let pane):
-            "\(Herdr.commandPrefix(session: session)) pane read \(quote(pane)) --source visible"
+            "\(Herdr.commandPrefix(session: .local(session))) pane read \(quote(pane)) --source visible"
         case .local: nil
         }
     }
@@ -128,7 +128,7 @@ public enum SessionCommands {
             let send = "\(tmux) send-keys -t \(quote(target)) -l -- \(quote(text))"
             return enter ? "\(send) && sleep 0.1 && \(tmux) send-keys -t \(quote(target)) Enter" : send
         case .herdr(let session, let pane):
-            let prefix = Herdr.commandPrefix(session: session)
+            let prefix = Herdr.commandPrefix(session: .local(session))
             let send = "\(prefix) pane send-text \(quote(pane)) \(quote(text))"
             return enter ? "\(send) && \(prefix) pane send-keys \(quote(pane)) enter" : send
         case .local: return nil
@@ -139,7 +139,7 @@ public enum SessionCommands {
         switch endpoint {
         case .tmux(let target): "\(tmux) send-keys -t \(quote(target)) \(key.tmuxName)"
         case .herdr(let session, let pane):
-            "\(Herdr.commandPrefix(session: session)) pane send-keys \(quote(pane)) \(key.herdrName)"
+            "\(Herdr.commandPrefix(session: .local(session))) pane send-keys \(quote(pane)) \(key.herdrName)"
         case .local: nil
         }
     }
@@ -169,9 +169,11 @@ public enum SessionCommands {
         case .tab: nil
         case .tmuxSession(let old): "\(tmux) rename-session -t \(quote(old)) \(quote(name))"
         case .tmuxWindow(_, _, let windowID, _): "\(tmux) rename-window -t \(quote(windowID)) \(quote(name))"
-        case .herdrWorkspace(let host, let id): Herdr.renameCommand(session: host, target: .workspace(id), label: name)
-        case .herdrTab(let host, _, let id): Herdr.renameCommand(session: host, target: .tab(id), label: name)
-        case .herdrPane(let host, _, _, let id): Herdr.renameCommand(session: host, target: .pane(id), label: name)
+        case .herdrWorkspace(let host, let id):
+            Herdr.renameCommand(session: .local(host), target: .workspace(id), label: name)
+        case .herdrTab(let host, _, let id): Herdr.renameCommand(session: .local(host), target: .tab(id), label: name)
+        case .herdrPane(let host, _, _, let id):
+            Herdr.renameCommand(session: .local(host), target: .pane(id), label: name)
         }
     }
 
@@ -180,9 +182,9 @@ public enum SessionCommands {
         case .tab: nil
         case .tmuxSession(let name): "\(tmux) kill-session -t \(quote(name))"
         case .tmuxWindow(_, _, let windowID, _): "\(tmux) kill-window -t \(quote(windowID))"
-        case .herdrWorkspace(let host, let id): Herdr.closeCommand(session: host, target: .workspace(id))
-        case .herdrTab(let host, _, let id): Herdr.closeCommand(session: host, target: .tab(id))
-        case .herdrPane(let host, _, _, let id): Herdr.closeCommand(session: host, target: .pane(id))
+        case .herdrWorkspace(let host, let id): Herdr.closeCommand(session: .local(host), target: .workspace(id))
+        case .herdrTab(let host, _, let id): Herdr.closeCommand(session: .local(host), target: .tab(id))
+        case .herdrPane(let host, _, _, let id): Herdr.closeCommand(session: .local(host), target: .pane(id))
         }
     }
 
@@ -564,20 +566,21 @@ public final class SessionToolbox {
             }
             guard
                 let output = await io.exec(
-                    Herdr.createCommand(session: host, item: item, label: new.name ?? "", cwd: new.directory))
+                    Herdr.createCommand(session: .local(host), item: item, label: new.name ?? "", cwd: new.directory))
             else { return Self.error("The host is not connected.") }
             guard case .done(let created) = Herdr.parseActionResult(output), let pane = created else {
                 if case .failed(_, let message) = Herdr.parseActionResult(output) { return Self.error(message) }
                 return Self.error("Herdr did not open it.")
             }
             if item.isSplit, let name = new.name {
-                _ = await io.exec(Herdr.renameCommand(session: host, target: .pane(pane), label: name))
+                _ = await io.exec(Herdr.renameCommand(session: .local(host), target: .pane(pane), label: name))
             }
             if let agent = new.agent {
                 let taken = layout.snapshot(host)?.agents.compactMap(\.name) ?? []
                 let started = await io.exec(
                     Herdr.startAgentCommand(
-                        session: host, name: Herdr.agentName(kind: agent.rawValue, taken: taken), kind: agent.rawValue,
+                        session: .local(host), name: Herdr.agentName(kind: agent.rawValue, taken: taken),
+                        kind: agent.rawValue,
                         paneID: pane))
                 let parsed =
                     started.map(Herdr.parseActionResult) ?? .failed(code: "", message: "The host is not connected.")
@@ -608,11 +611,11 @@ public final class SessionToolbox {
 
     private func herdrFocusCommand(_ place: BrainSession.Place) -> String? {
         switch place {
-        case .herdrWorkspace(let host, let id): Herdr.focusWorkspaceCommand(session: host, workspaceID: id)
-        case .herdrTab(let host, _, let id): Herdr.focusTabCommand(session: host, tabID: id)
+        case .herdrWorkspace(let host, let id): Herdr.focusWorkspaceCommand(session: .local(host), workspaceID: id)
+        case .herdrTab(let host, _, let id): Herdr.focusTabCommand(session: .local(host), tabID: id)
         case .herdrPane(let host, _, _, let pane):
-            layout.snapshot(host).map { Herdr.focusCommand(session: host, paneID: pane, in: $0) }
-                ?? Herdr.zoomFocusCommand(session: host, paneID: pane)
+            layout.snapshot(host).map { Herdr.focusCommand(session: .local(host), paneID: pane, in: $0) }
+                ?? Herdr.zoomFocusCommand(session: .local(host), paneID: pane)
         case .tab, .tmuxSession, .tmuxWindow: nil
         }
     }

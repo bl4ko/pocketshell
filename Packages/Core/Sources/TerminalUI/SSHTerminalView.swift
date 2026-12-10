@@ -119,7 +119,8 @@
                         get: { bridge.shortcutCategory },
                         set: { bridge.selectShortcutCategory($0) }
                     ),
-                    onSkipPermissions: { [weak bridge] in bridge?.skipPermissions?() }
+                    onSkipPermissions: bridge.skipPermissions == nil
+                        ? nil : { [weak bridge] in bridge?.skipPermissions?() }
                 )
                 if let shortcutHost {
                     shortcutHost.rootView = panel

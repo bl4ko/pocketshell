@@ -216,6 +216,39 @@ public struct HerdrSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+public enum HerdrServer: Hashable, Sendable, ExpressibleByStringLiteral {
+    case local(String)
+    case machine(HerdrMachine)
+
+    public init(stringLiteral session: String) {
+        self = .local(session)
+    }
+
+    public var key: String {
+        switch self {
+        case .local(let session): session
+        case .machine(let machine): "machine:\(machine.id)"
+        }
+    }
+
+    public var machine: HerdrMachine? {
+        if case .machine(let machine) = self { return machine }
+        return nil
+    }
+
+    public var localSession: String? {
+        if case .local(let session) = self { return session }
+        return nil
+    }
+}
+
+extension TabRecord {
+    public var herdrServer: HerdrServer? {
+        guard let session = herdrSession else { return nil }
+        return herdrMachine.map(HerdrServer.machine) ?? .local(session)
+    }
+}
+
 public enum HerdrCompatibility: Equatable, Sendable {
     case compatible
     case liveHandoff(command: String)
@@ -230,19 +263,32 @@ public enum Herdr {
         "\(executable) session list --json"
     }
 
-    public static func snapshotCommand(session: String) -> String {
+    public static func snapshotCommand(session: HerdrServer) -> String {
         "\(commandPrefix(session: session)) api snapshot"
     }
 
-    public static func attachCommand(session: String) -> String {
-        commandPrefix(session: session)
+    public static func attachCommand(session: HerdrServer) -> String {
+        switch session {
+        case .local: return commandPrefix(session: session)
+        case .machine(let machine):
+            let remote = "\(executable) --remote \(shellQuote(machine.target))"
+            return machine.session == "default" ? remote : "\(remote) --session \(shellQuote(machine.session))"
+        }
     }
 
-    public static func clientStatusCommand(session: String) -> String {
+    public static func listMachinesCommand() -> String {
+        "\(executable) machine list --json"
+    }
+
+    public static func parseMachines(_ output: String) -> [HerdrMachine] {
+        (decode([HerdrMachine].self, from: output) ?? []).filter(\.enabled)
+    }
+
+    public static func clientStatusCommand(session: HerdrServer) -> String {
         "\(commandPrefix(session: session)) status client --json"
     }
 
-    public static func serverStatusCommand(session: String) -> String {
+    public static func serverStatusCommand(session: HerdrServer) -> String {
         "\(commandPrefix(session: session)) status server --json"
     }
 
@@ -264,28 +310,28 @@ public enum Herdr {
         }
         return .liveHandoff(
             command:
-                "\(commandPrefix(session: session)) server live-handoff --import-exe \(shellQuote(client.binary)) --expected-protocol \(client.protocolVersion) --expected-version \(shellQuote(client.version))"
+                "\(commandPrefix(session: .local(session))) server live-handoff --import-exe \(shellQuote(client.binary)) --expected-protocol \(client.protocolVersion) --expected-version \(shellQuote(client.version))"
         )
     }
 
-    public static func focusWorkspaceCommand(session: String, workspaceID: String) -> String {
+    public static func focusWorkspaceCommand(session: HerdrServer, workspaceID: String) -> String {
         "\(commandPrefix(session: session)) workspace focus \(shellQuote(workspaceID))"
     }
 
-    public static func focusTabCommand(session: String, tabID: String) -> String {
+    public static func focusTabCommand(session: HerdrServer, tabID: String) -> String {
         "\(commandPrefix(session: session)) tab focus \(shellQuote(tabID))"
     }
 
-    public static func focusAgentCommand(session: String, paneID: String, tabID: String) -> String {
+    public static func focusAgentCommand(session: HerdrServer, paneID: String, tabID: String) -> String {
         "\(commandPrefix(session: session)) agent focus \(shellQuote(paneID)) || \(focusTabCommand(session: session, tabID: tabID))"
     }
 
-    public static func paneShellPIDCommand(session: String, paneID: String) -> String {
+    public static func paneShellPIDCommand(session: HerdrServer, paneID: String) -> String {
         "\(commandPrefix(session: session)) pane process-info --pane \(shellQuote(paneID))"
             + " | sed -n 's/.*\"shell_pid\":\\([0-9][0-9]*\\).*/\\1/p'"
     }
 
-    public static func paneReadCommand(session: String, paneID: String) -> String {
+    public static func paneReadCommand(session: HerdrServer, paneID: String) -> String {
         "\(commandPrefix(session: session)) pane read \(shellQuote(paneID)) --source visible --format ansi"
     }
 
@@ -335,8 +381,11 @@ public enum Herdr {
         return try? JSONDecoder().decode(SnapshotEnvelope.self, from: data).result.snapshot
     }
 
-    public static func commandPrefix(session: String) -> String {
-        session == "default" ? executable : "\(executable) --session \(shellQuote(session))"
+    public static func commandPrefix(session: HerdrServer) -> String {
+        switch session {
+        case .local(let name): name == "default" ? executable : "\(executable) --session \(shellQuote(name))"
+        case .machine(let machine): "\(executable) --machine \(shellQuote(machine.id))"
+        }
     }
 
     static func shellQuote(_ value: String) -> String {

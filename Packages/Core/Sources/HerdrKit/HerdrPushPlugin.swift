@@ -19,7 +19,7 @@ public enum HerdrPushPlugin {
     }
 
     public static func linkCommand(session: String) -> String {
-        "\(Herdr.commandPrefix(session: session)) plugin link \"\(directory)\" --enabled"
+        "\(Herdr.commandPrefix(session: .local(session))) plugin link \"\(directory)\" --enabled"
     }
 
     private static func writeCommand(_ contents: String, to name: String, mode: String) -> String {

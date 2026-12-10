@@ -10,15 +10,17 @@ struct HerdrCreateRequest: Identifiable {
 
 struct HerdrSwitcherSheet: View {
     private struct Rename: Identifiable {
+        let server: HerdrServer
         let target: HerdrTarget
         let title: String
-        var id: String { "\(target)" }
+        var id: String { "\(server.key)|\(target)" }
     }
 
     private struct Closing: Identifiable {
+        let server: HerdrServer
         let target: HerdrTarget
         let name: String
-        var id: String { "\(target)" }
+        var id: String { "\(server.key)|\(target)" }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -35,10 +37,17 @@ struct HerdrSwitcherSheet: View {
 
     let controller: ConnectionController
     let hostName: String
+    let localServer: HerdrServer
+    let onOpen: (HerdrServer) -> Void
 
-    init(controller: ConnectionController, hostName: String) {
+    init(
+        controller: ConnectionController, hostName: String, localServer: HerdrServer,
+        onOpen: @escaping (HerdrServer) -> Void
+    ) {
         self.controller = controller
         self.hostName = hostName
+        self.localServer = localServer
+        self.onOpen = onOpen
         state = controller.herdr
     }
 
@@ -46,26 +55,47 @@ struct HerdrSwitcherSheet: View {
         NavigationStack {
             ScrollViewReader { scroller in
                 List {
-                    if let whole = outline {
-                        let outline = shown(whole)
-                        if !outline.needingInput.isEmpty {
+                    if let whole = fleet {
+                        let fleet = whole.shown(showShells: showShells, query: query)
+                        let pending = fleet.needingInput
+                        if !pending.isEmpty {
                             Section {
-                                ForEach(outline.needingInput) { pane in
-                                    paneButton(pane, title: pane.title, detail: place(of: pane, in: outline))
-                                        .id("needs-input-\(pane.paneID)")
+                                ForEach(pending) { item in
+                                    paneButton(
+                                        item.pane, member: item.member, title: item.pane.title,
+                                        detail: needsInputDetail(item, named: whole.members.count > 1)
+                                    )
+                                    .id("needs-input-\(item.id)")
                                 }
                             } header: {
                                 sectionLabel("Needs input")
                             }
                         }
-                        ForEach(outline.workspaces) { workspace in
-                            let wholeWorkspace = whole.workspaces.first { $0.id == workspace.id } ?? workspace
-                            Section {
-                                ForEach(workspace.tabs) { tab in
-                                    tabRows(tab, whole: wholeWorkspace.tabs.first { $0.id == tab.id } ?? tab)
+                        ForEach(fleet.members) { member in
+                            let wholeMember = whole.members.first { $0.id == member.id } ?? member
+                            if whole.members.count > 1 {
+                                Section {
+                                    if member.unreachable {
+                                        machineNotice("unreachable")
+                                    } else if member.outline == nil {
+                                        machineNotice("reading…")
+                                    }
+                                } header: {
+                                    machineHeader(member)
                                 }
-                            } header: {
-                                workspaceHeader(wholeWorkspace)
+                            }
+                            ForEach(member.outline?.workspaces ?? []) { workspace in
+                                let wholeWorkspace =
+                                    wholeMember.outline?.workspaces.first { $0.id == workspace.id } ?? workspace
+                                Section {
+                                    ForEach(workspace.tabs) { tab in
+                                        tabRows(
+                                            tab, whole: wholeWorkspace.tabs.first { $0.id == tab.id } ?? tab,
+                                            member: member)
+                                    }
+                                } header: {
+                                    workspaceHeader(wholeWorkspace, member: member)
+                                }
                             }
                         }
                     } else {
@@ -81,18 +111,20 @@ struct HerdrSwitcherSheet: View {
                 }
                 .listStyle(.insetGrouped)
                 .overlay {
-                    if let shown = outline.map(shown), shown.workspaces.isEmpty,
+                    if let shown = fleet?.shown(showShells: showShells, query: query), shown.isEmpty,
                         !query.trimmingCharacters(in: .whitespaces).isEmpty
                     {
                         ContentUnavailableView.search(text: query)
                     }
                 }
                 .task(id: outline?.focusedPaneID) {
-                    guard !scrolledToFocus, let focused = outline?.focusedPaneID else { return }
+                    guard !scrolledToFocus, let focused = outline?.focusedPaneID, let current = fleet?.current else {
+                        return
+                    }
                     try? await Task.sleep(for: .milliseconds(250))
                     guard !Task.isCancelled else { return }
                     scrolledToFocus = true
-                    withAnimation { scroller.scrollTo(focused, anchor: .center) }
+                    withAnimation { scroller.scrollTo(current.rowID(focused), anchor: .center) }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -107,11 +139,11 @@ struct HerdrSwitcherSheet: View {
                     HStack(spacing: 6) {
                         Image(systemName: "desktopcomputer")
                             .foregroundStyle(PocketshellTheme.muted)
-                        Text(hostName)
+                        Text(controller.herdrMachine?.label ?? hostName)
                             .font(PocketshellTheme.mono(14, weight: .bold))
                             .foregroundStyle(PocketshellTheme.ink)
                             .lineLimit(1)
-                        if let session = controller.herdrTarget?.session, session != "default" {
+                        if let session = controller.herdrTarget?.session.localSession, session != "default" {
                             Text(session)
                                 .font(PocketshellTheme.mono(11))
                                 .foregroundStyle(PocketshellTheme.muted)
@@ -135,6 +167,12 @@ struct HerdrSwitcherSheet: View {
                     try? await Task.sleep(for: .seconds(2))
                 }
             }
+            .task {
+                while !Task.isCancelled {
+                    await controller.refreshHerdrOthers(local: localServer)
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
             .sheet(item: $creating) { request in
                 HerdrCreateSheet(controller: controller, request: request) {
                     creating = nil
@@ -145,8 +183,10 @@ struct HerdrSwitcherSheet: View {
                 TextField("name", text: $renameText)
                     .accessibilityIdentifier("herdr-rename-field")
                 Button("Rename") {
-                    if let target = renaming?.target {
-                        run { Herdr.renameCommand(session: $0, target: target, label: renameText) }
+                    if let renaming {
+                        run(on: renaming.server) {
+                            Herdr.renameCommand(session: $0, target: renaming.target, label: renameText)
+                        }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -155,7 +195,9 @@ struct HerdrSwitcherSheet: View {
                 "Close \(closing?.name ?? "")? Its processes stop.", isPresented: presence($closing)
             ) {
                 Button("Close", role: .destructive) {
-                    if let target = closing?.target { run { Herdr.closeCommand(session: $0, target: target) } }
+                    if let closing {
+                        run(on: closing.server) { Herdr.closeCommand(session: $0, target: closing.target) }
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -170,21 +212,28 @@ struct HerdrSwitcherSheet: View {
         .paperScreen()
     }
 
+    private var fleet: HerdrFleet? {
+        guard let snapshot = state.snapshot else { return nil }
+        return HerdrFleet(
+            hostName: hostName, local: localServer, current: controller.herdrTarget?.session ?? localServer,
+            currentSnapshot: snapshot, others: state.others)
+    }
+
     private var outline: HerdrOutline? {
         state.snapshot.map(HerdrOutline.init)
     }
 
-    private func shown(_ outline: HerdrOutline) -> HerdrOutline {
-        (showShells ? outline : outline.agentsOnly()).filtered(by: query)
-    }
-
     @ViewBuilder
-    private func tabRows(_ shownTab: HerdrOutline.Tab, whole tab: HerdrOutline.Tab) -> some View {
+    private func tabRows(_ shownTab: HerdrOutline.Tab, whole tab: HerdrOutline.Tab, member: HerdrFleet.Member)
+        -> some View
+    {
         if let pane = tab.panes.first, let row = tab.singlePaneRow {
-            paneButton(pane, title: row.title, detail: row.detail, tab: tab)
+            paneButton(pane, member: member, title: row.title, detail: row.detail, tab: tab)
         } else {
             Button {
-                jump { await controller.focusHerdrTab(id: tab.tabID) }
+                jump(member, { await controller.focusHerdrTab(id: tab.tabID) }) {
+                    Herdr.focusTabCommand(session: $0, tabID: tab.tabID)
+                }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: tab.zoomed ? "rectangle.inset.filled" : "rectangle.split.2x1")
@@ -208,20 +257,24 @@ struct HerdrSwitcherSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("herdr-tab-\(tab.tabID)")
+            .accessibilityIdentifier(identifier("herdr-tab-\(tab.tabID)", member))
             .accessibilityValue(tab.focused ? "focused" : "")
-            .contextMenu { tabActions(tab) }
+            .contextMenu { tabActions(tab, member: member) }
             ForEach(shownTab.panes) { pane in
-                paneButton(pane, title: pane.title, detail: pane.detail, indent: true)
+                paneButton(pane, member: member, title: pane.title, detail: pane.detail, indent: true)
             }
         }
     }
 
     private func paneButton(
-        _ pane: HerdrOutline.Pane, title: String, detail: String, indent: Bool = false, tab: HerdrOutline.Tab? = nil
+        _ pane: HerdrOutline.Pane, member: HerdrFleet.Member, title: String, detail: String, indent: Bool = false,
+        tab: HerdrOutline.Tab? = nil
     ) -> some View {
         Button {
-            jump { await controller.focusHerdrPane(pane.paneID) }
+            jump(member, { await controller.focusHerdrPane(pane.paneID) }) { server in
+                member.snapshot.map { Herdr.focusCommand(session: server, paneID: pane.paneID, in: $0) }
+                    ?? Herdr.zoomFocusCommand(session: server, paneID: pane.paneID)
+            }
         } label: {
             HStack(spacing: 12) {
                 HerdrStatusIcon(status: pane.status)
@@ -259,75 +312,84 @@ struct HerdrSwitcherSheet: View {
         .listRowBackground(pane.status == .blocked ? PocketshellTheme.accentTint : PocketshellTheme.surface)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("herdr-pane-\(pane.paneID)")
+        .accessibilityIdentifier(identifier("herdr-pane-\(pane.paneID)", member))
         .accessibilityValue(pane.focused ? "focused" : "")
-        .id(pane.paneID)
+        .id(member.rowID(pane.paneID))
         .contextMenu {
-            if let tab { tabActions(tab) }
-            paneActions(pane)
+            if let tab { tabActions(tab, member: member) }
+            paneActions(pane, member: member)
         }
         .swipeActions(edge: .trailing) {
             Button("Close", role: .destructive) {
-                closing = Closing(target: tab.map { .tab($0.tabID) } ?? .pane(pane.paneID), name: title)
+                closing = Closing(
+                    server: member.server, target: tab.map { .tab($0.tabID) } ?? .pane(pane.paneID), name: title)
             }
         }
         .swipeActions(edge: .leading) {
-            Button("Split") {
-                creating = HerdrCreateRequest(
-                    item: .split(paneID: pane.paneID, direction: .right), place: "next to \(title)", cwd: pane.cwd)
+            if member.isCurrent {
+                Button("Split") {
+                    creating = HerdrCreateRequest(
+                        item: .split(paneID: pane.paneID, direction: .right), place: "next to \(title)",
+                        cwd: pane.cwd)
+                }
+                .tint(.blue)
             }
-            .tint(.blue)
         }
     }
 
     @ViewBuilder
-    private func paneActions(_ pane: HerdrOutline.Pane) -> some View {
-        Button {
-            creating = HerdrCreateRequest(
-                item: .split(paneID: pane.paneID, direction: .right), place: "right of \(pane.title)", cwd: pane.cwd)
-        } label: {
-            Label("Split Right", systemImage: "rectangle.split.2x1")
-        }
-        Button {
-            creating = HerdrCreateRequest(
-                item: .split(paneID: pane.paneID, direction: .down), place: "below \(pane.title)", cwd: pane.cwd)
-        } label: {
-            Label("Split Down", systemImage: "rectangle.split.1x2")
+    private func paneActions(_ pane: HerdrOutline.Pane, member: HerdrFleet.Member) -> some View {
+        if member.isCurrent {
+            Button {
+                creating = HerdrCreateRequest(
+                    item: .split(paneID: pane.paneID, direction: .right), place: "right of \(pane.title)",
+                    cwd: pane.cwd)
+            } label: {
+                Label("Split Right", systemImage: "rectangle.split.2x1")
+            }
+            Button {
+                creating = HerdrCreateRequest(
+                    item: .split(paneID: pane.paneID, direction: .down), place: "below \(pane.title)", cwd: pane.cwd)
+            } label: {
+                Label("Split Down", systemImage: "rectangle.split.1x2")
+            }
         }
         Button {
             renameText = pane.label ?? ""
-            renaming = Rename(target: .pane(pane.paneID), title: "Rename pane")
+            renaming = Rename(server: member.server, target: .pane(pane.paneID), title: "Rename pane")
         } label: {
             Label("Rename Pane…", systemImage: "pencil")
         }
         Button(role: .destructive) {
-            closing = Closing(target: .pane(pane.paneID), name: pane.title)
+            closing = Closing(server: member.server, target: .pane(pane.paneID), name: pane.title)
         } label: {
             Label("Close Pane", systemImage: "xmark")
         }
     }
 
     @ViewBuilder
-    private func tabActions(_ tab: HerdrOutline.Tab) -> some View {
+    private func tabActions(_ tab: HerdrOutline.Tab, member: HerdrFleet.Member) -> some View {
         Button {
             renameText = Self.isDefaultLabel(tab.label) ? "" : tab.label
-            renaming = Rename(target: .tab(tab.tabID), title: "Rename tab")
+            renaming = Rename(server: member.server, target: .tab(tab.tabID), title: "Rename tab")
         } label: {
             Label("Rename Tab…", systemImage: "character.cursor.ibeam")
         }
         if tab.panes.count > 1 {
             Button(role: .destructive) {
-                closing = Closing(target: .tab(tab.tabID), name: "tab \(tab.label)")
+                closing = Closing(server: member.server, target: .tab(tab.tabID), name: "tab \(tab.label)")
             } label: {
                 Label("Close Tab", systemImage: "xmark.square")
             }
         }
     }
 
-    private func workspaceHeader(_ workspace: HerdrOutline.Workspace) -> some View {
+    private func workspaceHeader(_ workspace: HerdrOutline.Workspace, member: HerdrFleet.Member) -> some View {
         HStack(spacing: 8) {
             Button {
-                jump { await controller.jumpToHerdrWorkspace(workspace.workspaceID) }
+                jump(member, { await controller.jumpToHerdrWorkspace(workspace.workspaceID) }) {
+                    Herdr.focusWorkspaceCommand(session: $0, workspaceID: workspace.workspaceID)
+                }
             } label: {
                 HStack(spacing: 8) {
                     Text("\(workspace.number)")
@@ -352,18 +414,20 @@ struct HerdrSwitcherSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("herdr-workspace-\(workspace.workspaceID)")
+            .accessibilityIdentifier(identifier("herdr-workspace-\(workspace.workspaceID)", member))
             .accessibilityValue(workspace.focused ? "focused" : "")
             Spacer()
             Menu {
-                Button {
-                    creating = HerdrCreateRequest(
-                        item: .tab(workspaceID: workspace.workspaceID), place: "in \(workspace.label)",
-                        cwd: workspaceFolder(workspace))
-                } label: {
-                    Label("New Tab", systemImage: "plus.rectangle")
+                if member.isCurrent {
+                    Button {
+                        creating = HerdrCreateRequest(
+                            item: .tab(workspaceID: workspace.workspaceID), place: "in \(workspace.label)",
+                            cwd: workspaceFolder(workspace))
+                    } label: {
+                        Label("New Tab", systemImage: "plus.rectangle")
+                    }
                 }
-                if workspace.isGitRepository {
+                if member.isCurrent, workspace.isGitRepository {
                     Button {
                         creating = HerdrCreateRequest(
                             item: .worktree(workspaceID: workspace.workspaceID), place: "from \(workspace.label)",
@@ -374,12 +438,15 @@ struct HerdrSwitcherSheet: View {
                 }
                 Button {
                     renameText = workspace.label
-                    renaming = Rename(target: .workspace(workspace.workspaceID), title: "Rename workspace")
+                    renaming = Rename(
+                        server: member.server, target: .workspace(workspace.workspaceID), title: "Rename workspace")
                 } label: {
                     Label("Rename Workspace…", systemImage: "pencil")
                 }
                 Button(role: .destructive) {
-                    closing = Closing(target: .workspace(workspace.workspaceID), name: "workspace \(workspace.label)")
+                    closing = Closing(
+                        server: member.server, target: .workspace(workspace.workspaceID),
+                        name: "workspace \(workspace.label)")
                 } label: {
                     Label("Close Workspace", systemImage: "xmark")
                 }
@@ -390,7 +457,7 @@ struct HerdrSwitcherSheet: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityIdentifier("herdr-workspace-menu-\(workspace.workspaceID)")
+            .accessibilityIdentifier(identifier("herdr-workspace-menu-\(workspace.workspaceID)", member))
         }
     }
 
@@ -465,6 +532,36 @@ struct HerdrSwitcherSheet: View {
             .accessibilityLabel("focused")
     }
 
+    private func machineHeader(_ member: HerdrFleet.Member) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: member.server.machine == nil ? "desktopcomputer" : "laptopcomputer")
+            Text(member.title)
+                .textCase(nil)
+                .lineLimit(1)
+        }
+        .font(PocketshellTheme.mono(12, weight: .bold))
+        .foregroundStyle(member.unreachable ? PocketshellTheme.muted : PocketshellTheme.ink)
+        .accessibilityIdentifier("herdr-machine-\(member.id)")
+    }
+
+    private func machineNotice(_ text: String) -> some View {
+        Text(text)
+            .font(PocketshellTheme.mono(12))
+            .foregroundStyle(PocketshellTheme.muted)
+            .frame(minHeight: 36)
+            .listRowBackground(Color.clear)
+    }
+
+    private func needsInputDetail(_ item: HerdrFleet.Pending, named: Bool) -> String {
+        let place = item.member.outline.map { place(of: item.pane, in: $0) } ?? ""
+        guard named else { return place }
+        return [item.member.title, place].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func identifier(_ base: String, _ member: HerdrFleet.Member) -> String {
+        member.isCurrent ? base : "\(base)-\(member.id)"
+    }
+
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
             .font(PocketshellTheme.mono(11, weight: .bold))
@@ -492,9 +589,22 @@ struct HerdrSwitcherSheet: View {
         }
     }
 
-    private func run(_ command: @escaping (String) -> String) {
+    private func jump(
+        _ member: HerdrFleet.Member, _ local: @escaping () async -> Bool, remote: (HerdrServer) -> String
+    ) {
+        guard !member.isCurrent else { return jump(local) }
+        let server = member.server
+        let command = remote(server)
+        jump {
+            guard await controller.run(command) != nil else { return false }
+            onOpen(server)
+            return true
+        }
+    }
+
+    private func run(on server: HerdrServer, _ command: @escaping (HerdrServer) -> String) {
         Task {
-            if let message = await controller.herdrAction(command) {
+            if let message = await controller.herdrAction({ _ in command(server) }) {
                 failure = message
             }
         }

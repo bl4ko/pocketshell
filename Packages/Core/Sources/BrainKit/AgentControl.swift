@@ -34,7 +34,7 @@ public enum AgentControl {
             return "\(tmux) send-keys -t \(target) -l -- \(HostAgents.shellQuote(line))"
                 + " && sleep 0.3 && \(tmux) send-keys -t \(target) Enter"
         case .herdr(let session, let pane, _, _):
-            return "\(Herdr.commandPrefix(session: session)) agent prompt \(HostAgents.shellQuote(pane))"
+            return "\(Herdr.commandPrefix(session: .local(session))) agent prompt \(HostAgents.shellQuote(pane))"
                 + " \(HostAgents.shellQuote(line)) 2>&1 || true"
         }
     }
@@ -56,7 +56,8 @@ public enum AgentControl {
                 case .ctrlC: "ctrl+c"
                 case .enter: "enter"
                 }
-            return "\(Herdr.commandPrefix(session: session)) agent send-keys \(HostAgents.shellQuote(pane)) \(name)"
+            return
+                "\(Herdr.commandPrefix(session: .local(session))) agent send-keys \(HostAgents.shellQuote(pane)) \(name)"
                 + " 2>&1 || true"
         }
     }
@@ -66,7 +67,7 @@ public enum AgentControl {
         case .tmux(_, _, _, let pane):
             return "\(tmux) send-keys -t \(HostAgents.shellQuote(pane)) -l -- \(HostAgents.shellQuote(text))"
         case .herdr(let session, let pane, _, _):
-            return "\(Herdr.commandPrefix(session: session)) pane send-text \(HostAgents.shellQuote(pane))"
+            return "\(Herdr.commandPrefix(session: .local(session))) pane send-text \(HostAgents.shellQuote(pane))"
                 + " \(HostAgents.shellQuote(text)) 2>&1 || true"
         }
     }
@@ -84,7 +85,7 @@ public enum AgentControl {
         case .tmux(_, _, _, let pane):
             return "\(tmux) send-keys -t \(HostAgents.shellQuote(pane)) \(keys.map(\.tmuxName).joined(separator: " "))"
         case .herdr(let session, let pane, _, _):
-            return "\(Herdr.commandPrefix(session: session)) agent send-keys \(HostAgents.shellQuote(pane))"
+            return "\(Herdr.commandPrefix(session: .local(session))) agent send-keys \(HostAgents.shellQuote(pane))"
                 + " \(keys.map(\.rawValue).joined(separator: " ")) 2>&1 || true"
         }
     }
@@ -94,7 +95,8 @@ public enum AgentControl {
         case .tmux(_, _, _, let pane):
             return "\(tmux) capture-pane -p -t \(HostAgents.shellQuote(pane))"
         case .herdr(let session, let pane, _, _):
-            return "\(Herdr.commandPrefix(session: session)) pane read \(HostAgents.shellQuote(pane)) --source visible"
+            return
+                "\(Herdr.commandPrefix(session: .local(session))) pane read \(HostAgents.shellQuote(pane)) --source visible"
         }
     }
 
@@ -103,7 +105,7 @@ public enum AgentControl {
         case .tmux(_, _, _, let pane):
             return "\(tmux) capture-pane -p -e -t \(HostAgents.shellQuote(pane))"
         case .herdr(let session, let pane, _, _):
-            return Herdr.paneReadCommand(session: session, paneID: pane)
+            return Herdr.paneReadCommand(session: .local(session), paneID: pane)
         }
     }
 
@@ -135,7 +137,8 @@ public enum AgentControl {
         case .herdr(let session, let pane, _, _):
             return AgentTranscript.command(
                 kind: agent.kind, pid: agent.pid,
-                rootCommand: Herdr.paneShellPIDCommand(session: session, paneID: pane), cwd: agent.cwd, wide: wide)
+                rootCommand: Herdr.paneShellPIDCommand(session: .local(session), paneID: pane), cwd: agent.cwd,
+                wide: wide)
         }
     }
 

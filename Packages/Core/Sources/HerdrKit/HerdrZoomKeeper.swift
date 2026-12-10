@@ -14,16 +14,16 @@ public final class HerdrZoomKeeper {
         self.defaults = defaults
     }
 
-    public func owned(session: String) -> Set<String> {
-        Set(ledger[session] ?? [])
+    public func owned(session: HerdrServer) -> Set<String> {
+        Set(ledger[session.key] ?? [])
     }
 
-    public func setFocusMode(_ on: Bool, session: String, exec: @escaping Exec) async {
+    public func setFocusMode(_ on: Bool, session: HerdrServer, exec: @escaping Exec) async {
         focusMode = on
         await settle(session: session, exec: exec)
     }
 
-    public func settle(session: String, exec: @escaping Exec) async {
+    public func settle(session: HerdrServer, exec: @escaping Exec) async {
         await serially { [self] in
             if focusMode {
                 await zoomFocused(session: session, exec: exec)
@@ -33,7 +33,7 @@ public final class HerdrZoomKeeper {
         }
     }
 
-    public func release(session: String, exec: @escaping Exec) async {
+    public func release(session: HerdrServer, exec: @escaping Exec) async {
         await serially { [self] in await unzoomOwned(session: session, exec: exec) }
     }
 
@@ -47,7 +47,7 @@ public final class HerdrZoomKeeper {
         await task.value
     }
 
-    private func zoomFocused(session: String, exec: Exec) async {
+    private func zoomFocused(session: HerdrServer, exec: Exec) async {
         guard let output = await exec(Herdr.snapshotCommand(session: session)),
             let snapshot = Herdr.parseSnapshot(output)
         else { return }
@@ -62,7 +62,7 @@ public final class HerdrZoomKeeper {
         }
     }
 
-    private func unzoomOwned(session: String, exec: Exec) async {
+    private func unzoomOwned(session: HerdrServer, exec: Exec) async {
         let tabs = owned(session: session)
         guard !tabs.isEmpty, let output = await exec(Herdr.snapshotCommand(session: session)),
             let snapshot = Herdr.parseSnapshot(output)
@@ -76,9 +76,9 @@ public final class HerdrZoomKeeper {
         defaults.dictionary(forKey: ledgerKey) as? [String: [String]] ?? [:]
     }
 
-    private func store(_ tabs: Set<String>, session: String) {
+    private func store(_ tabs: Set<String>, session: HerdrServer) {
         var ledger = ledger
-        ledger[session] = tabs.isEmpty ? nil : tabs.sorted()
+        ledger[session.key] = tabs.isEmpty ? nil : tabs.sorted()
         if ledger.isEmpty {
             defaults.removeObject(forKey: ledgerKey)
         } else {

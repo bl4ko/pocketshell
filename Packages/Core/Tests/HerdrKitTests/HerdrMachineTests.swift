@@ -4,7 +4,7 @@ import Models
 import Testing
 
 private let herdr = "PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH:$HOME/.local/bin\" herdr"
-private let macbook = HerdrMachine(id: "4371a9", label: "macbook", target: "macbook.bezigrad")
+private let macbook = HerdrMachine(id: "m1a2b3", label: "macbook", target: "laptop.example")
 private let buildbox = HerdrMachine(id: "b'2", label: "build box", target: "me@build:2222", session: "agents")
 
 private func snapshot(workspace: String, label: String, status: String, focused: Bool = true) -> HerdrSnapshot {
@@ -34,24 +34,24 @@ private let macbookSnapshot = snapshot(workspace: "olympus", label: "remote-agen
 
 @Test func machineCommandsRouteThroughTheMachineIDAndAttachWithRemote() {
     let machine = HerdrServer.machine(macbook)
-    #expect(Herdr.commandPrefix(session: machine) == "\(herdr) --machine '4371a9'")
-    #expect(Herdr.snapshotCommand(session: machine) == "\(herdr) --machine '4371a9' api snapshot")
+    #expect(Herdr.commandPrefix(session: machine) == "\(herdr) --machine 'm1a2b3'")
+    #expect(Herdr.snapshotCommand(session: machine) == "\(herdr) --machine 'm1a2b3' api snapshot")
     #expect(
         Herdr.focusAgentCommand(session: machine, paneID: "w1:p1", tabID: "w1:t1")
-            == "\(herdr) --machine '4371a9' agent focus 'w1:p1' || \(herdr) --machine '4371a9' tab focus 'w1:t1'")
+            == "\(herdr) --machine 'm1a2b3' agent focus 'w1:p1' || \(herdr) --machine 'm1a2b3' tab focus 'w1:t1'")
     #expect(
         Herdr.renameCommand(session: machine, target: .tab("w1:t1"), label: "api")
-            == "\(herdr) --machine '4371a9' tab rename 'w1:t1' 'api' 2>&1 || true")
-    #expect(Herdr.attachCommand(session: machine) == "\(herdr) --remote 'macbook.bezigrad'")
+            == "\(herdr) --machine 'm1a2b3' tab rename 'w1:t1' 'api' 2>&1 || true")
+    #expect(Herdr.attachCommand(session: machine) == "\(herdr) --remote 'laptop.example'")
     #expect(Herdr.commandPrefix(session: .machine(buildbox)) == "\(herdr) --machine 'b'\\''2'")
     #expect(
         Herdr.attachCommand(session: .machine(buildbox)) == "\(herdr) --remote 'me@build:2222' --session 'agents'")
-    #expect(HerdrServer.machine(macbook).key == "machine:4371a9")
+    #expect(HerdrServer.machine(macbook).key == "machine:m1a2b3")
 }
 
 @Test func parsesEnabledSavedMachinesAndIgnoresUnknownFields() {
     let output = """
-        [{"id":"4371a9","label":"macbook","target":"macbook.bezigrad","session":"default","enabled":true,"selected":false},
+        [{"id":"m1a2b3","label":"macbook","target":"laptop.example","session":"default","enabled":true,"selected":false},
          {"id":"off1","label":"old","target":"old.lan","session":"default","enabled":false,"selected":false},
          {"id":"b'2","label":"build box","target":"me@build:2222","session":"agents","enabled":true,"future":{"x":1}}]
         """
@@ -64,7 +64,7 @@ private let macbookSnapshot = snapshot(workspace: "olympus", label: "remote-agen
 
 @Test func fleetListsEveryMachineInSidebarOrderAndKeysRowsByMachine() throws {
     let others = HerdrFleet.Others(
-        machines: [macbook], snapshots: ["machine:4371a9": macbookSnapshot], unreachable: [])
+        machines: [macbook], snapshots: ["machine:m1a2b3": macbookSnapshot], unreachable: [])
     let fleet = HerdrFleet(
         hostName: "mac-mini", local: .local("default"), current: .local("default"), currentSnapshot: localSnapshot,
         others: others)
@@ -82,7 +82,7 @@ private let macbookSnapshot = snapshot(workspace: "olympus", label: "remote-agen
     let pending = fleet.needingInput
     #expect(pending.map(\.member.title) == ["macbook"])
     #expect(pending.map(\.pane.title) == ["remote-agent"])
-    #expect(pending.first?.id == "machine:4371a9|w1:p1")
+    #expect(pending.first?.id == "machine:m1a2b3|w1:p1")
 
     let found = fleet.shown(showShells: false, query: "remote-agent")
     #expect(found.members.map(\.title) == ["macbook"])
@@ -91,7 +91,7 @@ private let macbookSnapshot = snapshot(workspace: "olympus", label: "remote-agen
 }
 
 @Test func unreachableMachineLeavesTheLocalRowsIntact() {
-    let others = HerdrFleet.Others(machines: [macbook, buildbox], snapshots: [:], unreachable: ["machine:4371a9"])
+    let others = HerdrFleet.Others(machines: [macbook, buildbox], snapshots: [:], unreachable: ["machine:m1a2b3"])
     let fleet = HerdrFleet(
         hostName: "mac-mini", local: .local("default"), current: .local("default"), currentSnapshot: localSnapshot,
         others: others)
@@ -130,7 +130,7 @@ private actor Calls {
         await calls.add(command)
         if command == Herdr.listMachinesCommand() {
             return
-                #"[{"id":"4371a9","label":"macbook","target":"macbook.bezigrad","session":"default","enabled":true},"#
+                #"[{"id":"m1a2b3","label":"macbook","target":"laptop.example","session":"default","enabled":true},"#
                 + #"{"id":"b'2","label":"build box","target":"me@build:2222","session":"agents","enabled":true}]"#
         }
         if command == local {
@@ -170,6 +170,6 @@ private actor Calls {
 
     #expect(keeper.owned(session: .machine(macbook)) == ["w1:t1"])
     #expect(keeper.owned(session: .local("default")).isEmpty)
-    #expect(commands.first == "\(herdr) --machine '4371a9' api snapshot")
-    #expect(commands.last == "\(herdr) --machine '4371a9' pane zoom 'w1:p1' --on")
+    #expect(commands.first == "\(herdr) --machine 'm1a2b3' api snapshot")
+    #expect(commands.last == "\(herdr) --machine 'm1a2b3' pane zoom 'w1:p1' --on")
 }

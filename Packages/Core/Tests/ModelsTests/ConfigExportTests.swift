@@ -142,7 +142,7 @@ import Testing
 }
 
 @Test func herdrMachineTabRecordStaysApartFromTheLocalHerdrTab() throws {
-    let machine = HerdrMachine(id: "4371a9", label: "macbook", target: "macbook.bezigrad")
+    let machine = HerdrMachine(id: "m1a2b3", label: "macbook", target: "laptop.example")
     let local = TabRecord(number: 1, herdrSession: "default")
     let remote = TabRecord(number: 2, herdrSession: "default", herdrWorkspaceID: "w1", herdrMachine: machine)
     let data = try JSONEncoder().encode(remote)

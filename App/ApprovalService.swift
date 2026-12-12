@@ -11,6 +11,7 @@ final class ApprovalService {
     static let category = "agent.needsInput"
 
     weak var store: AppStore?
+    weak var monitor: SessionMonitor?
 
     static func registerCategory() {
         let approve = UNNotificationAction(
@@ -44,27 +45,54 @@ final class ApprovalService {
             report("Locked", body: "Open PocketShell to unlock the key for \(host.name).")
             return
         }
-        let connection = SSHConnection(
-            host: host,
-            key: key,
-            knownHosts: store.knownHosts,
-            hops: store.hops(for: host)
-        )
         do {
-            try await connection.connect()
-            defer { Task { await connection.disconnect() } }
-            let capture = try await connection.exec(Tmux.capturePaneSnapshotCommand(target: paneTarget))
-            let screen = Tmux.parsePaneSnapshot(capture)?.text ?? capture
-            guard let keys = AgentApproval.keys(for: choice, screen: screen) else {
-                report("Nothing sent", body: "The agent is no longer waiting for that answer.")
-                return
+            if let existing = await monitor?.existingConnection(for: host.id) {
+                let capture: String?
+                do {
+                    capture = try await withDeadline(seconds: 12) {
+                        try await existing.exec(Tmux.capturePaneSnapshotCommand(target: paneTarget))
+                    }
+                } catch {
+                    capture = nil
+                }
+                if let capture {
+                    try await sendApproval(
+                        capture: capture, using: existing, host: host, paneTarget: paneTarget, choice: choice)
+                    return
+                }
             }
-            _ = try await connection.exec(
-                Tmux.sendKeysCommand(target: paneTarget, text: keys.text, pressEnter: keys.pressEnter))
-            report(choice == .approve ? "Approved" : "Denied", body: "\(host.name) · \(paneTarget)")
+            let connection = SSHConnection(
+                host: host,
+                key: key,
+                knownHosts: store.knownHosts,
+                hops: store.hops(for: host)
+            )
+            try await connection.runBounded(timeout: 15) { conn in
+                let capture = try await withDeadline(seconds: 12) {
+                    try await conn.exec(Tmux.capturePaneSnapshotCommand(target: paneTarget))
+                }
+                try await self.sendApproval(
+                    capture: capture, using: conn, host: host, paneTarget: paneTarget, choice: choice)
+            }
         } catch {
             report("Failed", body: "\(host.name): \(error.localizedDescription)")
         }
+    }
+
+    private func sendApproval(
+        capture: String, using connection: any MonitorConnection, host: HostConfig, paneTarget: String,
+        choice: AgentApproval.Choice
+    ) async throws {
+        let screen = Tmux.parsePaneSnapshot(capture)?.text ?? capture
+        guard let keys = AgentApproval.keys(for: choice, screen: screen) else {
+            report("Nothing sent", body: "The agent is no longer waiting for that answer.")
+            return
+        }
+        _ = try await withDeadline(seconds: 12) {
+            try await connection.exec(
+                Tmux.sendKeysCommand(target: paneTarget, text: keys.text, pressEnter: keys.pressEnter))
+        }
+        report(choice == .approve ? "Approved" : "Denied", body: "\(host.name) · \(paneTarget)")
     }
 
     private func paneTarget(for target: SessionTarget) -> String? {

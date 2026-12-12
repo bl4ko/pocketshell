@@ -111,7 +111,7 @@ struct DiffView: View {
 
     private func diffLines(_ file: GitDiffFile) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(file.lines) { line in
                     Text(line.kind == .hunk ? line.text : prefix(line) + line.text)
                         .font(PocketshellTheme.mono(10))
@@ -162,18 +162,16 @@ struct DiffView: View {
             return
         }
         self.directory = directory
-        let branchOutput = await controller.run(Git.branchCommand(in: directory)) ?? ""
-        guard !branchOutput.contains("not a git repository") else {
+        let output = await controller.run(Git.summaryCommand(in: directory)) ?? ""
+        guard let summary = Git.parseSummary(output) else {
             message = "\(directory) is not a git repository."
             loading = false
             return
         }
-        branch = branchOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-        changes = Git.parseStatus(await controller.run(Git.statusCommand(in: directory)) ?? "")
-        let unstaged = Git.parseDiff(await controller.run(Git.diffCommand(in: directory)) ?? "")
-        let staged = Git.parseDiff(await controller.run(Git.diffCommand(in: directory, staged: true)) ?? "")
-        files = unstaged + staged.filter { file in !unstaged.contains { $0.path == file.path } }
-        commits = Git.parseLog(await controller.run(Git.logCommand(in: directory)) ?? "")
+        branch = summary.branch
+        changes = summary.changes
+        files = summary.files
+        commits = summary.commits
         loading = false
     }
 }

@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 import Models
 
@@ -263,8 +264,25 @@ public enum Herdr {
         "\(executable) session list --json"
     }
 
+    public enum DeltaSnapshot: Equatable, Sendable {
+        case unchanged
+        case updated(HerdrSnapshot, hash: String?)
+    }
+
     public static func snapshotCommand(session: HerdrServer) -> String {
         "\(commandPrefix(session: session)) api snapshot"
+    }
+
+    public static func deltaSnapshotCommand(session: HerdrServer, lastHash: String?) -> String {
+        let cmd = snapshotCommand(session: session)
+        let expected = lastHash.map(shellQuote) ?? "''"
+        return
+            "o=$(\(cmd)) || exit $?; "
+            + "h=$(printf '%s' \"$o\" | cksum | awk '{print $1\"-\"$2}'); "
+            + "if [ -n \(expected) ] && [ \"$h\" = \(expected) ]; then printf '@@same@@\\n'; "
+            + "elif command -v gzip >/dev/null 2>&1 && command -v base64 >/dev/null 2>&1; then "
+            + "printf '@@hash:%s@@\\n@@gz@@\\n' \"$h\"; printf '%s' \"$o\" | gzip -1 | base64; "
+            + "else printf '@@hash:%s@@\\n%s\\n' \"$h\" \"$o\"; fi"
     }
 
     public static func attachCommand(session: HerdrServer) -> String {
@@ -379,6 +397,83 @@ public enum Herdr {
     public static func parseSnapshot(_ output: String) -> HerdrSnapshot? {
         guard let data = output.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(SnapshotEnvelope.self, from: data).result.snapshot
+    }
+
+    public static func parseDeltaSnapshot(_ output: String) -> DeltaSnapshot? {
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "@@same@@" { return .unchanged }
+        if output.hasPrefix("@@hash:"), let firstNewline = output.firstIndex(of: "\n") {
+            let header = output[..<firstNewline]
+            guard header.hasSuffix("@@") else { return nil }
+            let hash = String(header.dropFirst(7).dropLast(2))
+            let rest = output[output.index(after: firstNewline)...]
+            if rest.hasPrefix("@@gz@@\n") {
+                let encoded = String(rest.dropFirst(7))
+                guard let compressed = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
+                    let plain = gunzip(compressed),
+                    let snapshot = try? JSONDecoder().decode(SnapshotEnvelope.self, from: plain).result.snapshot
+                else { return nil }
+                return .updated(snapshot, hash: hash.isEmpty ? nil : hash)
+            }
+            guard let snapshot = parseSnapshot(String(rest)) else { return nil }
+            return .updated(snapshot, hash: hash.isEmpty ? nil : hash)
+        }
+        guard let snapshot = parseSnapshot(output) else { return nil }
+        return .updated(snapshot, hash: nil)
+    }
+
+    static func gunzip(_ data: Data) -> Data? {
+        guard data.count >= 18, data[data.startIndex] == 0x1f, data[data.startIndex + 1] == 0x8b,
+            data[data.startIndex + 2] == 0x08
+        else { return nil }
+        let trailerStart = data.endIndex - 8
+        let flags = data[data.startIndex + 3]
+        var offset = data.startIndex + 10
+        if (flags & 0x04) != 0 {
+            guard offset + 2 <= trailerStart else { return nil }
+            let extraLen = Int(data[offset]) | (Int(data[offset + 1]) << 8)
+            offset += 2 + extraLen
+            guard offset <= trailerStart else { return nil }
+        }
+        if (flags & 0x08) != 0 {
+            guard offset < trailerStart, let zero = data[offset..<trailerStart].firstIndex(of: 0) else { return nil }
+            offset = zero + 1
+        }
+        if (flags & 0x10) != 0 {
+            guard offset < trailerStart, let zero = data[offset..<trailerStart].firstIndex(of: 0) else { return nil }
+            offset = zero + 1
+        }
+        if (flags & 0x02) != 0 {
+            guard offset + 2 <= trailerStart else { return nil }
+            offset += 2
+        }
+        guard offset < trailerStart else { return nil }
+        let deflated = data[offset..<trailerStart]
+        let expectedSize =
+            Int(data[data.endIndex - 4])
+            | (Int(data[data.endIndex - 3]) << 8)
+            | (Int(data[data.endIndex - 2]) << 16)
+            | (Int(data[data.endIndex - 1]) << 24)
+        var capacity = max(expectedSize, deflated.count * 4, 4096)
+        let maxCapacity = 16 * 1024 * 1024
+        return deflated.withUnsafeBytes { raw -> Data? in
+            guard let src = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            while capacity <= maxCapacity {
+                var out = Data(count: capacity)
+                let decoded = out.withUnsafeMutableBytes { dst -> Int in
+                    guard let dstBase = dst.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                    return compression_decode_buffer(
+                        dstBase, capacity, src, deflated.count, nil, COMPRESSION_ZLIB)
+                }
+                if decoded == 0 { return nil }
+                if decoded < capacity {
+                    out.count = decoded
+                    return out
+                }
+                capacity *= 2
+            }
+            return nil
+        }
     }
 
     public static func commandPrefix(session: HerdrServer) -> String {

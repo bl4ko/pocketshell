@@ -444,7 +444,7 @@ public final class VoiceBrain: ObservableObject {
     private func feed(_ input: TurnTaking.Input) {
         guard isOn else { return }
         let effects = machine.handle(input, at: clock())
-        phase = machine.phase
+        if phase != machine.phase { phase = machine.phase }
         logCut(input, effects)
         if effects.contains(.cancelBrain) {
             turnTask?.cancel()
@@ -486,7 +486,7 @@ public final class VoiceBrain: ObservableObject {
                 mouth.speak(sentence)
             }
         }
-        phase = machine.phase
+        if phase != machine.phase { phase = machine.phase }
     }
 
     private func respond(_ text: String) {

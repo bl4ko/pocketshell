@@ -122,22 +122,35 @@ final class SessionMonitor: ObservableObject {
     private let connector: Connector
     private var hookPush = HookPushCache()
     private var relayProbe = HookPushCache()
+    private var herdrProbe = HookPushCache(ttl: 300)
     private var relayAttempted: Set<String> = []
     private let relayPairing: any RelayAutoPairing
     private let defaults: UserDefaults
+    private let clock: () -> Date
+    private let snapshotHeartbeatInterval: TimeInterval
     private var notifiedAt: [String: Date] = [:]
     private var backoff = HostBackoff<UUID>()
     private var lastHerdrStatus: [String: HerdrAgentStatus] = [:]
+    private var tmuxCaptureCache: [String: (captures: [Int: String], hashes: [Int: String])] = [:]
+    private var herdrSnapshotCache: [String: (snapshot: HerdrSnapshot, hash: String?)] = [:]
+    private var workspaceCache: [UUID: (workspace: HostWorkspace, hash: String)] = [:]
+    private var lastSnapshotSavedAt: Date?
     private var backgroundRefreshTask: BGAppRefreshTask?
     private var backgroundRefreshWork: Task<Void, Never>?
 
     init(
-        store: AppStore, connector: Connector? = nil, relayPairing: (any RelayAutoPairing)? = nil,
-        defaults: UserDefaults = .standard
+        store: AppStore,
+        connector: Connector? = nil,
+        relayPairing: (any RelayAutoPairing)? = nil,
+        defaults: UserDefaults = .standard,
+        clock: @escaping () -> Date = Date.init,
+        snapshotHeartbeatInterval: TimeInterval = 300
     ) {
         self.store = store
         self.relayPairing = relayPairing ?? PushRelayClient.shared
         self.defaults = defaults
+        self.clock = clock
+        self.snapshotHeartbeatInterval = snapshotHeartbeatInterval
         self.connector =
             connector ?? { [store] host in
                 guard let key = try? store.key(for: host) else { return nil }
@@ -185,6 +198,7 @@ final class SessionMonitor: ObservableObject {
 
     func shouldNotify(key: String) -> Bool {
         let now = Date()
+        notifiedAt = notifiedAt.filter { now.timeIntervalSince($0.value) < 60 }
         if let last = notifiedAt[key], now.timeIntervalSince(last) < 60 { return false }
         notifiedAt[key] = now
         return true
@@ -211,6 +225,13 @@ final class SessionMonitor: ObservableObject {
 
     func pollOnce() async {
         let hosts = store.hosts
+        let activeHostIDs = Set(hosts.map(\.id))
+        for staleID in connections.keys where !activeHostIDs.contains(staleID) {
+            if let stale = connections.removeValue(forKey: staleID) {
+                Task { await stale.disconnect() }
+            }
+            workspaceCache.removeValue(forKey: staleID)
+        }
         let tasks = hosts.map { host in Task { await self.pollHost(host) } }
         let results = await withTaskCancellationHandler {
             var polls: [HostPoll?] = []
@@ -240,11 +261,20 @@ final class SessionMonitor: ObservableObject {
         for transition in transitions where transition.status == .idle {
             unseenFinished.insert(transition.key)
         }
-        let snapshot = SessionSnapshot(windows: snapshots, updatedAt: Date())
-        self.snapshot = snapshot
-        SnapshotStore.save(snapshot)
-        WidgetCenter.shared.reloadTimelines(ofKind: "pocketshell-sessions")
-        WatchRelay.shared.push(snapshot)
+        let now = clock()
+        let changed = self.snapshot?.windows != snapshots
+        let heartbeatDue =
+            lastSnapshotSavedAt.map { now.timeIntervalSince($0) >= snapshotHeartbeatInterval } ?? true
+        if changed || heartbeatDue {
+            let snapshot = SessionSnapshot(windows: snapshots, updatedAt: now)
+            if changed {
+                self.snapshot = snapshot
+            }
+            lastSnapshotSavedAt = now
+            SnapshotStore.save(snapshot)
+            WidgetCenter.shared.reloadTimelines(ofKind: "pocketshell-sessions")
+            WatchRelay.shared.push(snapshot)
+        }
         for transition in transitions {
             notify(transition, userInfo: targets[transition.key]?.userInfo)
         }
@@ -292,13 +322,20 @@ final class SessionMonitor: ObservableObject {
             let records = store.savedTabs[host.id.uuidString] ?? []
             for session in sessions {
                 if Task.isCancelled { return nil }
-                guard let windowsOutput = try? await connection.exec(Tmux.listWindowsCommand(session: session)),
-                    let capturesOutput = try? await connection.exec(Tmux.capturePanesCommand(session: session))
+                let cacheKey = "\(host.id):\(session)"
+                let cached = tmuxCaptureCache[cacheKey]
+                let captureCmd = Tmux.capturePanesDeltaCommand(
+                    session: session, knownHashes: cached?.hashes ?? [:])
+                guard let windowsOutput = try? await execBounded(connection, Tmux.listWindowsCommand(session: session)),
+                    let capturesOutput = try? await execBounded(connection, captureCmd)
                 else {
                     result.complete = false
                     continue
                 }
-                let captures = Tmux.parsePaneCaptures(capturesOutput)
+                let delta = Tmux.parseDeltaPaneCaptures(
+                    capturesOutput, previous: cached?.captures ?? [:], previousHashes: cached?.hashes ?? [:])
+                tmuxCaptureCache[cacheKey] = (delta.captures, delta.hashes)
+                let captures = delta.captures
                 for window in Tmux.parseWindows(windowsOutput) {
                     let text = captures[window.index] ?? ""
                     let status = AgentStatus.classify(text)
@@ -325,7 +362,26 @@ final class SessionMonitor: ObservableObject {
                 }
             }
         }
-        let herdrOutput = try? await connection.exec(Herdr.listSessionsCommand())
+        let shouldQueryHerdr = herdrProbe.isInstalled(host.id) || herdrProbe.needsRefresh(host.id)
+        let herdrOutput: String?
+        if shouldQueryHerdr {
+            do {
+                let output = try await execBounded(connection, Herdr.listSessionsCommand())
+                herdrOutput = output
+                herdrProbe.record(!Herdr.parseSessions(output).isEmpty, for: host.id)
+            } catch let error as SSHError {
+                if case .commandFailed = error {
+                    herdrProbe.record(false, for: host.id)
+                    herdrOutput = ""
+                } else {
+                    herdrOutput = nil
+                }
+            } catch {
+                herdrOutput = nil
+            }
+        } else {
+            herdrOutput = ""
+        }
         if Task.isCancelled { return nil }
         let herdrSessions = herdrOutput.map { Herdr.parseSessions($0).filter(\.running) } ?? []
         if herdrOutput == nil { result.unobservedPrefixes = [herdrPrefix] }
@@ -333,11 +389,26 @@ final class SessionMonitor: ObservableObject {
             await syncWorkspace(for: host, using: connection)
         }
         for session in herdrSessions {
-            guard let output = try? await connection.exec(Herdr.snapshotCommand(session: .local(session.name))),
-                let snapshot = Herdr.parseSnapshot(output)
+            let snapKey = "\(host.id):\(session.name)"
+            let cached = herdrSnapshotCache[snapKey]
+            let command = Herdr.deltaSnapshotCommand(session: .local(session.name), lastHash: cached?.hash)
+            guard let output = try? await execBounded(connection, command),
+                let delta = Herdr.parseDeltaSnapshot(output)
             else {
                 result.unobservedPrefixes.append("\(herdrPrefix)\(session.name):")
                 continue
+            }
+            let snapshot: HerdrSnapshot
+            switch delta {
+            case .unchanged:
+                guard let previous = cached?.snapshot else {
+                    result.unobservedPrefixes.append("\(herdrPrefix)\(session.name):")
+                    continue
+                }
+                snapshot = previous
+            case .updated(let fresh, let hash):
+                snapshot = fresh
+                herdrSnapshotCache[snapKey] = (fresh, hash)
             }
             if Task.isCancelled { return nil }
             let workspaces = Dictionary(uniqueKeysWithValues: snapshot.workspaces.map { ($0.id, $0) })
@@ -388,23 +459,52 @@ final class SessionMonitor: ObservableObject {
             return Herdr.parseSessions(fixture)
         }
         guard let connection = await connection(for: host),
-            let output = try? await connection.exec(Herdr.listSessionsCommand())
+            let output = try? await execBounded(connection, Herdr.listSessionsCommand())
         else { return [] }
-        return Herdr.parseSessions(output)
+        let sessions = Herdr.parseSessions(output)
+        herdrProbe.record(!sessions.isEmpty, for: host.id)
+        return sessions
+    }
+
+    func existingConnection(for hostID: UUID) async -> (any MonitorConnection)? {
+        guard let existing = connections[hostID], await existing.isConnected else { return nil }
+        return existing
+    }
+
+    private func execBounded(_ connection: any MonitorConnection, _ command: String, timeout: Double = 12) async throws
+        -> String
+    {
+        try await withDeadline(seconds: timeout) {
+            try await connection.exec(command)
+        }
     }
 
     private func syncWorkspace(for host: HostConfig, using connection: any MonitorConnection) async {
         guard ProcessInfo.processInfo.environment["PS_UI_TEST"] != "1" else { return }
         let hostID = host.id.uuidString
-        let output = (try? await connection.exec(WorkspaceSync.readCommand)) ?? ""
-        let remote = WorkspaceSync.decode(output)
+        let cached = workspaceCache[host.id]
+        guard let output = try? await execBounded(connection, WorkspaceSync.deltaReadCommand(lastHash: cached?.hash))
+        else { return }
+        let remote: HostWorkspace?
+        switch WorkspaceSync.parseDeltaRead(output) {
+        case .unchanged:
+            remote = cached?.workspace
+        case .missing:
+            workspaceCache.removeValue(forKey: host.id)
+            remote = nil
+        case .updated(let workspace, let hash):
+            if let hash { workspaceCache[host.id] = (workspace, hash) }
+            remote = workspace
+        }
         switch WorkspaceSync.action(
             localUpdatedAt: store.workspaceUpdatedAt(hostID: hostID),
             remote: remote
         ) {
         case .push:
             if let command = WorkspaceSync.writeCommand(store.localWorkspace(hostID: hostID), replacing: remote) {
-                _ = try? await connection.exec(command)
+                if (try? await execBounded(connection, command)) != nil {
+                    workspaceCache.removeValue(forKey: host.id)
+                }
             }
         case .apply(let remote):
             store.applyRemoteWorkspace(hostID: hostID, remote)
@@ -453,7 +553,17 @@ final class SessionMonitor: ObservableObject {
 
     private func autoPairRelay(_ host: HostConfig, using connection: any MonitorConnection) async {
         guard relayProbe.needsRefresh(host.id) else { return }
-        guard let output = try? await connection.exec(PushRelayProvision.readCommand) else { return }
+        let output: String
+        do {
+            output = try await execBounded(connection, PushRelayProvision.readCommand)
+        } catch let error as SSHError {
+            if case .commandFailed = error {
+                relayProbe.record(true, for: host.id)
+            }
+            return
+        } catch {
+            return
+        }
         relayProbe.record(true, for: host.id)
         guard let provision = PushRelayProvision.parse(output),
             provision.shouldConfigure(

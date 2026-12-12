@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import Models
+import SSHKit
 import Testing
 
 @testable import pocketshell
@@ -94,6 +95,24 @@ struct RelayAutoPairTests {
         }
         await monitor.pollOnce()
         #expect(relay.configured.isEmpty)
+    }
+
+    @Test func missingRelayFileIsProbedOnlyOnce() async {
+        let relay = FakeRelayPairing()
+        let host = HostConfig(name: "box", hostname: "box", username: "u", keyTag: "k", tmuxSession: nil)
+        let connection = FakeConnection { command in
+            if command == PushRelayProvision.readCommand {
+                throw SSHError.commandFailed(exitStatus: 1)
+            }
+            return ""
+        }
+        let store = AppStore()
+        store.savedTabs = [:]
+        store.hosts = [host]
+        let monitor = SessionMonitor(store: store, connector: { _ in connection }, relayPairing: relay)
+        await monitor.pollOnce()
+        await monitor.pollOnce()
+        #expect(connection.commands.filter { $0 == PushRelayProvision.readCommand }.count == 1)
     }
 }
 

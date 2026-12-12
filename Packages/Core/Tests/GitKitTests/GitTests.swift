@@ -49,4 +49,34 @@ struct GitTests {
     @Test func quotesPathsWithSpaces() {
         #expect(Git.statusCommand(in: "/tmp/my repo").contains("cd '/tmp/my repo'"))
     }
+
+    @Test func parseSummaryReadsBranchStatusDiffsAndLogInOnePass() throws {
+        let output = """
+            @@branch@@
+            main
+            @@status@@
+             M Sources/A.swift
+            ?? README.md
+            @@diff@@
+            diff --git a/Sources/A.swift b/Sources/A.swift
+            --- a/Sources/A.swift
+            +++ b/Sources/A.swift
+            @@ -1,2 +1,3 @@
+             let a = 1
+            -let b = 2
+            +let b = 3
+            +let c = 4
+            @@staged@@
+            @@log@@
+            abc1234\t2026-12-01\tfeat: summary
+            """
+        let summary = try #require(Git.parseSummary(output))
+        #expect(summary.branch == "main")
+        #expect(summary.changes.count == 2)
+        #expect(summary.files.count == 1)
+        #expect(summary.files[0].added == 2)
+        #expect(summary.files[0].removed == 1)
+        #expect(summary.commits.count == 1)
+        #expect(Git.parseSummary("@@branch@@\nfatal: not a git repository") == nil)
+    }
 }

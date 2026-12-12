@@ -42,13 +42,16 @@ struct PocketshellApp: App {
         let monitor = SessionMonitor(store: store)
         _store = StateObject(wrappedValue: store)
         _monitor = StateObject(wrappedValue: monitor)
-        WatchRelay.shared.activate(store: store)
+        WatchRelay.shared.activate(store: store, monitor: monitor)
         UNUserNotificationCenter.current().delegate = ForegroundNotificationDelegate.shared
         ApprovalService.registerCategory()
         #if !targetEnvironment(macCatalyst)
             VoiceActivityController.endLeftovers()
         #endif
-        MainActor.assumeIsolated { ApprovalService.shared.store = store }
+        MainActor.assumeIsolated {
+            ApprovalService.shared.store = store
+            ApprovalService.shared.monitor = monitor
+        }
         let backgroundRefreshHandler: @Sendable (BGTask) -> Void = { task in
             guard let refresh = task as? BGAppRefreshTask else {
                 task.setTaskCompleted(success: false)

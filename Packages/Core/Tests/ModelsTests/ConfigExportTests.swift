@@ -71,6 +71,64 @@ import Testing
     #expect(command.hasSuffix("\"$HOME/.config/pocketshell/workspace.json\""))
 }
 
+#if os(macOS)
+    @Test func workspaceSyncDeltaReadReturnsSameWhenUnchanged() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ws-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        func sh(_ cmd: String) throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.environment = ["HOME": dir.path, "PATH": "/usr/bin:/bin"]
+            process.arguments = ["-c", cmd]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            while process.isRunning { usleep(10_000) }
+            return output
+        }
+
+        #expect(WorkspaceSync.parseDeltaRead(try sh(WorkspaceSync.deltaReadCommand(lastHash: nil))) == .missing)
+        let ws = HostWorkspace(
+            tabs: [TabRecord(tmuxSession: "dev", windowIndex: 0)],
+            sessionOrder: ["dev"],
+            updatedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        _ = try sh(try #require(WorkspaceSync.writeCommand(ws)))
+        let first = WorkspaceSync.parseDeltaRead(try sh(WorkspaceSync.deltaReadCommand(lastHash: nil)))
+        guard case .updated(let decoded, let hash) = first else {
+            Issue.record("expected updated workspace")
+            return
+        }
+        #expect(decoded == ws)
+        #expect(hash != nil)
+        #expect(WorkspaceSync.parseDeltaRead(try sh(WorkspaceSync.deltaReadCommand(lastHash: hash))) == .unchanged)
+
+        var previous = ws
+        for step in 1...7 {
+            let next = HostWorkspace(
+                tabs: [TabRecord(tmuxSession: "dev", windowIndex: step)],
+                sessionOrder: ["dev"],
+                updatedAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(step * 10))
+            )
+            _ = try sh(try #require(WorkspaceSync.writeCommand(next, replacing: previous)))
+            previous = next
+        }
+        let configDir = dir.appendingPathComponent(".config/pocketshell")
+        let backups = try FileManager.default.contentsOfDirectory(atPath: configDir.path)
+            .filter { $0.hasPrefix("workspace.json.bak-") }
+        #expect(backups.count == 5)
+
+        let existing = try Data(contentsOf: configDir.appendingPathComponent("workspace.json"))
+        let failingWrite = try #require(WorkspaceSync.writeCommand(ws, replacing: previous))
+            .replacingOccurrences(of: "base64 -d", with: "false")
+        _ = try sh(failingWrite)
+        #expect(try Data(contentsOf: configDir.appendingPathComponent("workspace.json")) == existing)
+    }
+#endif
+
 @Test func workspaceSyncActionUsesLastWriterWins() {
     let old = Date(timeIntervalSince1970: 1_800_000_000)
     let new = Date(timeIntervalSince1970: 1_800_000_100)

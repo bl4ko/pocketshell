@@ -23,12 +23,12 @@ public final class HerdrZoomKeeper {
         await settle(session: session, exec: exec)
     }
 
-    public func settle(session: HerdrServer, exec: @escaping Exec) async {
+    public func settle(session: HerdrServer, snapshot: HerdrSnapshot? = nil, exec: @escaping Exec) async {
         await serially { [self] in
             if focusMode {
-                await zoomFocused(session: session, exec: exec)
+                await zoomFocused(session: session, cached: snapshot, exec: exec)
             } else {
-                await unzoomOwned(session: session, exec: exec)
+                await unzoomOwned(session: session, cached: snapshot, exec: exec)
             }
         }
     }
@@ -47,10 +47,16 @@ public final class HerdrZoomKeeper {
         await task.value
     }
 
-    private func zoomFocused(session: HerdrServer, exec: Exec) async {
-        guard let output = await exec(Herdr.snapshotCommand(session: session)),
-            let snapshot = Herdr.parseSnapshot(output)
-        else { return }
+    private func zoomFocused(session: HerdrServer, cached: HerdrSnapshot? = nil, exec: Exec) async {
+        let snapshot: HerdrSnapshot
+        if let cached {
+            snapshot = cached
+        } else {
+            guard let output = await exec(Herdr.snapshotCommand(session: session)),
+                let parsed = Herdr.parseSnapshot(output)
+            else { return }
+            snapshot = parsed
+        }
         let stillZoomed = Set((snapshot.layouts ?? []).filter(\.zoomed).map(\.tabID))
         var tabs = owned(session: session).intersection(stillZoomed)
         if let target = Herdr.zoomTarget(in: snapshot) {
@@ -62,11 +68,18 @@ public final class HerdrZoomKeeper {
         }
     }
 
-    private func unzoomOwned(session: HerdrServer, exec: Exec) async {
+    private func unzoomOwned(session: HerdrServer, cached: HerdrSnapshot? = nil, exec: Exec) async {
         let tabs = owned(session: session)
-        guard !tabs.isEmpty, let output = await exec(Herdr.snapshotCommand(session: session)),
-            let snapshot = Herdr.parseSnapshot(output)
-        else { return }
+        guard !tabs.isEmpty else { return }
+        let snapshot: HerdrSnapshot
+        if let cached {
+            snapshot = cached
+        } else {
+            guard let output = await exec(Herdr.snapshotCommand(session: session)),
+                let parsed = Herdr.parseSnapshot(output)
+            else { return }
+            snapshot = parsed
+        }
         let commands = Herdr.unzoomCommands(session: session, tabIDs: tabs, in: snapshot)
         if !commands.isEmpty, await exec(commands.joined(separator: "; ")) == nil { return }
         store(owned(session: session).subtracting(tabs), session: session)

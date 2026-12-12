@@ -11,6 +11,7 @@ struct FileBrowserView: View {
     @State private var downloading: String?
     @State private var previewURL: URL?
     @State private var errorMessage: String?
+    @State private var downloadSessionID = UUID().uuidString
 
     let controller: ConnectionController?
 
@@ -46,6 +47,10 @@ struct FileBrowserView: View {
             .onDisappear {
                 let sftp = sftp
                 Task { await sftp?.close() }
+                let dir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("sftp-downloads", isDirectory: true)
+                    .appendingPathComponent(downloadSessionID, isDirectory: true)
+                try? FileManager.default.removeItem(at: dir)
             }
             .quickLookPreview($previewURL)
             .themedScreen()
@@ -137,12 +142,12 @@ struct FileBrowserView: View {
         Task {
             defer { downloading = nil }
             do {
-                let data = try await sftp.download(remotePath)
                 let dir = FileManager.default.temporaryDirectory
                     .appendingPathComponent("sftp-downloads", isDirectory: true)
+                    .appendingPathComponent(downloadSessionID, isDirectory: true)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 let local = dir.appendingPathComponent(entry.filename)
-                try data.write(to: local, options: .atomic)
+                try await sftp.download(remotePath, to: local)
                 previewURL = local
             } catch {
                 errorMessage = "\(error)"

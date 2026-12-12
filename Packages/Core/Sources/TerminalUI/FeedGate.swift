@@ -2,13 +2,19 @@ import Foundation
 
 public struct FeedGate {
     public private(set) var isLive = true
+    public let maxBufferedBytes: Int
     private var pending = Data()
 
-    public init() {}
+    public init(maxBufferedBytes: Int = 256 * 1024) {
+        self.maxBufferedBytes = maxBufferedBytes
+    }
 
     public mutating func ingest(_ data: Data) -> Data? {
         if isLive { return data }
         pending.append(data)
+        if pending.count >= maxBufferedBytes {
+            return drain()
+        }
         return nil
     }
 

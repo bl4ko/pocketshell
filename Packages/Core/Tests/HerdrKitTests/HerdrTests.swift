@@ -1,5 +1,6 @@
 import Foundation
 import HerdrKit
+import Models
 import Testing
 
 @Test func parsesRunningAndStoppedSessions() {
@@ -254,4 +255,91 @@ private func snapshot(
     #expect(
         Herdr.paneReadCommand(session: "work", paneID: "w1:p2")
             .hasSuffix("herdr --session 'work' pane read 'w1:p2' --source visible --format ansi"))
+}
+
+#if os(macOS)
+    @Test func deltaSnapshotCompressesAndSkipsUnchangedPayloads() throws {
+        let fixtureURL = try #require(
+            Bundle.module.url(forResource: "snapshot", withExtension: "json", subdirectory: "Fixtures"))
+        let rawJSON = try String(contentsOf: fixtureURL, encoding: .utf8)
+        let expected = try #require(Herdr.parseSnapshot(rawJSON))
+
+        func runDelta(lastHash: String?) throws -> String {
+            let cmd = Herdr.deltaSnapshotCommand(session: .local("default"), lastHash: lastHash)
+            let fakeCmd = cmd.replacingOccurrences(
+                of: Herdr.snapshotCommand(session: .local("default")),
+                with: "cat '\(fixtureURL.path)'"
+            )
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", fakeCmd]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            try process.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            while process.isRunning { usleep(10_000) }
+            return output
+        }
+
+        let firstOutput = try runDelta(lastHash: nil)
+        #expect(firstOutput.utf8.count < rawJSON.utf8.count / 2)
+        let firstDelta = try #require(Herdr.parseDeltaSnapshot(firstOutput))
+        guard case .updated(let decoded, let hash) = firstDelta else {
+            Issue.record("expected updated delta")
+            return
+        }
+        #expect(decoded == expected)
+        #expect(hash != nil)
+
+        let secondOutput = try runDelta(lastHash: hash)
+        #expect(secondOutput.utf8.count < 20)
+        #expect(Herdr.parseDeltaSnapshot(secondOutput) == .unchanged)
+    }
+#endif
+
+@Test func loadOthersDeltaReusesCachedMachinesAndUnchangedSnapshots() async throws {
+    let mac = HerdrMachine(id: "m1", label: "macbook", target: "mac.local", session: "default", enabled: true)
+    let snap = try #require(
+        Herdr.parseSnapshot(#"{"result":{"snapshot":{"version":"1","protocol":3,"workspaces":[],"agents":[]}}}"#))
+    let prev = HerdrFleet.Others(machines: [mac], snapshots: ["machine:m1": snap], unreachable: [])
+    actor Tracker {
+        var listed = false
+        func markListed() { listed = true }
+    }
+    let tracker = Tracker()
+    let result = await HerdrFleet.loadOthersDelta(
+        local: .local("default"),
+        current: .local("default"),
+        cachedMachines: [mac],
+        previous: prev,
+        hashes: ["machine:m1": "123-45"]
+    ) { command in
+        if command == Herdr.listMachinesCommand() { await tracker.markListed() }
+        return "@@same@@\n"
+    }
+    #expect(!(await tracker.listed))
+    #expect(result.others.snapshots["machine:m1"] == snap)
+    #expect(result.hashes["machine:m1"] == "123-45")
+}
+
+@Test func gunzipRejectsMalformedHeaderFieldsWithoutCrashing() {
+    func parseGZ(_ payload: Data) -> Herdr.DeltaSnapshot? {
+        Herdr.parseDeltaSnapshot("@@hash:1-1@@\n@@gz@@\n\(payload.base64EncodedString())")
+    }
+
+    var fextraOverflow = Data([0x1f, 0x8b, 0x08, 0x04 | 0x08, 0, 0, 0, 0, 0, 0, 0xff, 0xff])
+    fextraOverflow.append(Data(repeating: 0, count: 10))
+    #expect(parseGZ(fextraOverflow) == nil)
+
+    var unterminatedName = Data([0x1f, 0x8b, 0x08, 0x08, 0, 0, 0, 0, 0, 0])
+    unterminatedName.append(Data(repeating: 0x41, count: 12))
+    #expect(parseGZ(unterminatedName) == nil)
+
+    var unterminatedComment = Data([0x1f, 0x8b, 0x08, 0x10, 0, 0, 0, 0, 0, 0])
+    unterminatedComment.append(Data(repeating: 0x42, count: 12))
+    #expect(parseGZ(unterminatedComment) == nil)
+
+    var truncatedCRC = Data([0x1f, 0x8b, 0x08, 0x02, 0, 0, 0, 0, 0, 0])
+    truncatedCRC.append(Data(repeating: 0, count: 9))
+    #expect(parseGZ(truncatedCRC) == nil)
 }

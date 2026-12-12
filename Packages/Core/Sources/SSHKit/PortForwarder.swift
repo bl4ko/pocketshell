@@ -38,6 +38,8 @@ extension SSHConnection {
                             ))
                         handler.createChannel(promise, channelType: channelType) { ssh, _ in
                             ssh.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMap {
+                                ssh.setOption(ChannelOptions.autoRead, value: false)
+                            }.flatMap {
                                 ssh.pipeline.addHandler(SSHToLocalGlue(peer: local))
                             }
                         }
@@ -48,6 +50,7 @@ extension SSHConnection {
                 return promise.futureResult.flatMap { ssh in
                     local.pipeline.addHandler(LocalToSSHGlue(peer: ssh)).map {
                         local.read()
+                        ssh.read()
                     }
                 }.flatMapError { _ in
                     local.close()
@@ -72,7 +75,16 @@ final class LocalToSSHGlue: ChannelInboundHandler, @unchecked Sendable {
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let buffer = unwrapInboundIn(data)
         peer.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(buffer)), promise: nil)
-        context.read()
+        if peer.isWritable {
+            context.read()
+        }
+    }
+
+    func channelWritabilityChanged(context: ChannelHandlerContext) {
+        if context.channel.isWritable {
+            peer.read()
+        }
+        context.fireChannelWritabilityChanged()
     }
 
     func channelInactive(context: ChannelHandlerContext) {
@@ -99,6 +111,16 @@ final class SSHToLocalGlue: ChannelInboundHandler, @unchecked Sendable {
         let channelData = unwrapInboundIn(data)
         guard case .byteBuffer(let buffer) = channelData.data else { return }
         peer.writeAndFlush(buffer, promise: nil)
+        if peer.isWritable {
+            context.read()
+        }
+    }
+
+    func channelWritabilityChanged(context: ChannelHandlerContext) {
+        if context.channel.isWritable {
+            peer.read()
+        }
+        context.fireChannelWritabilityChanged()
     }
 
     func channelInactive(context: ChannelHandlerContext) {

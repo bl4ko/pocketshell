@@ -57,6 +57,30 @@ public struct TmuxPaneSnapshot: Equatable, Sendable {
     }
 }
 
+public struct TmuxPaneMetadata: Equatable, Sendable {
+    public var windowIndex: Int
+    public var windowName: String
+    public var command: String
+    public var windowID: String?
+
+    public init(windowIndex: Int, windowName: String, command: String, windowID: String? = nil) {
+        self.windowIndex = windowIndex
+        self.windowName = windowName
+        self.command = command
+        self.windowID = windowID
+    }
+}
+
+public struct TmuxDeltaPaneCaptures: Equatable, Sendable {
+    public var captures: [Int: String]
+    public var hashes: [Int: String]
+
+    public init(captures: [Int: String], hashes: [Int: String]) {
+        self.captures = captures
+        self.hashes = hashes
+    }
+}
+
 public enum AgentStatus: Equatable, Sendable {
     case busy
     case waiting
@@ -263,6 +287,70 @@ public enum Tmux {
             "for w in $(\(tmux) list-windows -t \(target) -F '#{window_index}'); do echo \"@@pane:$w@@\"; \(tmux) capture-pane -p -t \(target):$w; done"
     }
 
+    public static func capturePanesDeltaCommand(
+        session: String, knownHashes: [Int: String] = [:], tailLines: Int = 40
+    ) -> String {
+        let target = shellQuote(session)
+        let lines = max(1, tailLines)
+        let trim =
+            "awk 'NF{sub(/[[:space:]]+$/,\"\");last=NR}{a[NR]=$0}END{s=last>\(lines)?last-\(lines - 1):1;for(i=s;i<=last;i++)print a[i]}'"
+        let cases = knownHashes.sorted { $0.key < $1.key }.map { index, hash in
+            "\(index)) k=\(shellQuote(hash));;"
+        }.joined(separator: " ")
+        let lookup = cases.isEmpty ? "k=''" : "case \"$w\" in \(cases) *) k='';; esac"
+        return
+            "for w in $(\(tmux) list-windows -t \(target) -F '#{window_index}'); do "
+            + "o=$(\(tmux) capture-pane -p -t \(target):$w | \(trim)); "
+            + "h=$(printf '%s' \"$o\" | cksum | awk '{print $1\"-\"$2}'); "
+            + "\(lookup); "
+            + "if [ -n \"$k\" ] && [ \"$h\" = \"$k\" ]; then printf '@@same:%s@@\\n' \"$w\"; "
+            + "else printf '@@pane:%s:%s@@\\n%s\\n' \"$w\" \"$h\" \"$o\"; fi; done"
+    }
+
+    public static func paneMetadataCommand(target: String) -> String {
+        let target = shellQuote(target)
+        return
+            "\(tmux) display-message -p -t \(target) '@@meta:#{window_index}|#{window_id}|#{pane_current_command}|#{window_name}@@'"
+    }
+
+    public static func batchPaneMetadataCommand(targets: [(id: String, target: String)]) -> String {
+        targets.map { item in
+            let safeID = item.id.replacingOccurrences(of: "|", with: "_")
+            let target = shellQuote(item.target)
+            return
+                "\(tmux) display-message -p -t \(target) '@@meta:\(safeID)|#{window_index}|#{window_id}|#{pane_current_command}|#{window_name}@@' 2>/dev/null"
+        }.joined(separator: "; ") + "; true"
+    }
+
+    public static func parsePaneMetadata(_ output: String) -> TmuxPaneMetadata? {
+        let line = output.split(separator: "\n", maxSplits: 1).first ?? output[...]
+        guard line.hasPrefix("@@meta:"), line.hasSuffix("@@") else { return nil }
+        let fields = line.dropFirst(7).dropLast(2).split(separator: "|", omittingEmptySubsequences: false)
+        guard fields.count >= 4, let windowIndex = Int(fields[0]), fields[1].hasPrefix("@") else { return nil }
+        return TmuxPaneMetadata(
+            windowIndex: windowIndex,
+            windowName: fields[3...].joined(separator: "|"),
+            command: String(fields[2]),
+            windowID: String(fields[1])
+        )
+    }
+
+    public static func parseBatchPaneMetadata(_ output: String) -> [String: TmuxPaneMetadata] {
+        var result: [String: TmuxPaneMetadata] = [:]
+        for line in output.split(separator: "\n") {
+            guard line.hasPrefix("@@meta:"), line.hasSuffix("@@") else { continue }
+            let fields = line.dropFirst(7).dropLast(2).split(separator: "|", omittingEmptySubsequences: false)
+            guard fields.count >= 5, let windowIndex = Int(fields[1]), fields[2].hasPrefix("@") else { continue }
+            result[String(fields[0])] = TmuxPaneMetadata(
+                windowIndex: windowIndex,
+                windowName: fields[4...].joined(separator: "|"),
+                command: String(fields[3]),
+                windowID: String(fields[2])
+            )
+        }
+        return result
+    }
+
     public static func capturePaneSnapshotCommand(target: String) -> String {
         let target = shellQuote(target)
         return
@@ -323,8 +411,16 @@ public enum Tmux {
     }
 
     public static func parsePaneCaptures(_ output: String) -> [Int: String] {
-        var result: [Int: String] = [:]
+        parseDeltaPaneCaptures(output, previous: [:]).captures
+    }
+
+    public static func parseDeltaPaneCaptures(
+        _ output: String, previous: [Int: String], previousHashes: [Int: String] = [:]
+    ) -> TmuxDeltaPaneCaptures {
+        var captures: [Int: String] = [:]
+        var hashes: [Int: String] = [:]
         var current: Int?
+        var currentHash: String?
         var lines: [String] = []
         func flush() {
             guard let index = current else { return }
@@ -332,21 +428,45 @@ public enum Tmux {
             while text.last?.isEmpty == true {
                 text.removeLast()
             }
-            result[index] = text.joined(separator: "\n")
+            captures[index] = text.joined(separator: "\n")
+            if let currentHash { hashes[index] = currentHash }
         }
         for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.hasPrefix("@@pane:"), line.hasSuffix("@@"),
+            if line.hasPrefix("@@same:"), line.hasSuffix("@@"),
                 let index = Int(line.dropFirst(7).dropLast(2))
             {
                 flush()
-                current = index
+                current = nil
+                currentHash = nil
                 lines = []
+                if let cached = previous[index] {
+                    captures[index] = cached
+                    if let hash = previousHashes[index] { hashes[index] = hash }
+                }
+            } else if line.hasPrefix("@@pane:"), line.hasSuffix("@@") {
+                let body = line.dropFirst(7).dropLast(2)
+                if let colon = body.firstIndex(of: ":"),
+                    let index = Int(body[..<colon])
+                {
+                    flush()
+                    current = index
+                    let hash = String(body[body.index(after: colon)...])
+                    currentHash = hash.isEmpty ? nil : hash
+                    lines = []
+                } else if let index = Int(body) {
+                    flush()
+                    current = index
+                    currentHash = nil
+                    lines = []
+                } else if current != nil {
+                    lines.append(String(line))
+                }
             } else if current != nil {
                 lines.append(String(line))
             }
         }
         flush()
-        return result
+        return TmuxDeltaPaneCaptures(captures: captures, hashes: hashes)
     }
 
     public static func dropStatusLine(_ text: String) -> String {

@@ -36,15 +36,26 @@ public actor SSHConnection {
     private let key: DeviceKeyMaterial
     private let knownHosts: KnownHostsStore
     private let hops: [SSHHop]
+    private let handshakeTimeout: Double
+    private let execLimiter: ExecLimiter
     private var channel: Channel?
     private var hopChannels: [Channel] = []
     var setupFault: (@Sendable (Channel) throws -> Void)?
 
-    public init(host: HostConfig, key: DeviceKeyMaterial, knownHosts: KnownHostsStore, hops: [SSHHop] = []) {
+    public init(
+        host: HostConfig,
+        key: DeviceKeyMaterial,
+        knownHosts: KnownHostsStore,
+        hops: [SSHHop] = [],
+        handshakeTimeout: Double = 15,
+        maxConcurrentExecs: Int = 4
+    ) {
         self.host = host
         self.key = key
         self.knownHosts = knownHosts
         self.hops = hops
+        self.handshakeTimeout = handshakeTimeout
+        self.execLimiter = ExecLimiter(limit: max(1, maxConcurrentExecs))
     }
 
     public var isConnected: Bool {
@@ -53,6 +64,14 @@ public actor SSHConnection {
 
     var activeChannel: Channel? {
         channel
+    }
+
+    var activeExecCount: Int {
+        execLimiter.activeCount
+    }
+
+    var peakConcurrentExecs: Int {
+        execLimiter.peakActive
     }
 
     public func connect() async throws {
@@ -79,13 +98,24 @@ public actor SSHConnection {
         }
     }
 
+    private func orderedHostnames(for host: HostConfig) -> [String] {
+        let names = host.hostnames
+        guard names.count > 1, let preferred = PreferredHostnameCache.shared.hostname(for: host.id),
+            names.contains(preferred)
+        else { return names }
+        return [preferred] + names.filter { $0 != preferred }
+    }
+
     private func dial(host: HostConfig, key: DeviceKeyMaterial) async throws -> Channel {
         var lastError: Error = SSHError.notConnected
-        for hostname in host.hostnames {
+        for hostname in orderedHostnames(for: host) {
+            try Task.checkCancellation()
             var candidate = host
             candidate.hostname = hostname
             do {
-                return try await dialOnce(host: candidate, key: key)
+                let channel = try await dialOnce(host: candidate, key: key)
+                PreferredHostnameCache.shared.record(hostname, for: host.id)
+                return channel
             } catch let error as SSHError {
                 if error == .authenticationFailed || isHostKeyMismatch(error) { throw error }
                 lastError = error
@@ -103,6 +133,7 @@ public actor SSHConnection {
 
         let bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .connectTimeout(.seconds(10))
+            .channelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .channelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
                     let config = SSHClientConfiguration(userAuthDelegate: userAuth, serverAuthDelegate: serverAuth)
@@ -118,7 +149,9 @@ public actor SSHConnection {
 
         let channel = try await bootstrap.connect(host: host.hostname, port: host.port).get()
         do {
-            try await handshake.waitForAuth()
+            try await withDeadline(seconds: handshakeTimeout) {
+                try await handshake.waitForAuth()
+            }
         } catch {
             try? await channel.close()
             throw error
@@ -128,11 +161,14 @@ public actor SSHConnection {
 
     private func jump(through parent: Channel, to host: HostConfig, key: DeviceKeyMaterial) async throws -> Channel {
         var lastError: Error = SSHError.notConnected
-        for hostname in host.hostnames {
+        for hostname in orderedHostnames(for: host) {
+            try Task.checkCancellation()
             var candidate = host
             candidate.hostname = hostname
             do {
-                return try await jumpOnce(through: parent, to: candidate, key: key)
+                let channel = try await jumpOnce(through: parent, to: candidate, key: key)
+                PreferredHostnameCache.shared.record(hostname, for: host.id)
+                return channel
             } catch let error as SSHError {
                 if error == .authenticationFailed || isHostKeyMismatch(error) { throw error }
                 lastError = error
@@ -184,7 +220,9 @@ public actor SSHConnection {
 
         let child = try await promise.futureResult.get()
         do {
-            try await handshake.waitForAuth()
+            try await withDeadline(seconds: handshakeTimeout) {
+                try await handshake.waitForAuth()
+            }
         } catch {
             try? await child.close()
             throw error
@@ -207,6 +245,7 @@ public actor SSHConnection {
     public func disconnect() async {
         let channel = self.channel
         self.channel = nil
+        execLimiter.cancelAll(throwing: SSHError.connectionClosed)
         if let channel {
             try? await channel.close()
         }
@@ -219,6 +258,13 @@ public actor SSHConnection {
     }
 
     public func exec(_ command: String) async throws -> String {
+        try await execLimiter.acquire()
+        defer { execLimiter.release() }
+        return try await runExecChannel(command)
+    }
+
+    private func runExecChannel(_ command: String) async throws -> String {
+        try Task.checkCancellation()
         let collector = ExecCollector()
         let childChannel = try await createChildChannel { child in
             child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMap {
@@ -231,7 +277,31 @@ public actor SSHConnection {
             try await sendUTF8Locale(childChannel)
             let exec = SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true)
             try await childChannel.triggerUserOutboundEvent(exec)
-            return try await collector.result()
+            return try await withTaskCancellationHandler {
+                try await collector.result()
+            } onCancel: {
+                collector.cancel(channel: childChannel)
+            }
+        }
+    }
+
+    public func exec(_ command: String, timeout: Double) async throws -> String {
+        try await withDeadline(seconds: timeout) {
+            try await self.exec(command)
+        }
+    }
+
+    public func probeAlive(timeout: Double = 5) async throws -> Bool {
+        guard isConnected else { return false }
+        do {
+            _ = try await withDeadline(seconds: timeout) {
+                try await self.runExecChannel("true")
+            }
+            return true
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return false
         }
     }
 
@@ -423,17 +493,21 @@ final class HandshakeWaiter: ChannelInboundHandler, @unchecked Sendable {
     private let lock = NSLock()
 
     func waitForAuth() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            lock.lock()
-            if let result {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if let result {
+                    lock.unlock()
+                    continuation.resume(with: result)
+                    return
+                }
+                let promise = pendingLoop!.makePromise(of: Void.self)
+                self.promise = promise
                 lock.unlock()
-                continuation.resume(with: result)
-                return
+                promise.futureResult.whenComplete { continuation.resume(with: $0) }
             }
-            let promise = pendingLoop!.makePromise(of: Void.self)
-            self.promise = promise
-            lock.unlock()
-            promise.futureResult.whenComplete { continuation.resume(with: $0) }
+        } onCancel: {
+            complete(.failure(CancellationError()))
         }
     }
 
@@ -547,7 +621,7 @@ final class ExecCollector: ChannelInboundHandler, @unchecked Sendable {
         let channelData = unwrapInboundIn(data)
         guard case .byteBuffer(let buffer) = channelData.data else { return }
         lock.lock()
-        output.append(Data(buffer.readableBytesView))
+        output.append(contentsOf: buffer.readableBytesView)
         lock.unlock()
     }
 
@@ -560,8 +634,26 @@ final class ExecCollector: ChannelInboundHandler, @unchecked Sendable {
         context.fireUserInboundEventTriggered(event)
     }
 
+    func cancel(channel: Channel) {
+        lock.lock()
+        guard finished == nil else {
+            lock.unlock()
+            return
+        }
+        finished = .failure(CancellationError())
+        let promise = self.promise
+        lock.unlock()
+        promise?.fail(CancellationError())
+        channel.close(promise: nil)
+    }
+
     func channelInactive(context: ChannelHandlerContext) {
         lock.lock()
+        guard finished == nil else {
+            lock.unlock()
+            context.fireChannelInactive()
+            return
+        }
         let value: Result<String, Error>
         if let exitStatus, exitStatus != 0 {
             value = .failure(SSHError.commandFailed(exitStatus: exitStatus))
@@ -576,5 +668,103 @@ final class ExecCollector: ChannelInboundHandler, @unchecked Sendable {
         case .failure(let error): promise?.fail(error)
         }
         context.fireChannelInactive()
+    }
+}
+
+final class PreferredHostnameCache: @unchecked Sendable {
+    static let shared = PreferredHostnameCache()
+    private let lock = NSLock()
+    private var preferred: [UUID: String] = [:]
+
+    func hostname(for hostID: UUID) -> String? {
+        lock.withLock { preferred[hostID] }
+    }
+
+    func record(_ hostname: String, for hostID: UUID) {
+        lock.withLock { preferred[hostID] = hostname }
+    }
+}
+
+private final class ExecLimiter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var active = 0
+    private var peak = 0
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    var activeCount: Int {
+        lock.withLock { active }
+    }
+
+    var peakActive: Int {
+        lock.withLock { peak }
+    }
+
+    func acquire() async throws {
+        try Task.checkCancellation()
+        let acquiredImmediately = lock.withLock { () -> Bool in
+            guard active < limit else { return false }
+            active += 1
+            if active > peak { peak = active }
+            return true
+        }
+        if acquiredImmediately { return }
+
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if active < limit {
+                    active += 1
+                    if active > peak { peak = active }
+                    lock.unlock()
+                    continuation.resume()
+                    return
+                }
+                waiters.append((id, continuation))
+                lock.unlock()
+            }
+        } onCancel: {
+            self.cancel(id: id)
+        }
+    }
+
+    func release() {
+        let next = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+            if !waiters.isEmpty {
+                return waiters.removeFirst().continuation
+            }
+            active = max(0, active - 1)
+            return nil
+        }
+        next?.resume()
+    }
+
+    func cancelAll(throwing error: Error) {
+        let pending = lock.withLock { () -> [CheckedContinuation<Void, Error>] in
+            let all = waiters.map(\.continuation)
+            waiters.removeAll()
+            return all
+        }
+        for continuation in pending {
+            continuation.resume(throwing: error)
+        }
+    }
+
+    private func cancel(id: UUID) {
+        let removed = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+            guard let index = waiters.firstIndex(where: { $0.id == id }) else { return nil }
+            return waiters.remove(at: index).continuation
+        }
+        removed?.resume(throwing: CancellationError())
     }
 }

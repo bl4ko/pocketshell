@@ -8,11 +8,13 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let shared = WatchRelay()
 
     private var store: AppStore?
+    private weak var monitor: SessionMonitor?
 
     @MainActor
-    func activate(store: AppStore) {
+    func activate(store: AppStore, monitor: SessionMonitor? = nil) {
         guard WCSession.isSupported() else { return }
         self.store = store
+        self.monitor = monitor
         WCSession.default.delegate = self
         WCSession.default.activate()
     }
@@ -89,11 +91,22 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
                 replyHandler(["error": "unknown host"])
                 return
             }
+            let command = Tmux.sendKeysCommand(
+                session: session, windowIndex: windowIndex, text: text, pressEnter: pressEnter)
+            if let existing = await self.monitor?.existingConnection(for: host.id) {
+                do {
+                    _ = try await withDeadline(seconds: 15) { try await existing.exec(command) }
+                    replyHandler(["ok": true])
+                    return
+                } catch SSHError.notConnected {
+                } catch {
+                    replyHandler(["error": "\(error)"])
+                    return
+                }
+            }
             let connection = SSHConnection(
                 host: host, key: key, knownHosts: store.knownHosts, hops: store.hops(for: host))
             do {
-                let command = Tmux.sendKeysCommand(
-                    session: session, windowIndex: windowIndex, text: text, pressEnter: pressEnter)
                 _ = try await connection.runBounded(timeout: 15) { try await $0.exec(command) }
                 replyHandler(["ok": true])
             } catch {

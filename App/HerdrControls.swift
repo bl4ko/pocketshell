@@ -1,5 +1,6 @@
 import Foundation
 import HerdrKit
+import Models
 import SSHKit
 
 @MainActor
@@ -10,6 +11,13 @@ final class HerdrState: ObservableObject {
     var collapsedSidebarKeys: [UInt8]?
     var othersInFlight: Set<String> = []
     var scrollLines: Int?
+    var switcherOpen = false
+    var snapshotHash: String?
+    var snapshotUpdatedAt: Date?
+    var cachedConfig: String?
+    var othersMachines: [HerdrMachine]?
+    var othersMachinesAt: Date?
+    var othersHashes: [String: String] = [:]
 
     init(hostID: UUID) {
         zoom = HerdrZoomKeeper(ledgerKey: "pocketshell.herdrZoomed.\(hostID.uuidString)")
@@ -20,7 +28,7 @@ final class HerdrState: ObservableObject {
 
 extension ConnectionController {
     func focusHerdrPane(_ paneID: String) async -> Bool {
-        guard let snapshot = await currentHerdrSnapshot(),
+        guard let snapshot = await cachedHerdrSnapshot(),
             await herdrExec({ Herdr.focusCommand(session: $0, paneID: paneID, in: snapshot) }) != nil
         else { return false }
         await settleHerdrZoom()
@@ -98,10 +106,13 @@ extension ConnectionController {
     }
 
     func settleHerdrZoom() async {
+        let fresh = await currentHerdrSnapshot()
         if let session = herdrTarget?.session {
-            await herdr.zoom.settle(session: session, exec: herdrZoomExec)
+            await herdr.zoom.settle(session: session, snapshot: fresh, exec: herdrZoomExec)
         }
-        _ = await currentHerdrSnapshot()
+        if herdr.focusMode {
+            _ = await currentHerdrSnapshot()
+        }
     }
 
     func releaseHerdrZoomInBackground() {
@@ -121,18 +132,35 @@ extension ConnectionController {
         let exec: @Sendable (String) async -> String? = { [weak self] command in
             await self?.runHerdrBounded(command)
         }
-        let others = await HerdrFleet.loadOthers(local: local, current: current, exec: exec)
-        if herdr.others != others { herdr.others = others }
+        let now = Date()
+        let cachedMachines: [HerdrMachine]?
+        if let machines = herdr.othersMachines, let at = herdr.othersMachinesAt, now.timeIntervalSince(at) < 60 {
+            cachedMachines = machines
+        } else {
+            cachedMachines = nil
+        }
+        let result = await HerdrFleet.loadOthersDelta(
+            local: local,
+            current: current,
+            cachedMachines: cachedMachines,
+            previous: herdr.others,
+            hashes: herdr.othersHashes,
+            exec: exec
+        )
+        if cachedMachines == nil {
+            herdr.othersMachines = result.others.machines
+            herdr.othersMachinesAt = now
+        }
+        herdr.othersHashes = result.hashes
+        if herdr.others != result.others { herdr.others = result.others }
     }
 
     private func runHerdrBounded(_ command: String) async -> String? {
         guard herdr.othersInFlight.insert(command).inserted else { return nil }
-        let task = Task { [weak self] in
-            let output = await self?.run(command)
-            self?.herdr.othersInFlight.remove(command)
-            return output
+        defer { herdr.othersInFlight.remove(command) }
+        return try? await withDeadline(seconds: 8) { [weak self] in
+            await self?.run(command)
         }
-        return try? await withDeadline(seconds: 4) { await task.value }
     }
 
     var herdrZoomExec: HerdrZoomKeeper.Exec {
@@ -140,10 +168,17 @@ extension ConnectionController {
     }
 
     private func collapseHerdrSidebar() async {
-        guard herdr.collapsedSidebarKeys == nil, Herdr.sidebarExpanded(screen: bridge.visibleText()),
-            let config = await herdrExec({ _ in Herdr.configCommand() }),
-            let keys = Herdr.sidebarToggleKeys(config: config)
-        else { return }
+        guard herdr.collapsedSidebarKeys == nil, Herdr.sidebarExpanded(screen: bridge.visibleText()) else { return }
+        let config: String
+        if let cached = herdr.cachedConfig {
+            config = cached
+        } else if let fetched = await herdrExec({ _ in Herdr.configCommand() }) {
+            herdr.cachedConfig = fetched
+            config = fetched
+        } else {
+            return
+        }
+        guard let keys = Herdr.sidebarToggleKeys(config: config) else { return }
         bridge.sendToHost?(Data(keys))
         herdr.collapsedSidebarKeys = keys
     }

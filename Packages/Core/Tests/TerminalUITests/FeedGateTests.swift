@@ -18,6 +18,14 @@ import Testing
     #expect(gate.drain() == nil)
 }
 
+@Test func pausedGateFlushesWhenBufferCapReached() {
+    var gate = FeedGate(maxBufferedBytes: 4)
+    _ = gate.setLive(false)
+    #expect(gate.ingest(Data("ab".utf8)) == nil)
+    #expect(gate.ingest(Data("cd".utf8)) == Data("abcd".utf8))
+    #expect(gate.drain() == nil)
+}
+
 @Test func becomingLiveFlushesPending() {
     var gate = FeedGate()
     _ = gate.setLive(false)

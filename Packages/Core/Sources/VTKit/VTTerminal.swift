@@ -269,6 +269,11 @@ public final class VTTerminal {
         ghostty_terminal_reset(handle)
     }
 
+    public func setScrollbackLines(_ lines: Int) {
+        var limit = max(0, lines)
+        ghostty_terminal_set(handle, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &limit)
+    }
+
     private func read<T>(_ key: GhosttyTerminalData, _ initial: T) -> T? {
         var value = initial
         let result = withUnsafeMutablePointer(to: &value) { ghostty_terminal_get(handle, key, $0) }
@@ -323,6 +328,48 @@ public final class VTTerminal {
     }
 
     public var viewportAtBottom: Bool { read(GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE, true) ?? true }
+
+    public func liveCursorSnapshot() -> (cursor: VTCursorState, cell: UInt32, previousCell: UInt32) {
+        let pos = cursor
+        let visible = cursorVisible
+        let viewportRow: Int
+        let inViewport: Bool
+        if viewportAtBottom {
+            viewportRow = pos.row
+            inViewport = pos.row >= 0 && pos.row < rows
+        } else {
+            let bar = scrollbar
+            let screenRow = max(0, bar.total - rows) + pos.row
+            viewportRow = screenRow - bar.offset
+            inViewport = viewportRow >= 0 && viewportRow < rows
+        }
+        var state = VTCursorState()
+        state.visible = visible
+        state.inViewport = inViewport
+        if inViewport {
+            state.col = pos.col
+            state.row = viewportRow
+        }
+        guard inViewport else { return (state, 0, 0) }
+        return (
+            state,
+            viewportScalar(col: pos.col, row: viewportRow),
+            pos.col > 0 ? viewportScalar(col: pos.col - 1, row: viewportRow) : 0
+        )
+    }
+
+    private func viewportScalar(col: Int, row: Int) -> UInt32 {
+        guard col >= 0, col < cols, row >= 0, row < rows,
+            var ref = gridRef(VTPoint(col: col, row: row), tag: GHOSTTY_POINT_TAG_VIEWPORT)
+        else { return 0 }
+        var scalar: UInt32 = 0
+        var length = 0
+        let result = ghostty_grid_ref_graphemes(&ref, &scalar, 1, &length)
+        if (result == GHOSTTY_SUCCESS || result == GHOSTTY_OUT_OF_SPACE), length > 0 {
+            return scalar
+        }
+        return 0
+    }
 
     public func scroll(by delta: Int) {
         guard delta != 0 else { return }

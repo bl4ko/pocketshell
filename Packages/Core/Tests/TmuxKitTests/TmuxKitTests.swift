@@ -418,6 +418,34 @@ import Models
     #expect(!Tmux.isPlaceholderWindowName("tmux"))
 }
 
+@Test func paneMetadataAndBatchMetadataParseWindowFields() {
+    #expect(
+        Tmux.parsePaneMetadata("@@meta:3|@12|claude|api|v2@@\n")
+            == TmuxPaneMetadata(windowIndex: 3, windowName: "api|v2", command: "claude", windowID: "@12")
+    )
+    let cmd = Tmux.batchPaneMetadataCommand(targets: [("t1", "main-psh-11111111"), ("t2", "main-psh-22222222")])
+    #expect(cmd.contains("@@meta:t1|"))
+    #expect(cmd.contains("@@meta:t2|"))
+    let batch = Tmux.parseBatchPaneMetadata(
+        "@@meta:t1|0|@1|zsh|shell@@\n@@meta:t2|2|@9|codex|a|b@@\n")
+    #expect(batch["t1"] == TmuxPaneMetadata(windowIndex: 0, windowName: "shell", command: "zsh", windowID: "@1"))
+    #expect(batch["t2"] == TmuxPaneMetadata(windowIndex: 2, windowName: "a|b", command: "codex", windowID: "@9"))
+}
+
+@Test func capturePanesDeltaSkipsUnchangedPanesWithSameSentinel() {
+    let previous = [0: "old pane 0", 1: "old pane 1"]
+    let prevHashes = [0: "111-10", 1: "222-10"]
+    let output = "@@same:0@@\n@@pane:1:333-12@@\nnew pane 1\n\n"
+    let parsed = Tmux.parseDeltaPaneCaptures(output, previous: previous, previousHashes: prevHashes)
+    #expect(parsed.captures[0] == "old pane 0")
+    #expect(parsed.hashes[0] == "111-10")
+    #expect(parsed.captures[1] == "new pane 1")
+    #expect(parsed.hashes[1] == "333-12")
+    let cmd = Tmux.capturePanesDeltaCommand(session: "agents", knownHashes: [0: "111-10"])
+    #expect(cmd.contains("cksum"))
+    #expect(cmd.contains("@@same:"))
+}
+
 @Test func liveWindowNameUsesTerminalTitleOnlyForRunningApps() {
     #expect(Tmux.liveWindowName(terminalTitle: " new agent ", windowName: "old", agentRunning: true) == "new agent")
     #expect(Tmux.liveWindowName(terminalTitle: "✶ CPAMC", windowName: "old", agentRunning: true) == "CPAMC")

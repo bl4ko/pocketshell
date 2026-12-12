@@ -33,9 +33,15 @@ public struct VTCell: Hashable, Sendable {
 
     public var text: String {
         guard scalar != 0 else { return " " }
+        if extra == nil, let unicode = Unicode.Scalar(scalar) {
+            return String(unicode)
+        }
         var scalars = String.UnicodeScalarView()
-        for value in [scalar] + (extra ?? []) {
-            if let unicode = Unicode.Scalar(value) { scalars.append(unicode) }
+        if let unicode = Unicode.Scalar(scalar) { scalars.append(unicode) }
+        if let extra {
+            for value in extra {
+                if let unicode = Unicode.Scalar(value) { scalars.append(unicode) }
+            }
         }
         return String(scalars)
     }
@@ -77,24 +83,45 @@ public final class VTScreen {
 
     public func line(_ row: Int) -> String {
         guard row >= 0, row < rows else { return "" }
-        var text = ""
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(cols)
+        let base = row * cols
         for col in 0..<cols {
-            let cell = cells[row * cols + col]
+            let cell = cells[base + col]
             if cell.flags.contains(.spacer) { continue }
-            text += cell.text
+            append(cell, to: &scalars)
         }
-        return text
+        return String(scalars)
     }
 
     public func lines(hidingFaint: Bool) -> [String] {
         (0..<rows).map { row in
-            var text = ""
+            var scalars = String.UnicodeScalarView()
+            scalars.reserveCapacity(cols)
+            let base = row * cols
             for col in 0..<cols {
-                let cell = cells[row * cols + col]
+                let cell = cells[base + col]
                 if cell.flags.contains(.spacer) { continue }
-                text += hidingFaint && cell.flags.contains(.faint) ? " " : cell.text
+                if hidingFaint && cell.flags.contains(.faint) {
+                    scalars.append(" ")
+                } else {
+                    append(cell, to: &scalars)
+                }
             }
-            return text
+            return String(scalars)
+        }
+    }
+
+    private func append(_ cell: VTCell, to scalars: inout String.UnicodeScalarView) {
+        guard cell.scalar != 0 else {
+            scalars.append(" ")
+            return
+        }
+        if let unicode = Unicode.Scalar(cell.scalar) { scalars.append(unicode) }
+        if let extra = cell.extra {
+            for value in extra {
+                if let unicode = Unicode.Scalar(value) { scalars.append(unicode) }
+            }
         }
     }
 
@@ -180,13 +207,15 @@ extension VTTerminal {
         screen.set(cursor: cursor)
         let full = resized || dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL
         guard full || dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL else { return false }
-        let palette = withUnsafeBytes(of: colors.palette) { $0.bindMemory(to: GhosttyColorRgb.self).map(VTColor.init) }
-        readRows(full: full, palette: palette)
+        withUnsafeBytes(of: colors.palette) { raw in
+            let palette = raw.bindMemory(to: GhosttyColorRgb.self)
+            readRows(full: full, palette: palette)
+        }
         ghostty_render_state_clean(renderStateHandle)
         return true
     }
 
-    private func readRows(full: Bool, palette: [VTColor]) {
+    private func readRows(full: Bool, palette: UnsafeBufferPointer<GhosttyColorRgb>) {
         guard
             ghostty_render_state_get(renderStateHandle, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &rowIteratorHandle)
                 == GHOSTTY_SUCCESS
@@ -220,7 +249,7 @@ extension VTTerminal {
         }
     }
 
-    private func readCell(_ graphemes: inout [UInt32], palette: [VTColor]) -> VTCell {
+    private func readCell(_ graphemes: inout [UInt32], palette: UnsafeBufferPointer<GhosttyColorRgb>) -> VTCell {
         var cell = VTCell()
         var raw: GhosttyCell = 0
         ghostty_render_state_row_cells_get(rowCellsHandle, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw)
@@ -262,7 +291,7 @@ extension VTTerminal {
             if style.bold {
                 cell.flags.insert(.bold)
                 if style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE, style.fg_color.value.palette < 8 {
-                    cell.fg = palette[Int(style.fg_color.value.palette) + 8]
+                    cell.fg = VTColor(palette[Int(style.fg_color.value.palette) + 8])
                 }
             }
             if style.italic { cell.flags.insert(.italic) }
@@ -272,7 +301,8 @@ extension VTTerminal {
             if style.strikethrough { cell.flags.insert(.strikethrough) }
             if style.overline { cell.flags.insert(.overline) }
             switch style.underline_color.tag {
-            case GHOSTTY_STYLE_COLOR_PALETTE: cell.underline = palette[Int(style.underline_color.value.palette)]
+            case GHOSTTY_STYLE_COLOR_PALETTE:
+                cell.underline = VTColor(palette[Int(style.underline_color.value.palette)])
             case GHOSTTY_STYLE_COLOR_RGB: cell.underline = VTColor(style.underline_color.value.rgb)
             default: break
             }

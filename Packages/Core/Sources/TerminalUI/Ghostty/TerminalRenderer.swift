@@ -63,7 +63,9 @@ final class TerminalRenderer {
     private(set) var lastInstanceCount = 0
 
     init?(device: MTLDevice, atlas: GlyphAtlas, palette: RenderPalette) {
-        guard let queue = device.makeCommandQueue(), let pipeline = Self.pipeline(device: device) else { return nil }
+        guard let queue = Self.commandQueue(device: device), let pipeline = Self.pipeline(device: device) else {
+            return nil
+        }
         self.device = device
         self.queue = queue
         self.pipeline = pipeline
@@ -107,7 +109,10 @@ final class TerminalRenderer {
             build(row: row, screen: screen)
         }
         if atlas.generation != atlasGeneration {
-            update(screen: screen, dirty: IndexSet(integersIn: 0..<screen.rows))
+            atlasGeneration = atlas.generation
+            for row in 0..<screen.rows {
+                build(row: row, screen: screen)
+            }
         }
     }
 
@@ -126,8 +131,8 @@ final class TerminalRenderer {
     }
 
     private func build(row: Int, screen: VTScreen) {
-        var rowBackgrounds: [RenderInstance] = []
-        var rowGlyphs: [RenderInstance] = []
+        backgrounds[row].removeAll(keepingCapacity: true)
+        glyphs[row].removeAll(keepingCapacity: true)
         let cw = Float(metrics.width)
         let ch = Float(metrics.height)
         let y = Float(row) * ch
@@ -140,17 +145,17 @@ final class TerminalRenderer {
             let (fg, bg) = colors(of: cell, selected: selected, screen: screen)
             let x = Float(col) * cw
             if let bg, bg != palette.background || selected {
-                rowBackgrounds.append(
+                backgrounds[row].append(
                     RenderInstance(rect: SIMD4(x, y, cw * Float(span), ch), color: Self.color(bg)))
             }
             let alpha: Float = cell.flags.contains(.faint) ? 0.5 : 1
             if !cell.isBlank || cell.extra != nil, !cell.flags.contains(.invisible) {
                 let key = GlyphKey(
-                    scalars: [cell.scalar] + (cell.extra ?? []), bold: cell.flags.contains(.bold),
+                    scalar: cell.scalar, extra: cell.extra, bold: cell.flags.contains(.bold),
                     italic: cell.flags.contains(.italic), span: span)
                 let entry = atlas.entry(for: key)
                 if !entry.empty {
-                    rowGlyphs.append(
+                    glyphs[row].append(
                         RenderInstance(
                             rect: SIMD4(x, y, Float(entry.width), Float(entry.height)),
                             uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
@@ -163,34 +168,30 @@ final class TerminalRenderer {
             let underline = Self.color(selected ? fg : cell.underline ?? fg, alpha: alpha)
             if cell.flags.contains(.underline) || cell.flags.contains(.curlyUnderline) {
                 let lineY = y + ch - Float(metrics.underlinePosition) - thickness
-                rowGlyphs.append(RenderInstance(rect: SIMD4(x, lineY, width, thickness), color: underline))
+                glyphs[row].append(RenderInstance(rect: SIMD4(x, lineY, width, thickness), color: underline))
             }
             if cell.flags.contains(.doubleUnderline) {
                 let lineY = y + ch - Float(metrics.underlinePosition) - thickness
-                rowGlyphs.append(RenderInstance(rect: SIMD4(x, lineY, width, thickness), color: underline))
-                rowGlyphs.append(
+                glyphs[row].append(RenderInstance(rect: SIMD4(x, lineY, width, thickness), color: underline))
+                glyphs[row].append(
                     RenderInstance(rect: SIMD4(x, lineY - thickness * 2, width, thickness), color: underline))
             }
             if cell.flags.contains(.strikethrough) {
-                rowGlyphs.append(
+                glyphs[row].append(
                     RenderInstance(
                         rect: SIMD4(x, y + (ch * 0.55).rounded(), width, thickness),
                         color: Self.color(fg, alpha: alpha)))
             }
             if cell.flags.contains(.overline) {
-                rowGlyphs.append(
+                glyphs[row].append(
                     RenderInstance(rect: SIMD4(x, y, width, thickness), color: Self.color(fg, alpha: alpha)))
             }
         }
-        backgrounds[row] = rowBackgrounds
-        glyphs[row] = rowGlyphs
     }
 
-    func instances(screen: VTScreen, caret: CaretPaint?, handles: HandlePaint?) -> [RenderInstance] {
-        var all: [RenderInstance] = []
-        all.reserveCapacity(backgrounds.reduce(0) { $0 + $1.count } + glyphs.reduce(0) { $0 + $1.count } + 8)
-        for row in backgrounds { all.append(contentsOf: row) }
-        for row in glyphs { all.append(contentsOf: row) }
+    private func appendOverlay(
+        screen: VTScreen, caret: CaretPaint?, handles: HandlePaint?, into target: inout [RenderInstance]
+    ) {
         let cw = Float(metrics.width)
         let ch = Float(metrics.height)
         if let caret, caret.row >= 0, caret.row < screen.rows, caret.col >= 0, caret.col < screen.cols {
@@ -201,15 +202,15 @@ final class TerminalRenderer {
             let color = Self.color(palette.cursor)
             switch caret.style {
             case .block:
-                all.append(RenderInstance(rect: SIMD4(x, y, cw * span, ch), color: color))
+                target.append(RenderInstance(rect: SIMD4(x, y, cw * span, ch), color: color))
                 if !cell.isBlank || cell.extra != nil {
                     let entry = atlas.entry(
                         for: GlyphKey(
-                            scalars: [cell.scalar] + (cell.extra ?? []), bold: cell.flags.contains(.bold),
+                            scalar: cell.scalar, extra: cell.extra, bold: cell.flags.contains(.bold),
                             italic: cell.flags.contains(.italic), span: Int(span)))
                     if !entry.empty {
                         let background = cell.bg ?? palette.background
-                        all.append(
+                        target.append(
                             RenderInstance(
                                 rect: SIMD4(x, y, Float(entry.width), Float(entry.height)),
                                 uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
@@ -219,10 +220,10 @@ final class TerminalRenderer {
             case .hollow:
                 let t = Float(max(1, metrics.underlineThickness))
                 let w = cw * span
-                all.append(RenderInstance(rect: SIMD4(x, y, w, t), color: color))
-                all.append(RenderInstance(rect: SIMD4(x, y + ch - t, w, t), color: color))
-                all.append(RenderInstance(rect: SIMD4(x, y, t, ch), color: color))
-                all.append(RenderInstance(rect: SIMD4(x + w - t, y, t, ch), color: color))
+                target.append(RenderInstance(rect: SIMD4(x, y, w, t), color: color))
+                target.append(RenderInstance(rect: SIMD4(x, y + ch - t, w, t), color: color))
+                target.append(RenderInstance(rect: SIMD4(x, y, t, ch), color: color))
+                target.append(RenderInstance(rect: SIMD4(x + w - t, y, t, ch), color: color))
             }
         }
         if let handles {
@@ -230,23 +231,74 @@ final class TerminalRenderer {
             let color = Self.color(palette.handle)
             let startX = Float(handles.start.col) * cw
             let startY = Float(handles.start.row) * ch
-            all.append(RenderInstance(rect: SIMD4(startX - 1, startY, 2, ch), color: color))
-            all.append(
+            target.append(RenderInstance(rect: SIMD4(startX - 1, startY, 2, ch), color: color))
+            target.append(
                 RenderInstance(
                     rect: SIMD4(startX - radius, startY - radius * 2, radius * 2, radius * 2), color: color,
                     mode: RenderMode.circle))
             let endX = Float(handles.end.col + 1) * cw
             let endY = Float(handles.end.row + 1) * ch
-            all.append(RenderInstance(rect: SIMD4(endX - 1, endY - ch, 2, ch), color: color))
-            all.append(
+            target.append(RenderInstance(rect: SIMD4(endX - 1, endY - ch, 2, ch), color: color))
+            target.append(
                 RenderInstance(
                     rect: SIMD4(endX - radius, endY, radius * 2, radius * 2), color: color, mode: RenderMode.circle))
         }
+    }
+
+    func instances(screen: VTScreen, caret: CaretPaint?, handles: HandlePaint?) -> [RenderInstance] {
+        var all: [RenderInstance] = []
+        all.reserveCapacity(backgrounds.reduce(0) { $0 + $1.count } + glyphs.reduce(0) { $0 + $1.count } + 8)
+        for row in backgrounds { all.append(contentsOf: row) }
+        for row in glyphs { all.append(contentsOf: row) }
+        appendOverlay(screen: screen, caret: caret, handles: handles, into: &all)
         return all
     }
 
     func encode(
+        screen: VTScreen, caret: CaretPaint?, handles: HandlePaint?, into texture: MTLTexture, background: VTColor,
+        yOffset: Float = 0
+    ) -> MTLCommandBuffer? {
+        var overlay: [RenderInstance] = []
+        overlay.reserveCapacity(8)
+        appendOverlay(screen: screen, caret: caret, handles: handles, into: &overlay)
+        let totalCount =
+            backgrounds.reduce(0) { $0 + $1.count } + glyphs.reduce(0) { $0 + $1.count } + overlay.count
+        return encodePass(count: totalCount, into: texture, background: background, yOffset: yOffset) { dst in
+            var offset = 0
+            let stride = MemoryLayout<RenderInstance>.stride
+            for row in backgrounds where !row.isEmpty {
+                let bytes = row.count * stride
+                row.withUnsafeBytes { dst.advanced(by: offset).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
+                offset += bytes
+            }
+            for row in glyphs where !row.isEmpty {
+                let bytes = row.count * stride
+                row.withUnsafeBytes { dst.advanced(by: offset).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
+                offset += bytes
+            }
+            if !overlay.isEmpty {
+                let bytes = overlay.count * stride
+                overlay.withUnsafeBytes {
+                    dst.advanced(by: offset).copyMemory(from: $0.baseAddress!, byteCount: bytes)
+                }
+            }
+        }
+    }
+
+    func encode(
         instances: [RenderInstance], into texture: MTLTexture, background: VTColor, yOffset: Float = 0
+    ) -> MTLCommandBuffer? {
+        encodePass(count: instances.count, into: texture, background: background, yOffset: yOffset) { dst in
+            let length = instances.count * MemoryLayout<RenderInstance>.stride
+            instances.withUnsafeBytes { bytes in
+                dst.copyMemory(from: bytes.baseAddress!, byteCount: length)
+            }
+        }
+    }
+
+    private func encodePass(
+        count: Int, into texture: MTLTexture, background: VTColor, yOffset: Float,
+        write: (UnsafeMutableRawPointer) -> Void
     ) -> MTLCommandBuffer? {
         guard let commandBuffer = queue.makeCommandBuffer() else { return nil }
         let pass = MTLRenderPassDescriptor()
@@ -257,27 +309,36 @@ final class TerminalRenderer {
             red: Double(background.r) / 255, green: Double(background.g) / 255, blue: Double(background.b) / 255,
             alpha: 1)
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        lastInstanceCount = instances.count
-        if !instances.isEmpty {
-            let length = instances.count * MemoryLayout<RenderInstance>.stride
+        lastInstanceCount = count
+        if count > 0 {
+            let length = count * MemoryLayout<RenderInstance>.stride
             if let instanceBuffer = claimInstanceBuffer(length: length) {
                 let id = ObjectIdentifier(instanceBuffer)
                 commandBuffer.addCompletedHandler { [busyBuffers] _ in busyBuffers.release(id) }
-                instances.withUnsafeBytes { bytes in
-                    instanceBuffer.contents().copyMemory(from: bytes.baseAddress!, byteCount: length)
-                }
-                var uniforms = SIMD4<Float>(
-                    Float(texture.width), Float(texture.height), Float(atlas.size), yOffset)
+                write(instanceBuffer.contents())
+                var uniforms = Uniforms(
+                    viewport: SIMD2(Float(texture.width), Float(texture.height)),
+                    atlasSizes: SIMD2(Float(atlas.size), Float(atlas.colorSize)),
+                    yOffset: yOffset
+                )
                 encoder.setRenderPipelineState(pipeline)
                 encoder.setVertexBuffer(instanceBuffer, offset: 0, index: 0)
-                encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
+                encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 1)
                 encoder.setFragmentTexture(atlas.texture, index: 0)
+                encoder.setFragmentTexture(atlas.colorTexture, index: 1)
                 encoder.drawPrimitives(
-                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
+                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
             }
         }
         encoder.endEncoding()
         return commandBuffer
+    }
+
+    private struct Uniforms {
+        var viewport: SIMD2<Float>
+        var atlasSizes: SIMD2<Float>
+        var yOffset: Float
+        var pad: Float = 0
     }
 
     private func claimInstanceBuffer(length: Int) -> MTLBuffer? {
@@ -291,8 +352,18 @@ final class TerminalRenderer {
         return buffer
     }
 
+    nonisolated(unsafe) private static var queues: [ObjectIdentifier: MTLCommandQueue] = [:]
     nonisolated(unsafe) private static var pipelines: [ObjectIdentifier: MTLRenderPipelineState] = [:]
     private static let pipelinesLock = NSLock()
+
+    private static func commandQueue(device: MTLDevice) -> MTLCommandQueue? {
+        pipelinesLock.lock()
+        defer { pipelinesLock.unlock() }
+        if let cached = queues[ObjectIdentifier(device)] { return cached }
+        guard let queue = device.makeCommandQueue() else { return nil }
+        queues[ObjectIdentifier(device)] = queue
+        return queue
+    }
 
     private static func pipeline(device: MTLDevice) -> MTLRenderPipelineState? {
         pipelinesLock.lock()
@@ -336,23 +407,33 @@ final class TerminalRenderer {
             uint mode [[flat]];
         };
 
+        struct Uniforms {
+            float2 viewport;
+            float2 atlasSizes;
+            float yOffset;
+            float pad;
+        };
+
         vertex Out terminal_vertex(uint vid [[vertex_id]], uint iid [[instance_id]],
                                    constant Instance *instances [[buffer(0)]],
-                                   constant float4 &uniforms [[buffer(1)]]) {
+                                   constant Uniforms &uniforms [[buffer(1)]]) {
             Instance inst = instances[iid];
             float2 corner = float2(float(vid & 1), float(vid >> 1));
             float2 p = inst.rect.xy + corner * inst.rect.zw;
-            p.y += uniforms.w;
+            p.y += uniforms.yOffset;
             Out out;
-            out.position = float4(p.x / uniforms.x * 2.0 - 1.0, 1.0 - p.y / uniforms.y * 2.0, 0.0, 1.0);
-            out.uv = (inst.uv.xy + corner * inst.uv.zw) / uniforms.z;
+            out.position = float4(p.x / uniforms.viewport.x * 2.0 - 1.0, 1.0 - p.y / uniforms.viewport.y * 2.0, 0.0, 1.0);
+            float atlasSize = (inst.mode == 2) ? uniforms.atlasSizes.y : uniforms.atlasSizes.x;
+            out.uv = (inst.uv.xy + corner * inst.uv.zw) / atlasSize;
             out.local = corner;
             out.color = inst.color;
             out.mode = inst.mode;
             return out;
         }
 
-        fragment float4 terminal_fragment(Out in [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+        fragment float4 terminal_fragment(Out in [[stage_in]],
+                                          texture2d<float> maskAtlas [[texture(0)]],
+                                          texture2d<float> colorAtlas [[texture(1)]]) {
             constexpr sampler s(filter::nearest);
             if (in.mode == 0) {
                 return in.color;
@@ -362,10 +443,11 @@ final class TerminalRenderer {
                 float a = clamp((1.0 - d) * 8.0, 0.0, 1.0);
                 return in.color * a;
             }
-            float4 t = atlas.sample(s, in.uv);
             if (in.mode == 1) {
-                return in.color * t.a;
+                float a = maskAtlas.sample(s, in.uv).r;
+                return in.color * a;
             }
+            float4 t = colorAtlas.sample(s, in.uv);
             return t * in.color.a;
         }
         """

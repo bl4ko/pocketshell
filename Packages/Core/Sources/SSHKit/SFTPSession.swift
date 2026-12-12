@@ -64,14 +64,38 @@ public actor SFTPSession {
     }
 
     public func download(_ path: String) async throws -> Data {
+        var data = Data()
+        try await streamDownload(path) { chunk in
+            data.append(chunk)
+        }
+        return data
+    }
+
+    public func download(_ path: String, to destination: URL) async throws {
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destination)
+        defer { try? handle.close() }
+        do {
+            try await streamDownload(path) { chunk in
+                try handle.write(contentsOf: chunk)
+            }
+        } catch {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    private func streamDownload(_ path: String, write: (Data) throws -> Void) async throws {
         let response = try await request { SFTPPacket.openRead(id: $0, path: path) }
         guard case .handle(_, let handle) = response else {
             throw try Self.unexpected(response)
         }
         defer { Task { try? await self.closeHandle(handle) } }
         let chunkSize: UInt32 = 32768
-        let window = 16
+        let window = 8
         var received: [UInt64: Data] = [:]
+        var writeCursor: UInt64 = 0
         var eofOffset: UInt64?
         var nextOffset: UInt64 = 0
         try await withThrowingTaskGroup(of: (UInt64, UInt32, Data?).self) { group in
@@ -105,16 +129,19 @@ public actor SFTPSession {
                 if payload.count < Int(length), end < (eofOffset ?? .max) {
                     issue(end, length - UInt32(payload.count))
                 }
+                while let next = received.removeValue(forKey: writeCursor) {
+                    try write(next)
+                    writeCursor += UInt64(next.count)
+                }
             }
         }
-        var data = Data()
-        for offset in received.keys.sorted() {
-            guard offset == UInt64(data.count) else {
-                throw SFTPError.protocolError("gap in download at offset \(data.count)")
-            }
-            data.append(received[offset]!)
+        while let next = received.removeValue(forKey: writeCursor) {
+            try write(next)
+            writeCursor += UInt64(next.count)
         }
-        return data
+        if !received.isEmpty {
+            throw SFTPError.protocolError("gap in download at offset \(writeCursor)")
+        }
     }
 
     public func close() async {

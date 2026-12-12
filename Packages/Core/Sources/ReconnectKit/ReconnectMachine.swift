@@ -28,11 +28,13 @@ public struct ReconnectMachine: Equatable, Sendable {
     public private(set) var state: State
     private let baseDelay: Duration
     private let maxDelay: Duration
+    private let jitterFraction: Double
 
-    public init(baseDelay: Duration = .seconds(1), maxDelay: Duration = .seconds(30)) {
+    public init(baseDelay: Duration = .seconds(1), maxDelay: Duration = .seconds(30), jitterFraction: Double = 0) {
         self.state = .idle
         self.baseDelay = baseDelay
         self.maxDelay = maxDelay
+        self.jitterFraction = max(0, min(0.5, jitterFraction))
     }
 
     public mutating func handle(_ event: Event) -> Action {
@@ -86,6 +88,12 @@ public struct ReconnectMachine: Equatable, Sendable {
             if delay >= maxDelay { break }
         }
         delay = min(delay, maxDelay)
+        if jitterFraction > 0 {
+            let factor = Double.random(in: (1 - jitterFraction)...(1 + jitterFraction))
+            let seconds =
+                (Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18) * factor
+            delay = .milliseconds(Int64(max(100, (seconds * 1000).rounded())))
+        }
         state = .waitingToReconnect(failures: failures, delay: delay)
         return .scheduleRetry(after: delay)
     }

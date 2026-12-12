@@ -2,7 +2,9 @@
     import Foundation
     import Models
     import NIOCore
+    import NIOEmbedded
     import NIOPosix
+    import NIOSSH
     import Testing
     @testable import SSHKit
 
@@ -67,6 +69,45 @@
 
             await forward.stop()
             await connection.disconnect()
+        }
+
+        @Test func portForwardGlueAppliesWritabilityBackpressure() throws {
+            final class ReadCounter: ChannelOutboundHandler, @unchecked Sendable {
+                typealias OutboundIn = Any
+                typealias OutboundOut = Any
+                var reads = 0
+                func read(context: ChannelHandlerContext) {
+                    reads += 1
+                    context.read()
+                }
+            }
+
+            let peer = EmbeddedChannel()
+            try peer.setOption(
+                ChannelOptions.writeBufferWaterMark,
+                value: ChannelOptions.Types.WriteBufferWaterMark(low: 4, high: 8)
+            ).wait()
+            let local = EmbeddedChannel()
+            let counter = ReadCounter()
+            try local.pipeline.syncOperations.addHandler(counter)
+            try local.pipeline.syncOperations.addHandler(LocalToSSHGlue(peer: peer))
+            try peer.pipeline.syncOperations.addHandler(SSHToLocalGlue(peer: local))
+
+            var small = local.allocator.buffer(string: "hi")
+            try local.writeInbound(small)
+            #expect(counter.reads == 1)
+
+            peer.isWritable = false
+            small = local.allocator.buffer(string: "0123456789")
+            try local.writeInbound(small)
+            #expect(counter.reads == 1)
+
+            peer.isWritable = true
+            peer.pipeline.fireChannelWritabilityChanged()
+            #expect(counter.reads == 2)
+
+            _ = try? local.finish()
+            _ = try? peer.finish()
         }
     }
 #endif

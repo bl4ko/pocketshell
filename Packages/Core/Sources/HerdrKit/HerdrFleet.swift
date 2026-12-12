@@ -79,6 +79,52 @@ public struct HerdrFleet: Equatable, Sendable {
         return result
     }
 
+    public static func loadOthersDelta(
+        local: HerdrServer,
+        current: HerdrServer,
+        cachedMachines: [HerdrMachine]?,
+        previous: Others?,
+        hashes: [String: String],
+        exec: @escaping @Sendable (String) async -> String?
+    ) async -> (others: Others, hashes: [String: String]) {
+        let machines: [HerdrMachine]
+        if let cachedMachines {
+            machines = cachedMachines
+        } else {
+            machines = Herdr.parseMachines(await exec(Herdr.listMachinesCommand()) ?? "")
+        }
+        let servers = ([local] + machines.map(HerdrServer.machine)).filter { $0.key != current.key }
+        var snapshots: [String: HerdrSnapshot] = [:]
+        var nextHashes: [String: String] = [:]
+        var unreachable: Set<String> = []
+        await withTaskGroup(of: (String, Herdr.DeltaSnapshot?).self) { group in
+            for server in servers {
+                let lastHash = previous?.snapshots[server.key] != nil ? hashes[server.key] : nil
+                group.addTask {
+                    let output = await exec(Herdr.deltaSnapshotCommand(session: server, lastHash: lastHash))
+                    return (server.key, output.flatMap(Herdr.parseDeltaSnapshot))
+                }
+            }
+            for await (key, delta) in group {
+                switch delta {
+                case .unchanged:
+                    if let cached = previous?.snapshots[key] {
+                        snapshots[key] = cached
+                        if let hash = hashes[key] { nextHashes[key] = hash }
+                    } else {
+                        unreachable.insert(key)
+                    }
+                case .updated(let snapshot, let hash):
+                    snapshots[key] = snapshot
+                    if let hash { nextHashes[key] = hash }
+                case nil:
+                    unreachable.insert(key)
+                }
+            }
+        }
+        return (Others(machines: machines, snapshots: snapshots, unreachable: unreachable), nextHashes)
+    }
+
     public static func loadOthers(
         local: HerdrServer, current: HerdrServer, exec: @escaping @Sendable (String) async -> String?
     ) async -> Others {

@@ -143,3 +143,59 @@ import Testing
     #expect(action == .scheduleRetry(after: .seconds(1)))
     #expect(machine.state == .waitingToReconnect(failures: 1, delay: .seconds(1)))
 }
+
+@Test func jitterKeepsRetryDelayWithinBounds() {
+    for _ in 0..<20 {
+        var machine = ReconnectMachine(baseDelay: .seconds(4), jitterFraction: 0.25)
+        _ = machine.handle(.userConnect)
+        guard case .scheduleRetry(let delay) = machine.handle(.connectFailed) else {
+            Issue.record("expected retry")
+            return
+        }
+        #expect(delay >= .seconds(3))
+        #expect(delay <= .seconds(5))
+    }
+}
+
+@MainActor
+@Test func pathMonitorHubSharesOneBackendAndCancelsWhenEmpty() async {
+    var starts = 0
+    var stops = 0
+    var emit: (@Sendable (Bool) -> Void)?
+    let hub = PathMonitorHub { onPath in
+        starts += 1
+        emit = onPath
+        return { stops += 1 }
+    }
+
+    var firstHits = 0
+    var secondHits = 0
+    let firstID = hub.register { firstHits += 1 }
+    let secondID = hub.register { secondHits += 1 }
+    #expect(starts == 1)
+
+    emit?(false)
+    await Task.yield()
+    #expect(firstHits == 0)
+    #expect(secondHits == 0)
+
+    emit?(true)
+    await Task.yield()
+    #expect(firstHits == 1)
+    #expect(secondHits == 1)
+
+    hub.unregister(firstID)
+    #expect(stops == 0)
+    emit?(true)
+    await Task.yield()
+    #expect(firstHits == 1)
+    #expect(secondHits == 2)
+
+    hub.unregister(secondID)
+    await Task.yield()
+    #expect(stops == 1)
+
+    let thirdID = hub.register {}
+    #expect(starts == 2)
+    hub.unregister(thirdID)
+}

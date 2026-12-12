@@ -43,10 +43,12 @@ public final class VNCSessionController: NSObject, ObservableObject, @unchecked 
     private let password: String
 
     private var connection: VNCConnection?
-    private var machine = ReconnectMachine()
+    private var machine = ReconnectMachine(jitterFraction: 0.25)
     private var retryTask: Task<Void, Never>?
     private let renderLock = NSLock()
     private var renderScheduled = false
+    private var lastRenderUptime: UInt64 = 0
+    private var pausedForBackground = false
 
     public init(hostname: String, port: Int, username: String, password: String) {
         self.hostname = hostname
@@ -63,11 +65,28 @@ public final class VNCSessionController: NSObject, ObservableObject, @unchecked 
     }
 
     public func disconnect() {
+        pausedForBackground = false
         send(.userDisconnect)
     }
 
+    public func pauseForBackground() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.machine.state != .idle else { return }
+            self.pausedForBackground = true
+            self.perform(self.machine.handle(.userDisconnect))
+        }
+    }
+
     public func appBecameActive() {
-        send(.appForegrounded)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.pausedForBackground {
+                self.pausedForBackground = false
+                self.perform(self.machine.handle(self.machine.state == .idle ? .userConnect : .retryTimerFired))
+                return
+            }
+            self.perform(self.machine.handle(.appForegrounded))
+        }
     }
 
     private func send(_ event: ReconnectMachine.Event) {
@@ -129,10 +148,12 @@ public final class VNCSessionController: NSObject, ObservableObject, @unchecked 
     }
 
     private func teardownConnection() {
-        guard let connection else { return }
-        connection.delegate = nil
-        connection.disconnect()
-        self.connection = nil
+        if let connection {
+            connection.delegate = nil
+            connection.disconnect()
+            self.connection = nil
+        }
+        image = nil
     }
 
     public func pointerMove(to point: CGPoint) {
@@ -188,18 +209,34 @@ public final class VNCSessionController: NSObject, ObservableObject, @unchecked 
     }
 
     private func scheduleRender(_ framebuffer: VNCFramebuffer) {
+        let minIntervalNs: UInt64 = 33_000_000
+        let now = DispatchTime.now().uptimeNanoseconds
         renderLock.lock()
-        let alreadyScheduled = renderScheduled
+        if renderScheduled {
+            renderLock.unlock()
+            return
+        }
         renderScheduled = true
+        let elapsed = now >= lastRenderUptime ? now - lastRenderUptime : minIntervalNs
+        let delayNs = elapsed >= minIntervalNs ? 0 : minIntervalNs - elapsed
         renderLock.unlock()
-        guard !alreadyScheduled else { return }
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.033) { [weak self] in
+        let work: @Sendable () -> Void = { [weak self] in
             guard let self else { return }
             self.renderLock.lock()
             self.renderScheduled = false
+            self.lastRenderUptime = DispatchTime.now().uptimeNanoseconds
             self.renderLock.unlock()
             let rendered = framebuffer.cgImage
-            self.publish { $0.image = rendered }
+            self.publish {
+                guard $0.connection != nil else { return }
+                $0.image = rendered
+            }
+        }
+        if delayNs == 0 {
+            DispatchQueue.global(qos: .userInteractive).async(execute: work)
+        } else {
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(
+                deadline: .now() + .nanoseconds(Int(delayNs)), execute: work)
         }
     }
 }

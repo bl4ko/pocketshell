@@ -20,7 +20,9 @@
         var markedTextObserver: ((String, NSRange) -> Void)?
         var multiplexerMode = false {
             didSet {
+                guard multiplexerMode != oldValue else { return }
                 caret.multiplexer = multiplexerMode
+                terminal.setScrollbackLines(multiplexerMode ? 1_000 : 10_000)
                 setNeedsRender()
             }
         }
@@ -42,6 +44,9 @@
         private var renderPending = false
         private var caret = CaretController()
         private var caretPaint: CaretPaint?
+        private var forceFullRender = true
+        private var lastRenderedCaret: CaretPaint?
+        private var lastRenderedHandles: HandlePaint?
         var committedCaret: CaretPaint? { caretPaint }
         var renderBackground: VTColor { palette.background }
         private(set) var caretTimer: Timer?
@@ -137,6 +142,7 @@
                 renderer = TerminalRenderer(device: device, atlas: atlas, palette: palette)
             }
             metalLayer.contentsScale = displayScale
+            forceFullRender = true
             setNeedsRender()
         }
 
@@ -162,6 +168,7 @@
             terminal.setColors(foreground: foreground, background: background, cursor: nil, palette: ansi)
             backgroundColor = UIColor(red: background)
             renderer?.setPalette(palette)
+            forceFullRender = true
             setNeedsRender()
             let appearance: UIKeyboardAppearance = theme.lightChrome ? .light : .dark
             if appearance != themedKeyboardAppearance {
@@ -180,6 +187,7 @@
             let drawable = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
             if !drawablesReleased, metalLayer.drawableSize != drawable {
                 metalLayer.drawableSize = drawable
+                forceFullRender = true
             }
             if let metrics, bounds.width > 0, bounds.height > 0 {
                 let grid = metrics.grid(for: bounds.size)
@@ -189,6 +197,7 @@
                         cols: grid.cols, rows: grid.rows, cellWidth: metrics.width, cellHeight: metrics.height)
                     if wasAtBottom { terminal.scrollToBottom() }
                     renderer?.invalidate()
+                    forceFullRender = true
                     onResize?(grid.cols, grid.rows)
                 }
             }
@@ -203,7 +212,10 @@
         }
 
         private func updateScrollAccessibility() {
-            accessibilityValue = terminal.viewportAtBottom ? "bottom" : "history"
+            let value = terminal.viewportAtBottom ? "bottom" : "history"
+            if accessibilityValue != value {
+                accessibilityValue = value
+            }
         }
 
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -244,8 +256,8 @@
             caret.noteFeed(
                 at: caretClock(), sawHide: terminal.tracker.sawHide, sawSyncEnd: terminal.tracker.sawSyncEnd)
             if !terminal.synchronizedOutput {
-                terminal.updateScreen()
-                updateCaret()
+                let live = terminal.liveCursorSnapshot()
+                updateCaret(cursor: live.cursor, cell: live.cell, previousCell: live.previousCell)
             }
             updateScrollAccessibility()
             setNeedsRender()
@@ -256,7 +268,8 @@
         }
 
         func promptLines() -> [String] {
-            terminal.screen.lines(hidingFaint: true)
+            terminal.updateScreen()
+            return terminal.screen.lines(hidingFaint: true)
         }
 
         func wrappedRows() -> [Bool] {
@@ -267,18 +280,21 @@
             guard lines != 0 else { return }
             terminal.scroll(by: -lines)
             updateScrollAccessibility()
+            forceFullRender = true
             setNeedsRender()
         }
 
         func scrollToBottom() {
             terminal.scrollToBottom()
             updateScrollAccessibility()
+            forceFullRender = true
             setNeedsRender()
         }
 
         func scrollToTop() {
             terminal.scroll(toRow: 0)
             updateScrollAccessibility()
+            forceFullRender = true
             setNeedsRender()
         }
 
@@ -325,6 +341,7 @@
             super.setNeedsDisplay()
             restoreDrawableSize()
             renderer?.invalidate()
+            forceFullRender = true
             setNeedsRender()
         }
 
@@ -375,17 +392,37 @@
         func render() {
             guard let renderer else { return }
             let start = CACurrentMediaTime()
-            terminal.updateScreen()
-            renderer.update(screen: terminal.screen, dirty: terminal.screen.takeDirtyRows())
+            let changed = terminal.updateScreen()
+            let dirty = terminal.screen.takeDirtyRows()
             updateCaret()
-            let instances = renderer.instances(
-                screen: terminal.screen, caret: caretPaint, handles: handlePaint())
-            guard let drawable = metalLayer.nextDrawable(),
+            let handles = handlePaint()
+            if !forceFullRender && !changed && dirty.isEmpty && caretPaint == lastRenderedCaret
+                && handles == lastRenderedHandles
+            {
+                return
+            }
+            renderer.update(screen: terminal.screen, dirty: dirty)
+            guard let drawable = metalLayer.nextDrawable() else {
+                forceFullRender = true
+                renderPending = true
+                displayLink?.isPaused = false
+                return
+            }
+            guard
                 let buffer = renderer.encode(
-                    instances: instances, into: drawable.texture, background: palette.background)
-            else { return }
+                    screen: terminal.screen, caret: caretPaint, handles: handles, into: drawable.texture,
+                    background: palette.background)
+            else {
+                forceFullRender = true
+                renderPending = true
+                displayLink?.isPaused = false
+                return
+            }
             buffer.present(drawable)
             buffer.commit()
+            forceFullRender = false
+            lastRenderedCaret = caretPaint
+            lastRenderedHandles = handles
             renderCount += 1
             lastRenderDuration = CACurrentMediaTime() - start
         }
@@ -393,6 +430,12 @@
         private func updateCaret() {
             let screen = terminal.screen
             let cursor = screen.cursor
+            let cell = cursor.inViewport ? screen.cell(col: cursor.col, row: cursor.row).scalar : 0
+            let prev = cursor.inViewport ? screen.cell(col: cursor.col - 1, row: cursor.row).scalar : 0
+            updateCaret(cursor: cursor, cell: cell, previousCell: prev)
+        }
+
+        private func updateCaret(cursor: VTCursorState, cell: UInt32, previousCell: UInt32) {
             caretTimer?.invalidate()
             caretTimer = nil
             guard cursor.inViewport else {
@@ -401,8 +444,7 @@
             }
             let update = caret.update(
                 row: cursor.row, col: cursor.col, hidden: !cursor.visible, addressed: terminal.cursorAddressed,
-                cell: screen.cell(col: cursor.col, row: cursor.row).scalar,
-                previousCell: screen.cell(col: cursor.col - 1, row: cursor.row).scalar, now: caretClock())
+                cell: cell, previousCell: previousCell, now: caretClock())
             let style = CaretPaint.Style.block
             var wake = caret.parkWait
             switch update {
@@ -615,8 +657,17 @@
         private func nextMatch(of needle: [String], inLineAt head: Int, after origin: VTPoint?, forward: Bool)
             -> VTSelection?
         {
-            var cells: [(text: String, start: VTPoint, end: VTPoint)] = []
+            let total = terminal.scrollbar.total
+            var rawLine = ""
             var row = head
+            repeat {
+                rawLine += terminal.lineText(row: row, tag: .screen)
+                row += 1
+            } while row < total && terminal.lineIsContinuation(row: row, tag: .screen)
+            let joinedNeedle = needle.joined()
+            guard rawLine.lowercased().contains(joinedNeedle) else { return nil }
+            var cells: [(text: String, start: VTPoint, end: VTPoint)] = []
+            row = head
             repeat {
                 for cell in terminal.lineCells(row: row, tag: .screen) {
                     let start = VTPoint(col: cell.col, row: row)
@@ -624,7 +675,7 @@
                         (cell.text.lowercased(), start, VTPoint(col: cell.col + (cell.wide ? 1 : 0), row: row)))
                 }
                 row += 1
-            } while row < terminal.scrollbar.total && terminal.lineIsContinuation(row: row, tag: .screen)
+            } while row < total && terminal.lineIsContinuation(row: row, tag: .screen)
             guard cells.count >= needle.count else { return nil }
             let precedes = { (a: VTPoint, b: VTPoint) in a.row < b.row || (a.row == b.row && a.col < b.col) }
             let matches = (0...(cells.count - needle.count))
@@ -902,6 +953,7 @@
         static func atlas(device: MTLDevice, font: UIFont, scale: CGFloat) -> GlyphAtlas? {
             let key = Key(name: font.fontName, size: font.pointSize, scale: scale)
             if let atlas = cache[key]?.atlas { return atlas }
+            cache = cache.filter { $0.value.atlas != nil }
             guard let atlas = GlyphAtlas(device: device, font: font as CTFont, scale: scale) else { return nil }
             let box = Box()
             box.atlas = atlas

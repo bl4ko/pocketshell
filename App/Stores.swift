@@ -30,8 +30,13 @@ private func testConfig(_ key: String) -> ConfigExport? {
 struct JSONStore<T: Codable> {
     let url: URL
 
-    init(filename: String) {
-        url = appDataURL(filename)
+    init(filename: String, directory: URL? = nil) {
+        if let directory {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            url = directory.appendingPathComponent(filename)
+        } else {
+            url = appDataURL(filename)
+        }
     }
 
     func load() -> T? {
@@ -43,6 +48,17 @@ struct JSONStore<T: Codable> {
         guard let data = try? JSONEncoder().encode(value) else { return }
         try? data.write(to: url, options: .atomic)
     }
+}
+
+@MainActor
+struct CloudStorage {
+    var get: (String) throws -> Data?
+    var set: (Data, String) throws -> Void
+
+    static let system = CloudStorage(
+        get: { try SynchronizableStore.get(account: $0) },
+        set: { try SynchronizableStore.set($0, account: $1) }
+    )
 }
 
 private struct SyncedCredentials: Codable {
@@ -78,18 +94,21 @@ final class AppStore: ObservableObject {
     }
     @Published private(set) var configSyncError: String?
 
-    let keyStore = DeviceKeyStore()
+    let keyStore: DeviceKeyStore
     let knownHosts: KnownHostsStore
     let voice: VoiceSync
 
-    private let hostsStore = JSONStore<[HostConfig]>(filename: "hosts.json")
-    private let vncHostsStore = JSONStore<[VNCHostConfig]>(filename: "vnc-hosts.json")
-    private let snippetsStore = JSONStore<[Snippet]>(filename: "snippets.json")
-    private let toolbarStore = JSONStore<[ToolbarKey]>(filename: "toolbar.json")
-    private let importedKeysStore = JSONStore<[ImportedKey]>(filename: "imported-keys.json")
-    private let savedTabsStore = JSONStore<[String: [TabRecord]]>(filename: "tabs.json")
-    private let sessionOrderStore = JSONStore<[String: [String]]>(filename: "session-order.json")
-    private let workspaceUpdatedAtStore = JSONStore<[String: Date]>(filename: "workspace-updated-at.json")
+    private let keychain: Keychain
+    private let cloudStorage: CloudStorage
+    private let defaults: UserDefaults
+    private let hostsStore: JSONStore<[HostConfig]>
+    private let vncHostsStore: JSONStore<[VNCHostConfig]>
+    private let snippetsStore: JSONStore<[Snippet]>
+    private let toolbarStore: JSONStore<[ToolbarKey]>
+    private let importedKeysStore: JSONStore<[ImportedKey]>
+    private let savedTabsStore: JSONStore<[String: [TabRecord]]>
+    private let sessionOrderStore: JSONStore<[String: [String]]>
+    private let workspaceUpdatedAtStore: JSONStore<[String: Date]>
     private var workspaceUpdatedAt: [String: Date]
     private var applyingConfig = false
     private var applyingCredentials = false
@@ -97,8 +116,27 @@ final class AppStore: ObservableObject {
     private static let cloudConfigAccount = "config-v1"
     private static let cloudCredentialsAccount = "credentials-v1"
 
-    init(voice: VoiceSync = VoiceSync()) {
+    init(
+        voice: VoiceSync = VoiceSync(),
+        keychain: Keychain = .system,
+        cloudStorage: CloudStorage = .system,
+        defaults: UserDefaults = .standard,
+        directory: URL? = nil
+    ) {
         self.voice = voice
+        self.keychain = keychain
+        self.cloudStorage = cloudStorage
+        self.defaults = defaults
+        self.keyStore = DeviceKeyStore(keychain: keychain)
+        self.hostsStore = JSONStore<[HostConfig]>(filename: "hosts.json", directory: directory)
+        self.vncHostsStore = JSONStore<[VNCHostConfig]>(filename: "vnc-hosts.json", directory: directory)
+        self.snippetsStore = JSONStore<[Snippet]>(filename: "snippets.json", directory: directory)
+        self.toolbarStore = JSONStore<[ToolbarKey]>(filename: "toolbar.json", directory: directory)
+        self.importedKeysStore = JSONStore<[ImportedKey]>(filename: "imported-keys.json", directory: directory)
+        self.savedTabsStore = JSONStore<[String: [TabRecord]]>(filename: "tabs.json", directory: directory)
+        self.sessionOrderStore = JSONStore<[String: [String]]>(filename: "session-order.json", directory: directory)
+        self.workspaceUpdatedAtStore = JSONStore<[String: Date]>(
+            filename: "workspace-updated-at.json", directory: directory)
         let localFixture = testConfig("PS_UI_TEST_LOCAL_CONFIG")
         hosts = localFixture?.hosts ?? hostsStore.load() ?? []
         vncHosts = localFixture?.vncHosts ?? vncHostsStore.load() ?? []
@@ -110,7 +148,9 @@ final class AppStore: ObservableObject {
         if resetTabs { savedTabsStore.save([:]) }
         sessionOrder = sessionOrderStore.load() ?? [:]
         workspaceUpdatedAt = workspaceUpdatedAtStore.load() ?? [:]
-        knownHosts = KnownHostsStore(fileURL: appDataURL("known-hosts.json"))
+        let knownHostsURL =
+            directory?.appendingPathComponent("known-hosts.json") ?? appDataURL("known-hosts.json")
+        knownHosts = KnownHostsStore(fileURL: knownHostsURL)
         voice.onSettingsEdit = { [weak self] in self?.saveConfigToCloud() }
         voice.onKeysEdit = { [weak self] in self?.saveCredentialsToCloud() }
         if cloudSyncEnabled {
@@ -195,8 +235,9 @@ final class AppStore: ObservableObject {
     }
 
     func setCloudSyncEnabled(_ enabled: Bool) {
+        lastSavedCloudConfig = nil
         guard enabled else { return }
-        if let config = cloudConfig() {
+        if let (config, _) = cloudConfig() {
             applyConfig(config)
         } else {
             saveConfigToCloud()
@@ -217,33 +258,37 @@ final class AppStore: ObservableObject {
 
     private var cloudSyncEnabled: Bool {
         testConfig("PS_UI_TEST_CLOUD_CONFIG") != nil
-            || UserDefaults.standard.bool(forKey: AppSettings.iCloudSyncKey)
+            || defaults.bool(forKey: AppSettings.iCloudSyncKey)
     }
 
     private var credentialsSyncEnabled: Bool {
-        cloudSyncEnabled && UserDefaults.standard.bool(forKey: AppSettings.iCloudCredentialsSyncKey)
+        cloudSyncEnabled && defaults.bool(forKey: AppSettings.iCloudCredentialsSyncKey)
     }
 
-    private func cloudConfig() -> ConfigExport? {
-        if let fixture = testConfig("PS_UI_TEST_CLOUD_CONFIG") { return fixture }
+    private func cloudConfig() -> (ConfigExport, Data?)? {
+        if let fixture = testConfig("PS_UI_TEST_CLOUD_CONFIG") { return (fixture, nil) }
         do {
-            guard let data = try SynchronizableStore.get(account: Self.cloudConfigAccount) else { return nil }
+            guard let data = try cloudStorage.get(Self.cloudConfigAccount) else { return nil }
             configSyncError = nil
-            return try JSONDecoder().decode(ConfigExport.self, from: data)
+            return (try JSONDecoder().decode(ConfigExport.self, from: data), data)
         } catch {
             configSyncError = "iCloud Keychain sync failed: \(error.localizedDescription)"
             return nil
         }
     }
 
+    private var lastSavedCloudConfig: Data?
+    private var lastSavedCloudCredentials: Data?
+
     private func receiveCloudConfig() {
-        guard cloudSyncEnabled, let config = cloudConfig() else { return }
+        guard cloudSyncEnabled, let (config, rawData) = cloudConfig() else { return }
         applyingConfig = true
-        hosts = config.hosts
-        vncHosts = config.vncHosts
-        snippets = config.snippets
-        toolbarKeys = config.toolbarKeys
+        if hosts != config.hosts { hosts = config.hosts }
+        if vncHosts != config.vncHosts { vncHosts = config.vncHosts }
+        if snippets != config.snippets { snippets = config.snippets }
+        if toolbarKeys != config.toolbarKeys { toolbarKeys = config.toolbarKeys }
         try? knownHosts.merge(config.knownHosts)
+        lastSavedCloudConfig = rawData
         applyingConfig = false
         if voice.receive(settings: config.voice) {
             saveConfigToCloud()
@@ -255,9 +300,13 @@ final class AppStore: ObservableObject {
         guard cloudSyncEnabled, !applyingConfig else { return }
         var config = exportConfig()
         config.workspace = nil
-        guard let data = try? JSONEncoder().encode(config) else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(config) else { return }
+        guard data != lastSavedCloudConfig else { return }
         do {
-            try SynchronizableStore.set(data, account: Self.cloudConfigAccount)
+            try cloudStorage.set(data, Self.cloudConfigAccount)
+            lastSavedCloudConfig = data
             configSyncError = nil
         } catch {
             configSyncError = "iCloud Keychain sync failed: \(error.localizedDescription)"
@@ -317,9 +366,10 @@ final class AppStore: ObservableObject {
     }
 
     func setCredentialsSyncEnabled(_ enabled: Bool) {
+        lastSavedCloudCredentials = nil
         guard enabled, cloudSyncEnabled else { return }
         var credentials = localCredentials()
-        let remote = cloudCredentials()
+        let remote = cloudCredentials()?.0
         if let remote {
             credentials = mergedCredentials(local: credentials, remote: remote)
         }
@@ -333,22 +383,26 @@ final class AppStore: ObservableObject {
     }
 
     func saveCredentialsToCloud() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
         guard credentialsSyncEnabled, !applyingCredentials,
-            let data = try? JSONEncoder().encode(localCredentials())
+            let data = try? encoder.encode(localCredentials())
         else { return }
+        guard data != lastSavedCloudCredentials else { return }
         do {
-            try SynchronizableStore.set(data, account: Self.cloudCredentialsAccount)
+            try cloudStorage.set(data, Self.cloudCredentialsAccount)
+            lastSavedCloudCredentials = data
             configSyncError = nil
         } catch {
             configSyncError = "iCloud Keychain sync failed: \(error.localizedDescription)"
         }
     }
 
-    private func cloudCredentials() -> SyncedCredentials? {
+    private func cloudCredentials() -> (SyncedCredentials, Data)? {
         do {
-            guard let data = try SynchronizableStore.get(account: Self.cloudCredentialsAccount) else { return nil }
+            guard let data = try cloudStorage.get(Self.cloudCredentialsAccount) else { return nil }
             configSyncError = nil
-            return try JSONDecoder().decode(SyncedCredentials.self, from: data)
+            return (try JSONDecoder().decode(SyncedCredentials.self, from: data), data)
         } catch {
             configSyncError = "iCloud Keychain sync failed: \(error.localizedDescription)"
             return nil
@@ -356,8 +410,9 @@ final class AppStore: ObservableObject {
     }
 
     private func receiveCloudCredentials() {
-        guard let credentials = cloudCredentials() else { return }
+        guard let (credentials, rawData) = cloudCredentials() else { return }
         applyCredentials(credentials)
+        lastSavedCloudCredentials = rawData
         if voice.receive(keys: credentials.voiceKeys) {
             saveCredentialsToCloud()
         }
@@ -373,7 +428,7 @@ final class AppStore: ObservableObject {
         }
         let passwords = vncHosts.reduce(into: [String: String]()) { result, host in
             let account = "vnc-\(host.id.uuidString)"
-            if let password = PasswordVault.get(account: account) {
+            if let password = PasswordVault.get(account: account, keychain: keychain) {
                 result[account] = password
             }
         }
@@ -423,18 +478,24 @@ final class AppStore: ObservableObject {
         }
         for (tag, key) in credentials.privateKeys {
             do {
-                try keyStore.saveImported(tag: tag, key: key.keyMaterial())
+                let material = try key.keyMaterial()
+                if try keyStore.load(tag: tag)?.publicKeyRawRepresentation != material.publicKeyRawRepresentation {
+                    try keyStore.saveImported(tag: tag, key: material)
+                }
             } catch {
                 configSyncError = "Couldn't restore synced SSH key: \(error.localizedDescription)"
             }
         }
-        importedKeys = credentials.importedKeys
+        if importedKeys != credentials.importedKeys {
+            importedKeys = credentials.importedKeys
+        }
         for host in vncHosts {
             let account = "vnc-\(host.id.uuidString)"
+            let existing = PasswordVault.get(account: account, keychain: keychain)
             if let password = credentials.vncPasswords[account] {
-                PasswordVault.set(password, account: account)
-            } else {
-                PasswordVault.delete(account: account)
+                if existing != password { PasswordVault.set(password, account: account, keychain: keychain) }
+            } else if existing != nil {
+                PasswordVault.delete(account: account, keychain: keychain)
             }
         }
         applyingCredentials = false
@@ -455,16 +516,16 @@ final class AppStore: ObservableObject {
     }
 
     func setVNCPassword(_ password: String, for host: VNCHostConfig) {
-        PasswordVault.set(password, account: "vnc-\(host.id.uuidString)")
+        PasswordVault.set(password, account: "vnc-\(host.id.uuidString)", keychain: keychain)
         saveCredentialsToCloud()
     }
 
     func vncPassword(for host: VNCHostConfig) -> String {
-        PasswordVault.get(account: "vnc-\(host.id.uuidString)") ?? ""
+        PasswordVault.get(account: "vnc-\(host.id.uuidString)", keychain: keychain) ?? ""
     }
 
     func deleteVNCHost(_ host: VNCHostConfig) {
-        PasswordVault.delete(account: "vnc-\(host.id.uuidString)")
+        PasswordVault.delete(account: "vnc-\(host.id.uuidString)", keychain: keychain)
         vncHosts.removeAll { $0.id == host.id }
         saveCredentialsToCloud()
     }

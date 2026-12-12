@@ -60,5 +60,33 @@
             await sftp.close()
             await connection.disconnect()
         }
+
+        @Test func streamsDownloadDirectlyToDisk() async throws {
+            let sshd = try TestSSHD()
+            defer { sshd.stop() }
+            let temp = FileManager.default.temporaryDirectory
+            let knownHosts = temp.appendingPathComponent("kh-\(UUID().uuidString).json")
+            let source = temp.appendingPathComponent("src-\(UUID().uuidString).bin")
+            let dest = temp.appendingPathComponent("dst-\(UUID().uuidString).bin")
+            defer {
+                try? FileManager.default.removeItem(at: knownHosts)
+                try? FileManager.default.removeItem(at: source)
+                try? FileManager.default.removeItem(at: dest)
+            }
+            let payload = Data((0..<(640 * 1024)).map { UInt8($0 & 0xFF) })
+            try payload.write(to: source)
+
+            let connection = SSHConnection(
+                host: sshd.hostConfig(),
+                key: sshd.clientKeyMaterial,
+                knownHosts: KnownHostsStore(fileURL: knownHosts)
+            )
+            try await connection.connect()
+            let sftp = try await connection.openSFTP()
+            try await sftp.download(source.path, to: dest)
+            #expect(try Data(contentsOf: dest) == payload)
+            await sftp.close()
+            await connection.disconnect()
+        }
     }
 #endif

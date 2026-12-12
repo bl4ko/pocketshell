@@ -20,8 +20,17 @@ struct VNCDesktopScreen: View {
         .navigationTitle(host.name)
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            holder.session?.appBecameActive()
+            switch phase {
+            case .active:
+                holder.session?.appBecameActive()
+            case .background:
+                holder.session?.pauseForBackground()
+            default:
+                break
+            }
+        }
+        .onDisappear {
+            holder.session?.disconnect()
         }
         .onAppear {
             if holder.session == nil {

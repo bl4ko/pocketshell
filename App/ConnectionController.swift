@@ -3,11 +3,33 @@ import HerdrKit
 import KeyKit
 import Models
 import MonitorKit
-import Network
 import ReconnectKit
 import SSHKit
 import TerminalUI
 import TmuxKit
+
+@MainActor
+final class HostConnectionPoolHolder: ObservableObject {
+    private var pool: SSHConnectionPool<SSHConnection>?
+
+    func pool(host: HostConfig, key: DeviceKeyMaterial, knownHosts: KnownHostsStore, hops: [SSHHop])
+        -> SSHConnectionPool<SSHConnection>
+    {
+        if let pool { return pool }
+        let created = SSHConnectionPool<SSHConnection>(maxLeasesPerConnection: 4) {
+            let connection = SSHConnection(host: host, key: key, knownHosts: knownHosts, hops: hops)
+            try await connection.connect()
+            return connection
+        }
+        pool = created
+        return created
+    }
+
+    func disconnectAll() async {
+        guard let pool else { return }
+        await pool.disconnectAll()
+    }
+}
 
 @MainActor
 final class ConnectionController: ObservableObject {
@@ -28,10 +50,16 @@ final class ConnectionController: ObservableObject {
         didSet { if oldValue, !composerVisible { discardComposerDraft() } }
     }
     @Published var composerDraft = "" {
-        didSet { defaults.set(composerDraft, forKey: Self.draftKey(host)) }
+        didSet {
+            guard composerDraft != oldValue else { return }
+            defaults.set(composerDraft, forKey: Self.draftKey(host))
+        }
     }
     var composerReplacesBox = false {
-        didSet { defaults.set(composerReplacesBox, forKey: Self.draftKey(host) + ".replacesBox") }
+        didSet {
+            guard composerReplacesBox != oldValue else { return }
+            defaults.set(composerReplacesBox, forKey: Self.draftKey(host) + ".replacesBox")
+        }
     }
 
     private static func draftKey(_ host: HostConfig) -> String {
@@ -46,11 +74,13 @@ final class ConnectionController: ObservableObject {
     private let knownHosts: KnownHostsStore
     private let hops: [SSHHop]
     private let defaults: UserDefaults
+    private weak var poolHolder: HostConnectionPoolHolder?
     private var connection: SSHConnection?
     private var shell: ShellStream?
-    private var machine = ReconnectMachine(baseDelay: .seconds(3))
+    private var machine = ReconnectMachine(baseDelay: .seconds(3), jitterFraction: 0.25)
     private var lastErrorMessage: String?
-    private var monitor: NWPathMonitor?
+    private var pathObserverID: UUID?
+    private var probeTask: Task<Void, Never>?
     private enum PendingShell {
         case tmux(session: String, windowIndex: Int?, windowID: String?)
         case herdr(session: HerdrServer, workspaceID: String?)
@@ -69,13 +99,14 @@ final class ConnectionController: ObservableObject {
 
     init(
         host: HostConfig, key: DeviceKeyMaterial, knownHosts: KnownHostsStore, hops: [SSHHop] = [],
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard, pool: HostConnectionPoolHolder? = nil
     ) {
         self.host = host
         self.key = key
         self.knownHosts = knownHosts
         self.hops = hops
         self.defaults = defaults
+        self.poolHolder = pool
         herdr = HerdrState(hostID: host.id)
         composerDraft = defaults.string(forKey: Self.draftKey(host)) ?? ""
         composerReplacesBox = defaults.bool(forKey: Self.draftKey(host) + ".replacesBox")
@@ -92,14 +123,28 @@ final class ConnectionController: ObservableObject {
     func stop() async {
         stopped = true
         retryTask?.cancel()
-        monitor?.cancel()
-        monitor = nil
+        probeTask?.cancel()
+        probeTask = nil
+        if let pathObserverID {
+            PathMonitorHub.shared.unregister(pathObserverID)
+            self.pathObserverID = nil
+        }
         _ = machine.handle(.userDisconnect)
         if let session = herdrTarget?.session {
             await herdr.zoom.setFocusMode(false, session: session, exec: herdrZoomExec)
         }
+        bridge.sendToHost = nil
+        bridge.resizeHost = nil
+        bridge.imagePaste = nil
+        bridge.userInteracted = nil
         await shell?.close()
-        await connection?.disconnect()
+        if let connection {
+            if let pool = poolHolder?.pool(host: host, key: key, knownHosts: knownHosts, hops: hops) {
+                await pool.release(connection)
+            } else {
+                await connection.disconnect()
+            }
+        }
         connection = nil
         shell = nil
         phase = .idle
@@ -280,11 +325,33 @@ final class ConnectionController: ObservableObject {
         return Herdr.parseSessions(output)
     }
 
-    func currentHerdrSnapshot() async -> HerdrSnapshot? {
-        guard let connection, case .herdr(let session, _) = pendingShell,
-            let output = try? await connection.exec(Herdr.snapshotCommand(session: session)),
-            let snapshot = Herdr.parseSnapshot(output)
+    func cachedHerdrSnapshot(maxAge: TimeInterval = 5) async -> HerdrSnapshot? {
+        if let existing = herdr.snapshot, let updated = herdr.snapshotUpdatedAt,
+            Date().timeIntervalSince(updated) < maxAge
+        {
+            return existing
+        }
+        return await currentHerdrSnapshot()
+    }
+
+    func currentHerdrSnapshot(force: Bool = false) async -> HerdrSnapshot? {
+        guard let connection, case .herdr(let session, _) = pendingShell else { return nil }
+        let lastHash = force ? nil : (herdr.snapshot != nil ? herdr.snapshotHash : nil)
+        guard
+            let output = try? await connection.exec(
+                Herdr.deltaSnapshotCommand(session: session, lastHash: lastHash), timeout: 12),
+            let delta = Herdr.parseDeltaSnapshot(output)
         else { return nil }
+        let snapshot: HerdrSnapshot
+        switch delta {
+        case .unchanged:
+            guard let cached = herdr.snapshot else { return nil }
+            snapshot = cached
+        case .updated(let fresh, let hash):
+            snapshot = fresh
+            herdr.snapshotHash = hash
+        }
+        herdr.snapshotUpdatedAt = Date()
         pendingShell = .herdr(session: session, workspaceID: snapshot.focusedWorkspaceID)
         if herdr.snapshot != snapshot { herdr.snapshot = snapshot }
         return snapshot
@@ -294,7 +361,7 @@ final class ConnectionController: ObservableObject {
         guard isHerdrAttached else {
             return UnsentPrompt.read(screenLines: bridge.promptLines(), columns: bridge.currentSize.cols)
         }
-        guard let snapshot = await currentHerdrSnapshot(),
+        guard let snapshot = await cachedHerdrSnapshot(),
             let paneID = snapshot.focusedPaneID ?? snapshot.agents.first(where: \.focused)?.paneID,
             let output = await herdrExec({ Herdr.paneReadCommand(session: $0, paneID: paneID) })
         else { return nil }
@@ -414,6 +481,26 @@ final class ConnectionController: ObservableObject {
         return Tmux.parseCurrentWindow(output)
     }
 
+    func currentTmuxPaneMetadata() async -> TmuxPaneMetadata? {
+        guard let connection, let cloneTag,
+            case .tmux(let session, _, let windowID) = pendingShell
+        else { return nil }
+        guard
+            let output = try? await connection.exec(
+                Tmux.paneMetadataCommand(target: Tmux.cloneName(session: session, clientTag: cloneTag)), timeout: 10),
+            let metadata = Tmux.parsePaneMetadata(output)
+        else { return nil }
+        pendingShell = .tmux(
+            session: session, windowIndex: metadata.windowIndex, windowID: metadata.windowID ?? windowID)
+        return metadata
+    }
+
+    func applyTmuxPaneMetadata(_ metadata: TmuxPaneMetadata) {
+        guard case .tmux(let session, _, let windowID) = pendingShell else { return }
+        pendingShell = .tmux(
+            session: session, windowIndex: metadata.windowIndex, windowID: metadata.windowID ?? windowID)
+    }
+
     func currentTmuxPaneSnapshot() async -> TmuxPaneSnapshot? {
         guard let connection, let cloneTag,
             case .tmux(let session, _, let windowID) = pendingShell
@@ -463,11 +550,17 @@ final class ConnectionController: ObservableObject {
 
     func dashboardItems(session: String) async -> [WindowDashboardItem] {
         guard let connection else { return [] }
-        let windowsOutput = (try? await connection.exec(Tmux.listWindowsCommand(session: session))) ?? ""
-        let capturesOutput = (try? await connection.exec(Tmux.capturePanesCommand(session: session))) ?? ""
+        async let windowsTask =
+            (try? await connection.exec(Tmux.listWindowsCommand(session: session), timeout: 12))
+            ?? ""
+        async let capturesTask =
+            (try? await connection.exec(
+                Tmux.capturePanesDeltaCommand(session: session, tailLines: 40), timeout: 12)) ?? ""
+        async let viewedTask: Int? = tmuxTarget?.session == session ? await currentTmuxWindowIndex() : nil
+        let (windowsOutput, capturesOutput, viewed) = await (windowsTask, capturesTask, viewedTask)
         let captures = Tmux.parsePaneCaptures(capturesOutput)
         var windows = Tmux.parseWindows(windowsOutput)
-        if tmuxTarget?.session == session, let viewed = await currentTmuxWindowIndex() {
+        if let viewed {
             windows = windows.map { window in
                 var window = window
                 window.active = window.index == viewed
@@ -489,10 +582,42 @@ final class ConnectionController: ObservableObject {
         if machine.handle(.appForegrounded) == .connect {
             retryTask?.cancel()
             Task { await reconnect() }
-        } else if phase == .attached, let session = herdrTarget?.session,
-            herdr.focusMode || !herdr.zoom.owned(session: session).isEmpty
-        {
-            Task { await settleHerdrZoom() }
+        } else if phase == .attached {
+            probeConnectionLiveness()
+            if let session = herdrTarget?.session,
+                herdr.focusMode || !herdr.zoom.owned(session: session).isEmpty
+            {
+                Task { await settleHerdrZoom() }
+            }
+        }
+    }
+
+    private func probeConnectionLiveness() {
+        guard !stopped, phase == .attached, probeTask == nil, let connection else { return }
+        let generation = shellGeneration
+        let pool = poolHolder?.pool(host: host, key: key, knownHosts: knownHosts, hops: hops)
+        probeTask = Task { [weak self] in
+            defer { self?.probeTask = nil }
+            let alive: Bool
+            do {
+                if let pool {
+                    alive = try await pool.probe(connection, timeout: 5)
+                } else {
+                    alive = try await connection.probeAlive(timeout: 5)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                alive = false
+            }
+            guard !alive, let self, !self.stopped, generation == self.shellGeneration else { return }
+            if let pool {
+                await pool.invalidate(connection)
+            } else {
+                await connection.disconnect()
+            }
+            self.bridge.sendToHost = nil
+            self.applyAction(self.machine.handle(.connectionLost), message: "connection stalled")
         }
     }
 
@@ -503,11 +628,27 @@ final class ConnectionController: ObservableObject {
 
     private func establish(initial: Bool) async {
         phase = initial ? .connecting : phase
-        let connection = SSHConnection(host: host, key: key, knownHosts: knownHosts, hops: hops)
-        self.connection = connection
+        let connection: SSHConnection
+        let pool = poolHolder?.pool(host: host, key: key, knownHosts: knownHosts, hops: hops)
         do {
-            try await connection.connect()
+            if let pool {
+                connection = try await pool.acquire()
+            } else {
+                let fresh = SSHConnection(host: host, key: key, knownHosts: knownHosts, hops: hops)
+                try await fresh.connect()
+                connection = fresh
+            }
+            if stopped {
+                if let pool {
+                    await pool.release(connection)
+                } else {
+                    await connection.disconnect()
+                }
+                return
+            }
+            self.connection = connection
         } catch let error as SSHError {
+            guard !stopped else { return }
             if case .hostKeyMismatch(let stored, let presented) = error {
                 phase = .failed(
                     "HOST KEY CHANGED\nstored: \(stored)\npresented: \(presented)\nRemove host trust only if this is expected."
@@ -518,11 +659,24 @@ final class ConnectionController: ObservableObject {
             handleConnectFailure(humanize(error))
             return
         } catch {
+            guard !stopped else { return }
             handleConnectFailure(humanize(error))
             return
         }
 
-        Task { _ = try? await connection.exec(Tmux.cleanupClonesCommand()) }
+        let shouldCleanup: Bool
+        if isTmuxAttached || host.tmuxSession != nil {
+            if let pool {
+                shouldCleanup = await pool.shouldCleanupClones()
+            } else {
+                shouldCleanup = true
+            }
+        } else {
+            shouldCleanup = false
+        }
+        if shouldCleanup {
+            Task { _ = try? await connection.exec(Tmux.cleanupClonesCommand(), timeout: 15) }
+        }
 
         if pendingShell == nil {
             await listInitialSessions(connection: connection)
@@ -774,6 +928,7 @@ final class ConnectionController: ObservableObject {
     private func reconnect() async {
         guard !stopped else { return }
         shellGeneration += 1
+        let oldShell = shell
         shell = nil
         bridge.sendToHost = nil
         bridge.resizeHost = nil
@@ -782,23 +937,32 @@ final class ConnectionController: ObservableObject {
         } else {
             phase = .reconnecting("reconnecting…")
         }
-        await connection?.disconnect()
+        await oldShell?.close()
+        if let connection {
+            if let pool = poolHolder?.pool(host: host, key: key, knownHosts: knownHosts, hops: hops) {
+                if await connection.isConnected {
+                    await pool.release(connection)
+                } else {
+                    await pool.invalidate(connection)
+                }
+            } else {
+                await connection.disconnect()
+            }
+            self.connection = nil
+        }
         await establish(initial: false)
     }
 
     private func startPathMonitor() {
-        let monitor = NWPathMonitor()
-        self.monitor = monitor
-        monitor.pathUpdateHandler = { [weak self] path in
-            guard path.status == .satisfied else { return }
-            Task { @MainActor [weak self] in
-                guard let self, !self.stopped else { return }
-                if self.machine.handle(.pathChanged) == .connect {
-                    self.retryTask?.cancel()
-                    await self.reconnect()
-                }
+        guard pathObserverID == nil else { return }
+        pathObserverID = PathMonitorHub.shared.register { [weak self] in
+            guard let self, !self.stopped else { return }
+            if self.machine.handle(.pathChanged) == .connect {
+                self.retryTask?.cancel()
+                Task { await self.reconnect() }
+            } else if self.phase == .attached {
+                self.probeConnectionLiveness()
             }
         }
-        monitor.start(queue: .main)
     }
 }

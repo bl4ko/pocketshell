@@ -49,6 +49,29 @@ struct DeadlineTests {
             try await withDeadline(seconds: 5) { throw Boom() }
         }
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func parentCancellationThrowsCancellationErrorNotDeadlineExceeded() async {
+        let started = Gate()
+        let release = Gate()
+        let task = Task<Int, Error> {
+            try await withDeadline(seconds: 30) {
+                started.open()
+                await Task.detached { await release.wait() }.value
+                return 1
+            }
+        }
+        await started.wait()
+        task.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("expected CancellationError")
+        } catch is CancellationError {
+        } catch {
+            Issue.record("expected CancellationError, got \(error)")
+        }
+        release.open()
+    }
 }
 
 final class Gate: Sendable {

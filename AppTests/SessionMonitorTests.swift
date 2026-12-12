@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import Models
+import SSHKit
 import Testing
 
 @testable import pocketshell
@@ -318,6 +319,51 @@ struct SessionMonitorTests {
         await monitor.pollOnce()
 
         #expect(monitor.unseenFinished.contains(agentKey))
+    }
+
+    @Test func unchangedPollDoesNotReEmitSnapshotObjectWillChange() async {
+        let host = makeHost()
+        let script = Script()
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let connection = FakeConnection { try script.reply($0) }
+        let store = AppStore()
+        store.savedTabs = [:]
+        store.hosts = [host]
+        let monitor = SessionMonitor(
+            store: store,
+            connector: { _ in connection },
+            clock: { now },
+            snapshotHeartbeatInterval: 300
+        )
+        await monitor.pollOnce()
+        #expect(SnapshotStore.shared.load()?.updatedAt == now)
+
+        var changes = 0
+        let sub = monitor.objectWillChange.sink { changes += 1 }
+        now = now.addingTimeInterval(15)
+        await monitor.pollOnce()
+        #expect(changes == 0)
+        #expect(SnapshotStore.shared.load()?.updatedAt == Date(timeIntervalSince1970: 1_800_000_000))
+
+        now = Date(timeIntervalSince1970: 1_800_000_310)
+        await monitor.pollOnce()
+        #expect(changes == 0)
+        #expect(SnapshotStore.shared.load()?.updatedAt == now)
+        sub.cancel()
+    }
+
+    @Test func missingHerdrBinaryIsCachedAfterCommandFailure() async {
+        let host = makeHost(tmux: nil)
+        let connection = FakeConnection { command in
+            if command.contains("session list --json") {
+                throw SSHError.commandFailed(exitStatus: 127)
+            }
+            return ""
+        }
+        let monitor = makeMonitor(hosts: [host]) { _ in connection }
+        await monitor.pollOnce()
+        await monitor.pollOnce()
+        #expect(connection.commands.filter { $0.contains("session list --json") }.count == 1)
     }
 }
 

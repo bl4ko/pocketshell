@@ -108,6 +108,8 @@ struct GhosttyRendererTests {
     @Test func atlasCachesAndGrows() throws {
         let device = try #require(device)
         let atlas = try #require(GlyphAtlas(device: device, font: font, scale: 3))
+        #expect(atlas.texture.pixelFormat == .r8Unorm)
+        #expect(atlas.colorTexture.pixelFormat == .rgba8Unorm)
         let first = atlas.entry(for: GlyphKey(scalars: [65], bold: false, italic: false, span: 1))
         #expect(atlas.entry(for: GlyphKey(scalars: [65], bold: false, italic: false, span: 1)) == first)
         for scalar in 0x4E00..<0x4E00 + 1200 {

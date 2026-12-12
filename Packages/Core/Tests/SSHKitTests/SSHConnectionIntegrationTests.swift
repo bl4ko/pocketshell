@@ -4,6 +4,7 @@
     import KeyKit
     import Models
     import NIOCore
+    import NIOPosix
     import Testing
     @testable import SSHKit
 
@@ -383,6 +384,90 @@
             let output = try await connection.exec("echo still-works")
             #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "still-works")
             await connection.disconnect()
+        }
+
+        @Test(.timeLimit(.minutes(1))) func probeAliveKeepAliveAndExecConcurrencyLimit() async throws {
+            let sshd = try #require(TestSSHD.current)
+            let file = sshd.dir.appendingPathComponent("kh-\(UUID().uuidString).json")
+            let connection = SSHConnection(
+                host: sshd.hostConfig(),
+                key: sshd.clientKeyMaterial,
+                knownHosts: KnownHostsStore(fileURL: file),
+                maxConcurrentExecs: 2
+            )
+            try await connection.connect()
+            let channel = try #require(await connection.activeChannel)
+            let keepAlive = try await channel.getOption(ChannelOptions.socketOption(.so_keepalive)).get()
+            #expect(keepAlive != 0)
+            #expect(try await connection.probeAlive(timeout: 5))
+
+            let results = try await withThrowingTaskGroup(of: String.self) { group in
+                for index in 0..<6 {
+                    group.addTask {
+                        try await connection.exec("sleep 0.08; echo item-\(index)", timeout: 10)
+                    }
+                }
+                var outputs: [String] = []
+                for try await value in group {
+                    outputs.append(value.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                return outputs.sorted()
+            }
+            #expect(results == (0..<6).map { "item-\($0)" })
+            #expect(await connection.peakConcurrentExecs == 2)
+
+            let blocker1 = Task { try await connection.exec("sleep 10", timeout: 15) }
+            let blocker2 = Task { try await connection.exec("sleep 10", timeout: 15) }
+            for _ in 0..<200 where await connection.activeExecCount < 2 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(await connection.activeExecCount == 2)
+            #expect(try await connection.probeAlive(timeout: 5))
+            blocker1.cancel()
+            blocker2.cancel()
+            _ = try? await blocker1.value
+            _ = try? await blocker2.value
+
+            let cancelledProbe = Task<Bool, Error> {
+                try await connection.probeAlive(timeout: 10)
+            }
+            cancelledProbe.cancel()
+            _ = try? await cancelledProbe.value
+            #expect(await connection.isConnected)
+
+            await connection.disconnect()
+            #expect(!(try await connection.probeAlive(timeout: 2)))
+        }
+
+        @Test(.timeLimit(.minutes(1))) func handshakeTimeoutFailsOnSilentPeer() async throws {
+            var boundServer: Channel?
+            for _ in 0..<20 where boundServer == nil {
+                do {
+                    boundServer = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                        .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+                        .bind(host: "127.0.0.1", port: TestSSHD.freePort())
+                        .get()
+                } catch let error as IOError where error.errnoCode == EADDRINUSE {
+                    continue
+                }
+            }
+            let server = try #require(boundServer)
+            defer { server.close(promise: nil) }
+            let port = try #require(server.localAddress?.port)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let host = HostConfig(
+                name: "silent", hostname: "127.0.0.1", port: port, username: "u", keyTag: "k")
+            let connection = SSHConnection(
+                host: host,
+                key: .software(P256.Signing.PrivateKey()),
+                knownHosts: KnownHostsStore(fileURL: file),
+                handshakeTimeout: 0.3
+            )
+            await #expect(throws: DeadlineExceeded.self) {
+                try await connection.connect()
+            }
         }
 
         private final class ChannelLog: @unchecked Sendable {

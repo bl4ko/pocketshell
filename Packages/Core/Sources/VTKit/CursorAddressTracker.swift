@@ -23,8 +23,37 @@ public struct CursorAddressTracker: Sendable {
     }
 
     public mutating func scan(_ bytes: UnsafeRawBufferPointer) {
-        for byte in bytes {
-            step(byte)
+        let count = bytes.count
+        guard count > 0, let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+        var i = 0
+        while i < count {
+            if state == .ground {
+                let byte = base[i]
+                if byte == 0x1b {
+                    state = .escape
+                    i += 1
+                    continue
+                }
+                if byte == 0x18 || byte == 0x1a {
+                    i += 1
+                    continue
+                }
+                if byte >= 0x20 || (byte >= 0x08 && byte <= 0x0d) {
+                    addressed = false
+                }
+                i += 1
+                while i < count {
+                    let next = base[i]
+                    if next == 0x1b || next == 0x18 || next == 0x1a { break }
+                    if addressed && (next >= 0x20 || (next >= 0x08 && next <= 0x0d)) {
+                        addressed = false
+                    }
+                    i += 1
+                }
+                continue
+            }
+            step(base[i])
+            i += 1
         }
     }
 
@@ -102,12 +131,21 @@ public struct CursorAddressTracker: Sendable {
 
     private mutating func dispatch(_ final: UInt8) {
         if privateMarker {
-            let modes = params.split(separator: 0x3b).map(Array.init)
-            if !intermediate, final == 0x6c, modes.contains([0x32, 0x35]) {
-                sawHide = true
-            }
-            if !intermediate, final == 0x6c, modes.contains([0x32, 0x30, 0x32, 0x36]) {
-                sawSyncEnd = true
+            guard !intermediate, final == 0x6c else { return }
+            var start = 0
+            let count = params.count
+            while start <= count {
+                var end = start
+                while end < count, params[end] != 0x3b { end += 1 }
+                let len = end - start
+                if len == 2, params[start] == 0x32, params[start + 1] == 0x35 {
+                    sawHide = true
+                } else if len == 4, params[start] == 0x32, params[start + 1] == 0x30,
+                    params[start + 2] == 0x32, params[start + 3] == 0x36
+                {
+                    sawSyncEnd = true
+                }
+                start = end + 1
             }
             return
         }

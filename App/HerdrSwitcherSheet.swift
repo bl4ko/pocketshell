@@ -160,17 +160,19 @@ struct HerdrSwitcherSheet: View {
                     createMenu
                 }
             }
-            .refreshable { _ = await controller.currentHerdrSnapshot() }
+            .refreshable { _ = await controller.currentHerdrSnapshot(force: true) }
+            .onAppear { state.switcherOpen = true }
+            .onDisappear { state.switcherOpen = false }
             .task {
                 while !Task.isCancelled {
                     _ = await controller.currentHerdrSnapshot()
-                    try? await Task.sleep(for: .seconds(2))
+                    try? await Task.sleep(for: .seconds(4))
                 }
             }
             .task {
                 while !Task.isCancelled {
                     await controller.refreshHerdrOthers(local: localServer)
-                    try? await Task.sleep(for: .seconds(3))
+                    try? await Task.sleep(for: .seconds(8))
                 }
             }
             .sheet(item: $creating) { request in

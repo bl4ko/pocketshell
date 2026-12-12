@@ -48,8 +48,10 @@ struct HostTabsScreen: View {
     @State private var unseenFinished: Set<UUID> = []
     @State private var lastTabStatus: [UUID: AgentStatus] = [:]
     @State private var tabQuickReplies: [UUID: [Int]] = [:]
+    @State private var tabAgentRunning: [UUID: Bool] = [:]
     @State private var tabTracker = AgentActivityTracker()
     @State private var tabResolver = TabStatusResolver()
+    @StateObject private var connectionPool = HostConnectionPoolHolder()
     @State private var showSnippets = false
     @State private var showTmuxJump = false
     @State private var showHerdrSwitcher = false
@@ -292,13 +294,16 @@ struct HostTabsScreen: View {
         .onDisappear {
             voiceBrain.end(reason: "left host screen")
             monitor.visibleWindowKey = nil
-            for tab in tabs {
-                Task {
+            let pool = connectionPool
+            let closingTabs = tabs
+            Task {
+                for tab in closingTabs {
                     if tab.controller.herdr.focusMode {
                         await tab.controller.setHerdrFocusMode(false)
                     }
                     await tab.controller.stop()
                 }
+                await pool.disconnectAll()
             }
             if !herdrOnly {
                 Task { await monitor.syncWorkspaceNow(for: host) }
@@ -315,15 +320,15 @@ struct HostTabsScreen: View {
             var tick = 0
             while !Task.isCancelled {
                 if tick % 3 == 0 {
-                    await pollTabs()
+                    await pollTabs(refreshMetadata: tick % 6 == 0)
                 } else {
                     await pollSelectedTab()
                 }
-                if !herdrOnly, tick % 9 == 0 {
+                if !herdrOnly, !monitor.enabled, tick % 30 == 0 {
                     await monitor.syncWorkspaceNow(for: host)
                 }
                 tick += 1
-                try? await Task.sleep(for: .seconds(1.7))
+                try? await Task.sleep(for: .seconds(2))
             }
         }
         .paperScreen()
@@ -772,7 +777,8 @@ struct HostTabsScreen: View {
             host: currentHost,
             key: (try? store.key(for: currentHost)) ?? .software(.init()),
             knownHosts: store.knownHosts,
-            hops: store.hops(for: currentHost)
+            hops: store.hops(for: currentHost),
+            pool: connectionPool
         )
         controller.bridge.skipPermissions = { [weak controller] in
             if let tab = tabs.first(where: { $0.controller === controller }) { requestSkipPermissions(tab.id) }
@@ -909,6 +915,8 @@ struct HostTabsScreen: View {
         tabs.removeAll { $0.id == id }
         tabStatuses[id] = nil
         lastTabStatus[id] = nil
+        tabQuickReplies[id] = nil
+        tabAgentRunning[id] = nil
         unseenFinished.remove(id)
         tabResolver.forget(key: id.uuidString)
         if selectedTab == id {
@@ -1006,12 +1014,17 @@ struct HostTabsScreen: View {
             Task { await tab.controller.stop() }
             tabStatuses[tab.id] = nil
             lastTabStatus[tab.id] = nil
+            tabQuickReplies[tab.id] = nil
+            tabAgentRunning[tab.id] = nil
             unseenFinished.remove(tab.id)
             tabResolver.forget(key: tab.id.uuidString)
         }
         tabs = reconciled
         if !tabs.contains(where: { $0.id == selectedTab }) {
             selectedTab = tabs.first?.id
+        }
+        for tab in tabs {
+            tab.controller.bridge.setLive(tab.id == selectedTab)
         }
     }
 
@@ -1029,11 +1042,44 @@ struct HostTabsScreen: View {
         return target == nil && tab.controller.herdrTarget == nil && tab.number == number
     }
 
-    private func pollTabs() async {
+    private func refreshTmuxMetadata() async {
+        let targets: [(id: String, target: String)] = tabs.compactMap { tab in
+            guard tab.controller.phase == .attached, let clone = tab.controller.tmuxCloneTarget else { return nil }
+            return (tab.id.uuidString, clone)
+        }
+        guard !targets.isEmpty,
+            let runner = tabs.first(where: { $0.controller.phase == .attached })?.controller,
+            let output = await runner.run(Tmux.batchPaneMetadataCommand(targets: targets))
+        else { return }
+        let metadataByID = Tmux.parseBatchPaneMetadata(output)
+        for tab in tabs {
+            guard let metadata = metadataByID[tab.id.uuidString] else { continue }
+            tab.controller.applyTmuxPaneMetadata(metadata)
+            let running = !Tmux.isInteractiveShell(metadata.command)
+            if tabAgentRunning[tab.id] != running { tabAgentRunning[tab.id] = running }
+            if let currentIndex = tabs.firstIndex(where: { $0.id == tab.id }),
+                !Tmux.isPlaceholderWindowName(metadata.windowName)
+            {
+                let nextName = Tmux.liveWindowName(
+                    terminalTitle: tab.controller.bridge.terminalTitle,
+                    windowName: metadata.windowName,
+                    agentRunning: running
+                )
+                if tabs[currentIndex].tmuxWindowName != nextName {
+                    tabs[currentIndex].tmuxWindowName = nextName
+                }
+            }
+        }
+    }
+
+    private func pollTabs(refreshMetadata: Bool = true) async {
         let recordsBeforePoll = currentRecords
+        if refreshMetadata {
+            await refreshTmuxMetadata()
+        }
         var samples: [AgentActivityTracker.Sample] = []
         for tab in tabs {
-            guard let sample = await pollTab(tab) else { continue }
+            guard let sample = await pollTab(tab, allowHerdrNetwork: true) else { continue }
             samples.append(sample)
         }
         let transitions = tabTracker.update(samples)
@@ -1062,26 +1108,30 @@ struct HostTabsScreen: View {
 
     private func pollSelectedTab() async {
         guard let tab = tabs.first(where: { $0.id == selectedTab }) else { return }
-        _ = await pollTab(tab)
+        _ = await pollTab(tab, allowHerdrNetwork: false)
     }
 
-    private func pollTab(_ tab: TerminalTab) async -> AgentActivityTracker.Sample? {
+    private func pollTab(_ tab: TerminalTab, allowHerdrNetwork: Bool) async -> AgentActivityTracker.Sample? {
         let text: String
         let agentRunning: Bool?
         if tab.controller.isTmuxAttached {
-            guard let snapshot = await tab.controller.currentTmuxPaneSnapshot() else { return nil }
-            agentRunning = !Tmux.isInteractiveShell(snapshot.command)
+            guard tab.controller.phase == .attached else { return nil }
+            text = tab.controller.bridge.visibleText()
+            agentRunning = tabAgentRunning[tab.id]
             if let currentIndex = tabs.firstIndex(where: { $0.id == tab.id }),
-                !Tmux.isPlaceholderWindowName(snapshot.windowName)
+                let currentName = tabs[currentIndex].tmuxWindowName
             {
-                tabs[currentIndex].tmuxWindowName = Tmux.liveWindowName(
+                let nextName = Tmux.liveWindowName(
                     terminalTitle: tab.controller.bridge.terminalTitle,
-                    windowName: snapshot.windowName,
+                    windowName: currentName,
                     agentRunning: agentRunning == true
                 )
+                if tabs[currentIndex].tmuxWindowName != nextName {
+                    tabs[currentIndex].tmuxWindowName = nextName
+                }
             }
-            text = snapshot.text
         } else if tab.controller.isHerdrAttached {
+            guard allowHerdrNetwork, !tab.controller.herdr.switcherOpen else { return nil }
             guard let snapshot = await tab.controller.currentHerdrSnapshot() else { return nil }
             let status = snapshot.workspaces.first { $0.id == snapshot.focusedWorkspaceID }?.status.tabStatus
             updateTabStatus(tab, status: status)
@@ -1103,7 +1153,10 @@ struct HostTabsScreen: View {
         }
         let status = tabResolver.resolve(key: tab.id.uuidString, text: text, agentRunning: agentRunning)
         updateTabStatus(tab, status: status)
-        tabQuickReplies[tab.id] = status == .waiting ? AgentQuickReply.options(in: text) : []
+        let replies = status == .waiting ? AgentQuickReply.options(in: text) : []
+        if (tabQuickReplies[tab.id] ?? []) != replies {
+            tabQuickReplies[tab.id] = replies
+        }
         guard let status, !tab.controller.isMultiplexerAttached else { return nil }
         return .init(
             key: "tab-\(tab.id.uuidString)",
@@ -1114,8 +1167,8 @@ struct HostTabsScreen: View {
 
     private func updateTabStatus(_ tab: TerminalTab, status: AgentStatus?) {
         let previous = lastTabStatus[tab.id]
-        tabStatuses[tab.id] = status
-        if let status { lastTabStatus[tab.id] = status }
+        if tabStatuses[tab.id] != status { tabStatuses[tab.id] = status }
+        if let status, lastTabStatus[tab.id] != status { lastTabStatus[tab.id] = status }
         if tab.id == selectedTab {
             clearUnseen(tab)
             monitor.visibleWindowKey = tmuxKey(tab)
@@ -1956,8 +2009,16 @@ struct TmuxJumpSheet: View {
         }
         sessions = list
         var map: [String: [WindowDashboardItem]] = [:]
-        for session in sessions {
-            map[session.name] = await controller.dashboardItems(session: session.name)
+        await withTaskGroup(of: (String, [WindowDashboardItem]).self) { group in
+            for session in sessions {
+                let name = session.name
+                group.addTask {
+                    (name, await controller.dashboardItems(session: name))
+                }
+            }
+            for await (name, items) in group {
+                map[name] = items
+            }
         }
         windowsBySession = map
         if let expandedSessionsKey,

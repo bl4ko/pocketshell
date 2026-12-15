@@ -151,9 +151,8 @@ struct FileBrowserView: View {
                     .appendingPathComponent(downloadSessionID, isDirectory: true)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 let canonicalDir = dir.resolvingSymlinksInPath().standardizedFileURL
-                let local = canonicalDir.appendingPathComponent(entry.filename).resolvingSymlinksInPath()
-                    .standardizedFileURL
-                guard local.path.hasPrefix(canonicalDir.path + "/") else {
+                let local = canonicalDir.appendingPathComponent(entry.filename, isDirectory: false).standardizedFileURL
+                guard local.deletingLastPathComponent().path == canonicalDir.path else {
                     throw NSError(
                         domain: "pocketshell.sftp", code: 1,
                         userInfo: [NSLocalizedDescriptionKey: "Refused path outside download staging directory."])

@@ -186,6 +186,10 @@ public enum LogScrubber {
         return scrub(text, secrets: secrets)
     }
 
+    nonisolated(unsafe) private static let secretKeyPattern = try! Regex(
+        #"(?i)(?:authorization|x-api-key|api[_-]?key|token|secret(?:_[A-Za-z0-9_]+)?|passw(?:or)?d|passphrase|private[_-]?key)"#
+    )
+
     private static func scrubJSONValue(_ value: Any, secrets: [String]) -> Any {
         switch value {
         case let s as String:
@@ -196,7 +200,11 @@ public enum LogScrubber {
             var out: [String: Any] = [:]
             out.reserveCapacity(dict.count)
             for (k, v) in dict {
-                out[k] = scrubJSONValue(v, secrets: secrets)
+                if k.firstMatch(of: secretKeyPattern) != nil, v is String {
+                    out[k] = redacted
+                } else {
+                    out[k] = scrubJSONValue(v, secrets: secrets)
+                }
             }
             return out
         default:

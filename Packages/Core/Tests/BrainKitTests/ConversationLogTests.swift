@@ -290,13 +290,17 @@ private let info = ConversationSessionInfo(
 
     let encoded = AgentToolbox.json([
         "screen":
-            #"{"password": "MyDbPassword123", "Authorization": "Basic dXNlcjpwYXNz"} AWS_SECRET_ACCESS_KEY=supersecretvalue123 secret/with/slash"#
+            #"{"password": "MyDbPassword123", "Authorization": "Basic dXNlcjpwYXNz"} AWS_SECRET_ACCESS_KEY=supersecretvalue123 secret/with/slash"#,
+        "password": "short",
+        "nested": ["api_key": "abc"],
     ])
     let scrubbed = LogScrubber.scrubJSON(encoded, secrets: ["secret/with/slash"])
     #expect(!scrubbed.contains("MyDbPassword123"))
     #expect(!scrubbed.contains("dXNlcjpwYXNz"))
     #expect(!scrubbed.contains("supersecretvalue123"))
     #expect(!scrubbed.contains("secret/with/slash"))
+    #expect(!scrubbed.contains(#""short""#))
+    #expect(!scrubbed.contains(#""abc""#))
 }
 
 @Test func recallListsRecentExchangesNewestLastAndFlagsLongReads() {

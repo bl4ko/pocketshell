@@ -206,4 +206,95 @@ public struct ConfigExport: Codable, Equatable, Sendable {
         }
         return result
     }
+
+    public func importSummary(existingHosts: [HostConfig], voiceBaseURLKey: String) -> ConfigImportSummary {
+        let existingIDs = Set(existingHosts.map(\.id))
+        let newHosts = hosts.filter { !existingIDs.contains($0.id) }
+        let overwrittenHosts = hosts.filter { existingIDs.contains($0.id) }
+        let hostsWithOnConnect = hosts.filter {
+            !($0.onConnectCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        }
+        let voiceBaseURL = voice?.fields[voiceBaseURLKey]?.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasVoiceSettings = voice?.fields.values.contains(where: { !$0.value.isEmpty }) ?? false
+        return ConfigImportSummary(
+            newHosts: newHosts,
+            overwrittenHosts: overwrittenHosts,
+            hostsWithOnConnect: hostsWithOnConnect,
+            vncHostCount: vncHosts.count,
+            snippetCount: snippets.count,
+            toolbarKeyCount: toolbarKeys.count,
+            knownHostsCount: knownHosts.count,
+            voiceBaseURL: voiceBaseURL?.isEmpty == false ? voiceBaseURL : nil,
+            hasVoiceSettings: hasVoiceSettings
+        )
+    }
+
+    public func sanitized(existingHosts: [HostConfig], options: ConfigImportOptions) -> ConfigExport {
+        let existingIDs = Set(existingHosts.map(\.id))
+        let filteredHosts: [HostConfig]
+        if options.includeHosts {
+            filteredHosts = hosts.compactMap { host in
+                if !options.allowHostOverwrites, existingIDs.contains(host.id) { return nil }
+                var copy = host
+                if !options.allowOnConnectCommands { copy.onConnectCommand = nil }
+                return copy
+            }
+        } else {
+            filteredHosts = []
+        }
+        return ConfigExport(
+            hosts: filteredHosts,
+            vncHosts: options.includeVNCHosts ? vncHosts : [],
+            snippets: options.includeSnippets ? snippets : [],
+            toolbarKeys: options.includeToolbarKeys ? toolbarKeys : [],
+            knownHosts: options.includeKnownHosts ? knownHosts : [:],
+            workspace: nil,
+            voice: options.includeVoice ? voice : nil
+        )
+    }
+}
+
+public struct ConfigImportOptions: Equatable, Sendable {
+    public var includeHosts: Bool
+    public var allowHostOverwrites: Bool
+    public var allowOnConnectCommands: Bool
+    public var includeVNCHosts: Bool
+    public var includeSnippets: Bool
+    public var includeToolbarKeys: Bool
+    public var includeKnownHosts: Bool
+    public var includeVoice: Bool
+
+    public init(
+        includeHosts: Bool = true,
+        allowHostOverwrites: Bool = false,
+        allowOnConnectCommands: Bool = false,
+        includeVNCHosts: Bool = true,
+        includeSnippets: Bool = true,
+        includeToolbarKeys: Bool = true,
+        includeKnownHosts: Bool = false,
+        includeVoice: Bool = false
+    ) {
+        self.includeHosts = includeHosts
+        self.allowHostOverwrites = allowHostOverwrites
+        self.allowOnConnectCommands = allowOnConnectCommands
+        self.includeVNCHosts = includeVNCHosts
+        self.includeSnippets = includeSnippets
+        self.includeToolbarKeys = includeToolbarKeys
+        self.includeKnownHosts = includeKnownHosts
+        self.includeVoice = includeVoice
+    }
+
+    public static let safeDefault = ConfigImportOptions()
+}
+
+public struct ConfigImportSummary: Equatable, Sendable {
+    public let newHosts: [HostConfig]
+    public let overwrittenHosts: [HostConfig]
+    public let hostsWithOnConnect: [HostConfig]
+    public let vncHostCount: Int
+    public let snippetCount: Int
+    public let toolbarKeyCount: Int
+    public let knownHostsCount: Int
+    public let voiceBaseURL: String?
+    public let hasVoiceSettings: Bool
 }

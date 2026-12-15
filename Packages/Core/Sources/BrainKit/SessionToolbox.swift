@@ -325,10 +325,12 @@ public final class SessionToolbox {
             let enter = arguments["enter"] as? Bool ?? false
             return await withTarget(target, refresh: refresh) { session in
                 let action = SessionAction.send(target: session.id, text: text, enter: enter)
-                if session.agent != nil, let turns = self.spokenTurns, !PromptFidelity.isVerbatim(text, turns: turns) {
+                let resolved = self.resolvedTargetInfo(session)
+                if resolved.agent != nil, let turns = self.spokenTurns, !PromptFidelity.isVerbatim(text, turns: turns) {
                     return .confirm(action, question: PromptFidelity.readBack(text, agent: session.spokenName))
                 }
-                if session.isBusy || SafetyPolicy.mentionsRisk(text) {
+                let submits = enter || text.contains("\n") || text.contains("\r")
+                if submits || resolved.agent == nil || resolved.isBusy || SafetyPolicy.mentionsRisk(text) {
                     return .confirm(
                         action, question: "Should I type \(Self.quoted(text)) into the \(session.spokenName)?")
                 }
@@ -516,11 +518,13 @@ public final class SessionToolbox {
                 return .done(Self.error("There is no Herdr workspace for a new tab."))
             }
         }
+        let folder = new.directory.map { " in \(($0 as NSString).lastPathComponent)" } ?? ""
         if let agent = new.agent {
-            let folder = new.directory.map { " in \(($0 as NSString).lastPathComponent)" } ?? ""
             return .confirm(.create(new), question: "Should I start a new \(agent.displayName) session\(folder)?")
         }
-        return .done(await create(new))
+        return .confirm(
+            .create(new),
+            question: "Should I open a new \(new.kind.rawValue.replacingOccurrences(of: "_", with: " "))\(folder)?")
     }
 
     private func defaultKind() -> NewSession.Kind {
@@ -711,14 +715,70 @@ public final class SessionToolbox {
         return done()
     }
 
+    private func resolvedTargetInfo(_ session: BrainSession) -> (
+        agent: String?, status: BrainAgent.Status?, isBusy: Bool
+    ) {
+        var agent = session.agent
+        var status = session.status
+        var isBusy = session.isBusy
+        if let ep = endpoint(session) {
+            let matchedAgent: BrainAgent? =
+                switch ep {
+                case .tmux(let paneID):
+                    agents.first {
+                        if case .tmux(_, _, _, let id) = $0.location { return id == paneID }
+                        return false
+                    }
+                case .herdr(let host, let paneID):
+                    agents.first {
+                        if case .herdr(let s, let id, _, _) = $0.location { return s == host && id == paneID }
+                        return false
+                    }
+                case .local:
+                    nil
+                }
+            if let matchedAgent {
+                agent = agent ?? matchedAgent.kind.rawValue
+                status = status ?? matchedAgent.status
+                isBusy = isBusy || matchedAgent.status == .busy
+            }
+            let matchedSession: BrainSession? =
+                switch ep {
+                case .tmux(let paneID):
+                    sessions.first {
+                        if case .tmuxWindow(_, _, _, let id) = $0.place { return id == paneID }
+                        return false
+                    }
+                case .herdr(let host, let paneID):
+                    sessions.first {
+                        if case .herdrPane(let s, _, _, let id) = $0.place { return s == host && id == paneID }
+                        return false
+                    }
+                case .local:
+                    nil
+                }
+            if let matchedSession {
+                agent = agent ?? matchedSession.agent
+                status = status ?? matchedSession.status
+                isBusy = isBusy || matchedSession.isBusy
+            }
+        }
+        return (agent, status, isBusy)
+    }
+
     private func keyQuestion(_ key: SessionKey, _ session: BrainSession) async -> String? {
+        let resolved = resolvedTargetInfo(session)
         switch key {
         case .esc, .ctrlC:
-            return session.status == .busy ? "Should I interrupt the \(session.spokenName)?" : nil
+            return resolved.isBusy ? "Should I interrupt the \(session.spokenName)?" : nil
         case .ctrlD:
             return "Should I press control D in the \(session.spokenName)? It can end the shell there."
+        case .shiftTab:
+            return "Should I press shift tab in the \(session.spokenName)? It can change the mode there."
         case .enter:
-            guard let screen = await screenText(session) else { return nil }
+            guard let screen = await screenText(session) else {
+                return "Should I press enter in the \(session.spokenName)? I could not check what is on screen."
+            }
             let lastLine = screen.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             if SafetyPolicy.isApprovalPrompt(screen)
                 || (AgentStatus.classify(screen) == .waiting && SafetyPolicy.mentionsRisk(screen))
@@ -727,7 +787,7 @@ public final class SessionToolbox {
                 return "Should I press enter in the \(session.spokenName)? It approves what the screen asks."
             }
             return nil
-        case .tab, .shiftTab, .up, .down, .left, .right:
+        case .tab, .up, .down, .left, .right:
             return nil
         }
     }

@@ -11,7 +11,8 @@
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,
-                knownHosts: KnownHostsStore(fileURL: sshd.dir.appendingPathComponent("kh-\(UUID().uuidString).json"))
+                knownHosts: KnownHostsStore(fileURL: sshd.dir.appendingPathComponent("kh-\(UUID().uuidString).json")),
+                onUnknownHostKey: { _ in true }
             )
             try await connection.connect()
             let output = try await connection.exec("echo \(marker)")

@@ -55,6 +55,10 @@ struct VoiceBrainBar: View {
                         VoicePendingSendStrip(pending: pending) { send in
                             Task { await brain.resolvePendingSend(send: send) }
                         }
+                    } else if let pending = brain.pendingConfirmation {
+                        VoicePendingConfirmationStrip(pending: pending) { confirm in
+                            Task { await brain.resolvePendingConfirmation(confirm: confirm) }
+                        }
                     } else {
                         Text(VoiceBrainText.caption(brain))
                             .font(.callout)
@@ -148,6 +152,10 @@ struct VoiceBrainFullView: View {
             if let pending = brain.pendingSend {
                 VoicePendingSendCard(pending: pending) { send in
                     Task { await brain.resolvePendingSend(send: send) }
+                }
+            } else if let pending = brain.pendingConfirmation {
+                VoicePendingConfirmationCard(pending: pending) { confirm in
+                    Task { await brain.resolvePendingConfirmation(confirm: confirm) }
                 }
             }
             if let detail = brain.detail {
@@ -287,6 +295,60 @@ private struct VoicePendingSendCard: View {
         .background(PocketshellTheme.surface, in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("voice.send.full")
+    }
+}
+
+private struct VoicePendingConfirmationStrip: View {
+    let pending: PendingConfirmation
+    let onResolve: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(pending.question)
+                .font(.caption)
+                .foregroundStyle(PocketshellTheme.ink)
+                .lineLimit(1)
+                .accessibilityIdentifier("voice.confirm.question")
+            HStack(spacing: 6) {
+                VoiceChip(title: "Confirm", highlighted: true) { onResolve(true) }
+                    .accessibilityIdentifier("voice.confirm.accept")
+                VoiceChip(title: "Cancel", highlighted: false) { onResolve(false) }
+                    .accessibilityIdentifier("voice.confirm.cancel")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 34)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("voice.confirm")
+    }
+}
+
+private struct VoicePendingConfirmationCard: View {
+    let pending: PendingConfirmation
+    let onResolve: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Confirm action")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(PocketshellTheme.secondary)
+            Text(pending.question)
+                .font(.body)
+                .foregroundStyle(PocketshellTheme.ink)
+                .lineLimit(8)
+                .accessibilityIdentifier("voice.confirm.full.question")
+            HStack(spacing: 10) {
+                VoiceChip(title: "Confirm", highlighted: true) { onResolve(true) }
+                    .accessibilityIdentifier("voice.confirm.full.accept")
+                VoiceChip(title: "Cancel", highlighted: false) { onResolve(false) }
+                    .accessibilityIdentifier("voice.confirm.full.cancel")
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PocketshellTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("voice.confirm.full")
     }
 }
 

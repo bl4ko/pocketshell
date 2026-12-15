@@ -17,7 +17,9 @@ final class HostConnectionPoolHolder: ObservableObject {
     {
         if let pool { return pool }
         let created = SSHConnectionPool<SSHConnection>(maxLeasesPerConnection: 4) {
-            let connection = SSHConnection(host: host, key: key, knownHosts: knownHosts, hops: hops)
+            let connection = SSHConnection(
+                host: host, key: key, knownHosts: knownHosts, hops: hops,
+                onUnknownHostKey: { await HostKeyApprovalCoordinator.shared.requestApproval($0) })
             try await connection.connect()
             return connection
         }
@@ -634,7 +636,9 @@ final class ConnectionController: ObservableObject {
             if let pool {
                 connection = try await pool.acquire()
             } else {
-                let fresh = SSHConnection(host: host, key: key, knownHosts: knownHosts, hops: hops)
+                let fresh = SSHConnection(
+                    host: host, key: key, knownHosts: knownHosts, hops: hops,
+                    onUnknownHostKey: { await HostKeyApprovalCoordinator.shared.requestApproval($0) })
                 try await fresh.connect()
                 connection = fresh
             }
@@ -652,6 +656,13 @@ final class ConnectionController: ObservableObject {
             if case .hostKeyMismatch(let stored, let presented) = error {
                 phase = .failed(
                     "HOST KEY CHANGED\nstored: \(stored)\npresented: \(presented)\nRemove host trust only if this is expected."
+                )
+                _ = machine.handle(.userDisconnect)
+                return
+            }
+            if case .hostKeyUntrusted(let hostname, let port, let fingerprint) = error {
+                phase = .failed(
+                    "HOST KEY NOT TRUSTED\n\(hostname):\(port)\n\(fingerprint)"
                 )
                 _ = machine.handle(.userDisconnect)
                 return
@@ -698,6 +709,8 @@ final class ConnectionController: ObservableObject {
                 return "command failed (exit \(status))"
             case .hostKeyMismatch:
                 return "host key mismatch"
+            case .hostKeyUntrusted:
+                return "host key not trusted"
             }
         }
         let text = "\(error)"

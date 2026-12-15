@@ -35,7 +35,6 @@ public final class AgentToolbox {
     public private(set) var listed = false
     public var gate = ConfirmationGate()
     public var onSent: ((BrainAgent, String) -> Void)?
-    public var onReconfirmed: ((PendingConfirmation, String) -> Void)?
     public var sessions: SessionToolbox?
     public var spokenTurns: [String]? {
         didSet { sessions?.spokenTurns = spokenTurns }
@@ -210,11 +209,6 @@ public final class AgentToolbox {
     }
 
     func hold(_ action: AgentAction, question: String) async -> String {
-        if let confirmed = gate.takeReconfirmed(action) {
-            let result = await perform(action)
-            onReconfirmed?(confirmed, result)
-            return result
-        }
         gate.hold(action, question: question)
         let instruction =
             question.hasPrefix(PromptFidelity.readBackPrefix)

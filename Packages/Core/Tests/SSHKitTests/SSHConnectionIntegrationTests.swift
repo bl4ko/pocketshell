@@ -211,12 +211,17 @@
         func get() -> String? { value }
     }
 
-    private func makeConnection(_ sshd: TestSSHD, knownHostsFile: URL? = nil) -> SSHConnection {
+    private func makeConnection(
+        _ sshd: TestSSHD,
+        knownHostsFile: URL? = nil,
+        onUnknownHostKey: HostKeyApprover? = { _ in true }
+    ) -> SSHConnection {
         let file = knownHostsFile ?? sshd.dir.appendingPathComponent("kh-\(UUID().uuidString).json")
         return SSHConnection(
             host: sshd.hostConfig(),
             key: sshd.clientKeyMaterial,
-            knownHosts: KnownHostsStore(fileURL: file)
+            knownHosts: KnownHostsStore(fileURL: file),
+            onUnknownHostKey: onUnknownHostKey
         )
     }
 
@@ -252,7 +257,8 @@
             let connection = SSHConnection(
                 host: host,
                 key: sshd.clientKeyMaterial,
-                knownHosts: KnownHostsStore(fileURL: file)
+                knownHosts: KnownHostsStore(fileURL: file),
+                onUnknownHostKey: { _ in true }
             )
 
             try await connection.connect()
@@ -273,13 +279,15 @@
                 host: target.hostConfig(),
                 key: target.clientKeyMaterial,
                 knownHosts: store,
-                hops: [SSHHop(host: bastion.hostConfig(), key: bastion.clientKeyMaterial)]
+                hops: [SSHHop(host: bastion.hostConfig(), key: bastion.clientKeyMaterial)],
+                onUnknownHostKey: { _ in true }
             )
             try await connection.connect()
             let output = try await connection.exec("echo jumped")
             #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "jumped")
             await connection.disconnect()
-            #expect(try store.entries().count == 2)
+            let keys = try store.entries()
+            #expect(keys.keys.filter { $0.hasPrefix("host:") }.count == 2)
         }
 
         @Test(.timeLimit(.minutes(1))) func shellChannelEchoesInput() async throws {
@@ -311,7 +319,6 @@
 
             let store = KnownHostsStore(fileURL: file)
             let entries = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))
-            #expect(entries.count == 1)
             #expect(entries.values.first?.hasPrefix("SHA256:") == true)
 
             let second = SSHConnection(host: sshd.hostConfig(), key: sshd.clientKeyMaterial, knownHosts: store)
@@ -319,6 +326,61 @@
             let output = try await second.exec("true; echo ok")
             #expect(output.contains("ok"))
             await second.disconnect()
+        }
+
+        @Test func untrustedHostKeyFailsClosedWithoutApprover() async throws {
+            let sshd = try #require(TestSSHD.current)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let store = KnownHostsStore(fileURL: file)
+            let connection = SSHConnection(host: sshd.hostConfig(), key: sshd.clientKeyMaterial, knownHosts: store)
+            do {
+                try await connection.connect()
+                Issue.record("expected hostKeyUntrusted")
+            } catch SSHError.hostKeyUntrusted(let host, let port, let fp) {
+                #expect(host == "127.0.0.1")
+                #expect(port == sshd.port)
+                #expect(fp.hasPrefix("SHA256:"))
+            }
+            #expect(try store.entries().isEmpty)
+        }
+
+        @Test func rejectedApproverFailsAndDoesNotPersistHostKey() async throws {
+            let sshd = try #require(TestSSHD.current)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let store = KnownHostsStore(fileURL: file)
+            let connection = SSHConnection(
+                host: sshd.hostConfig(), key: sshd.clientKeyMaterial, knownHosts: store,
+                onUnknownHostKey: { _ in false })
+            do {
+                try await connection.connect()
+                Issue.record("expected hostKeyUntrusted")
+            } catch SSHError.hostKeyUntrusted {}
+            #expect(try store.entries().isEmpty)
+        }
+
+        @Test func alternateHostnameFallbackEnforcesPrimaryHostPin() async throws {
+            let sshd = try #require(TestSSHD.current)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kh-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let store = KnownHostsStore(fileURL: file)
+            var host = sshd.hostConfig()
+            host.hostname = "127.0.0.2"
+            host.alternateHostnames = ["127.0.0.1"]
+            try store.trust(
+                hostID: host.id, host: "127.0.0.2", port: sshd.port,
+                publicKeyLine: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKq7fXeQdOTBjLKk9Yyoo3XU4dWnCT6r7cM+RJ9dLbAe")
+            let connection = SSHConnection(
+                host: host, key: sshd.clientKeyMaterial, knownHosts: store,
+                onUnknownHostKey: { _ in true })
+            do {
+                try await connection.connect()
+                Issue.record("expected hostKeyMismatch on alternate hostname")
+            } catch SSHError.hostKeyMismatch {}
         }
 
         @Test func mismatchedHostKeyFailsConnection() async throws {
@@ -345,7 +407,8 @@
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: .software(P256.Signing.PrivateKey()),
-                knownHosts: KnownHostsStore(fileURL: file)
+                knownHosts: KnownHostsStore(fileURL: file),
+                onUnknownHostKey: { _ in true }
             )
             let box = OutcomeBox()
             Task {
@@ -393,7 +456,8 @@
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,
                 knownHosts: KnownHostsStore(fileURL: file),
-                maxConcurrentExecs: 2
+                maxConcurrentExecs: 2,
+                onUnknownHostKey: { _ in true }
             )
             try await connection.connect()
             let channel = try #require(await connection.activeChannel)
@@ -657,7 +721,8 @@
             let connection = SSHConnection(
                 host: host,
                 key: .software(P256.Signing.PrivateKey()),
-                knownHosts: KnownHostsStore(fileURL: file)
+                knownHosts: KnownHostsStore(fileURL: file),
+                onUnknownHostKey: { _ in true }
             )
             let outcome = await withTaskGroup(of: String.self) { group in
                 group.addTask {
@@ -729,7 +794,8 @@
             let connection = SSHConnection(
                 host: host,
                 key: .software(P256.Signing.PrivateKey()),
-                knownHosts: KnownHostsStore(fileURL: file)
+                knownHosts: KnownHostsStore(fileURL: file),
+                onUnknownHostKey: { _ in true }
             )
             let ran = OutcomeBox()
             let clock = ContinuousClock()

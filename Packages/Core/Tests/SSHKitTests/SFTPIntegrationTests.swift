@@ -19,7 +19,8 @@
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,
-                knownHosts: KnownHostsStore(fileURL: file)
+                knownHosts: KnownHostsStore(fileURL: file),
+                onUnknownHostKey: { _ in true }
             )
             try await connection.connect()
             let sftp = try await connection.openSFTP()
@@ -46,7 +47,8 @@
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,
-                knownHosts: KnownHostsStore(fileURL: file)
+                knownHosts: KnownHostsStore(fileURL: file),
+                onUnknownHostKey: { _ in true }
             )
             try await connection.connect()
             let sftp = try await connection.openSFTP()
@@ -79,7 +81,8 @@
             let connection = SSHConnection(
                 host: sshd.hostConfig(),
                 key: sshd.clientKeyMaterial,
-                knownHosts: KnownHostsStore(fileURL: knownHosts)
+                knownHosts: KnownHostsStore(fileURL: knownHosts),
+                onUnknownHostKey: { _ in true }
             )
             try await connection.connect()
             let sftp = try await connection.openSFTP()

@@ -10,9 +10,33 @@ public enum SSHError: Error, Equatable, Sendable {
     case notConnected
     case connectionClosed
     case hostKeyMismatch(stored: String, presented: String)
+    case hostKeyUntrusted(host: String, port: Int, fingerprint: String)
     case authenticationFailed
     case commandFailed(exitStatus: Int)
 }
+
+public struct HostKeyChallenge: Equatable, Sendable, Identifiable {
+    public var id: String { "\(hostID.uuidString):\(hostname):\(port):\(fingerprint)" }
+    public let hostID: UUID
+    public let hostName: String
+    public let hostname: String
+    public let port: Int
+    public let fingerprint: String
+    public let keyType: String
+
+    public init(
+        hostID: UUID, hostName: String, hostname: String, port: Int, fingerprint: String, keyType: String
+    ) {
+        self.hostID = hostID
+        self.hostName = hostName
+        self.hostname = hostname
+        self.port = port
+        self.fingerprint = fingerprint
+        self.keyType = keyType
+    }
+}
+
+public typealias HostKeyApprover = @Sendable (HostKeyChallenge) async -> Bool
 
 public struct ShellStream: Sendable {
     public let output: AsyncStream<Data>
@@ -37,6 +61,7 @@ public actor SSHConnection {
     private let knownHosts: KnownHostsStore
     private let hops: [SSHHop]
     private let handshakeTimeout: Double
+    private let onUnknownHostKey: HostKeyApprover?
     private let execLimiter: ExecLimiter
     private var channel: Channel?
     private var hopChannels: [Channel] = []
@@ -48,13 +73,15 @@ public actor SSHConnection {
         knownHosts: KnownHostsStore,
         hops: [SSHHop] = [],
         handshakeTimeout: Double = 15,
-        maxConcurrentExecs: Int = 4
+        maxConcurrentExecs: Int = 4,
+        onUnknownHostKey: HostKeyApprover? = nil
     ) {
         self.host = host
         self.key = key
         self.knownHosts = knownHosts
         self.hops = hops
         self.handshakeTimeout = handshakeTimeout
+        self.onUnknownHostKey = onUnknownHostKey
         self.execLimiter = ExecLimiter(limit: max(1, maxConcurrentExecs))
     }
 
@@ -117,7 +144,7 @@ public actor SSHConnection {
                 PreferredHostnameCache.shared.record(hostname, for: host.id)
                 return channel
             } catch let error as SSHError {
-                if error == .authenticationFailed || isHostKeyMismatch(error) { throw error }
+                if error == .authenticationFailed || isHostKeyFailure(error) { throw error }
                 lastError = error
             } catch {
                 lastError = error
@@ -128,7 +155,14 @@ public actor SSHConnection {
 
     private func dialOnce(host: HostConfig, key: DeviceKeyMaterial) async throws -> Channel {
         let userAuth = KeyAuthDelegate(username: host.username, key: key)
-        let serverAuth = TOFUServerAuthDelegate(host: host.hostname, port: host.port, store: knownHosts)
+        let approvalGate = ApprovalPause()
+        let serverAuth = TOFUServerAuthDelegate(
+            hostConfig: host,
+            hostname: host.hostname,
+            store: knownHosts,
+            onUnknownHostKey: onUnknownHostKey,
+            onApprovalStart: { approvalGate.markPaused() }
+        )
         let handshake = HandshakeWaiter()
 
         let bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
@@ -149,9 +183,7 @@ public actor SSHConnection {
 
         let channel = try await bootstrap.connect(host: host.hostname, port: host.port).get()
         do {
-            try await withDeadline(seconds: handshakeTimeout) {
-                try await handshake.waitForAuth()
-            }
+            try await waitForHandshake(handshake, approvalGate: approvalGate)
         } catch {
             try? await channel.close()
             throw error
@@ -170,7 +202,7 @@ public actor SSHConnection {
                 PreferredHostnameCache.shared.record(hostname, for: host.id)
                 return channel
             } catch let error as SSHError {
-                if error == .authenticationFailed || isHostKeyMismatch(error) { throw error }
+                if error == .authenticationFailed || isHostKeyFailure(error) { throw error }
                 lastError = error
             } catch {
                 lastError = error
@@ -182,7 +214,14 @@ public actor SSHConnection {
     private func jumpOnce(through parent: Channel, to host: HostConfig, key: DeviceKeyMaterial) async throws -> Channel
     {
         let userAuth = KeyAuthDelegate(username: host.username, key: key)
-        let serverAuth = TOFUServerAuthDelegate(host: host.hostname, port: host.port, store: knownHosts)
+        let approvalGate = ApprovalPause()
+        let serverAuth = TOFUServerAuthDelegate(
+            hostConfig: host,
+            hostname: host.hostname,
+            store: knownHosts,
+            onUnknownHostKey: onUnknownHostKey,
+            onApprovalStart: { approvalGate.markPaused() }
+        )
         let handshake = HandshakeWaiter()
         let originator = try SocketAddress(ipAddress: "127.0.0.1", port: 0)
         let channelType = SSHChannelType.directTCPIP(
@@ -220,9 +259,7 @@ public actor SSHConnection {
 
         let child = try await promise.futureResult.get()
         do {
-            try await withDeadline(seconds: handshakeTimeout) {
-                try await handshake.waitForAuth()
-            }
+            try await waitForHandshake(handshake, approvalGate: approvalGate)
         } catch {
             try? await child.close()
             throw error
@@ -230,9 +267,26 @@ public actor SSHConnection {
         return child
     }
 
-    private func isHostKeyMismatch(_ error: SSHError) -> Bool {
-        if case .hostKeyMismatch = error { return true }
-        return false
+    private func waitForHandshake(_ handshake: HandshakeWaiter, approvalGate: ApprovalPause) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await handshake.waitForAuth() }
+            group.addTask {
+                try await Task.sleep(for: .seconds(self.handshakeTimeout))
+                if approvalGate.isPaused {
+                    try await Task.sleep(for: .seconds(300))
+                }
+                throw DeadlineExceeded(seconds: self.handshakeTimeout)
+            }
+            defer { group.cancelAll() }
+            try await group.next()
+        }
+    }
+
+    private func isHostKeyFailure(_ error: SSHError) -> Bool {
+        switch error {
+        case .hostKeyMismatch, .hostKeyUntrusted: true
+        default: false
+        }
     }
 
     private func closeHops() async {
@@ -415,22 +469,50 @@ final class SSHChannelDataCodec: ChannelDuplexHandler, @unchecked Sendable {
     }
 }
 
-final class TOFUServerAuthDelegate: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
-    private let host: String
-    private let port: Int
-    private let store: KnownHostsStore
+private final class ApprovalPause: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paused = false
 
-    init(host: String, port: Int, store: KnownHostsStore) {
-        self.host = host
-        self.port = port
+    func markPaused() {
+        lock.lock()
+        paused = true
+        lock.unlock()
+    }
+
+    var isPaused: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return paused
+    }
+}
+
+final class TOFUServerAuthDelegate: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
+    private let hostConfig: HostConfig
+    private let hostname: String
+    private let store: KnownHostsStore
+    private let onUnknownHostKey: HostKeyApprover?
+    private let onApprovalStart: @Sendable () -> Void
+
+    init(
+        hostConfig: HostConfig,
+        hostname: String,
+        store: KnownHostsStore,
+        onUnknownHostKey: HostKeyApprover?,
+        onApprovalStart: @escaping @Sendable () -> Void = {}
+    ) {
+        self.hostConfig = hostConfig
+        self.hostname = hostname
         self.store = store
+        self.onUnknownHostKey = onUnknownHostKey
+        self.onApprovalStart = onApprovalStart
     }
 
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
         let line = String(openSSHPublicKey: hostKey)
         let verdict: KnownHostsStore.Verdict
         do {
-            verdict = try store.check(host: host, port: port, publicKeyLine: line)
+            verdict = try store.check(
+                hostID: hostConfig.id, hostnames: hostConfig.hostnames, port: hostConfig.port, publicKeyLine: line)
         } catch {
             validationCompletePromise.fail(error)
             return
@@ -439,11 +521,35 @@ final class TOFUServerAuthDelegate: NIOSSHClientServerAuthenticationDelegate, @u
         case .match:
             validationCompletePromise.succeed(())
         case .firstUse:
-            do {
-                try store.trust(host: host, port: port, publicKeyLine: line)
-                validationCompletePromise.succeed(())
-            } catch {
-                validationCompletePromise.fail(error)
+            let fingerprint = KnownHostsStore.fingerprint(publicKeyLine: line)
+            guard let approver = onUnknownHostKey else {
+                validationCompletePromise.fail(
+                    SSHError.hostKeyUntrusted(host: hostname, port: hostConfig.port, fingerprint: fingerprint))
+                return
+            }
+            let keyType = String(line.split(separator: " ").first ?? "")
+            let challenge = HostKeyChallenge(
+                hostID: hostConfig.id,
+                hostName: hostConfig.name,
+                hostname: hostname,
+                port: hostConfig.port,
+                fingerprint: fingerprint,
+                keyType: keyType
+            )
+            onApprovalStart()
+            Task {
+                let approved = await approver(challenge)
+                guard approved else {
+                    validationCompletePromise.fail(
+                        SSHError.hostKeyUntrusted(host: hostname, port: hostConfig.port, fingerprint: fingerprint))
+                    return
+                }
+                do {
+                    try store.trust(hostID: hostConfig.id, host: hostname, port: hostConfig.port, publicKeyLine: line)
+                    validationCompletePromise.succeed(())
+                } catch {
+                    validationCompletePromise.fail(error)
+                }
             }
         case .mismatch(let stored, let presented):
             validationCompletePromise.fail(SSHError.hostKeyMismatch(stored: stored, presented: presented))

@@ -97,6 +97,16 @@ final class VoiceSync: ObservableObject {
         onKeysEdit()
     }
 
+    func clearLocalKey(account: String) {
+        vault.delete(account)
+        keysRevision += 1
+    }
+
+    static func origin(of urlString: String?) -> String? {
+        guard let urlString, !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return PushRelayProvision.origin(of: urlString)
+    }
+
     @discardableResult
     func receive(keys remote: SyncedFields?) -> Bool {
         let remote = remote ?? SyncedFields()

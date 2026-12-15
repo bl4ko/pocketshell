@@ -98,10 +98,11 @@ final class ConnectionController: ObservableObject {
     private var writeSuccesses = 0
     private var writeFailures = 0
     private var lastWriteAt: Date?
+    private let setupError: String?
 
     init(
         host: HostConfig, key: DeviceKeyMaterial, knownHosts: KnownHostsStore, hops: [SSHHop] = [],
-        defaults: UserDefaults = .standard, pool: HostConnectionPoolHolder? = nil
+        defaults: UserDefaults = .standard, pool: HostConnectionPoolHolder? = nil, setupError: String? = nil
     ) {
         self.host = host
         self.key = key
@@ -109,6 +110,7 @@ final class ConnectionController: ObservableObject {
         self.hops = hops
         self.defaults = defaults
         self.poolHolder = pool
+        self.setupError = setupError
         herdr = HerdrState(hostID: host.id)
         composerDraft = defaults.string(forKey: Self.draftKey(host)) ?? ""
         composerReplacesBox = defaults.bool(forKey: Self.draftKey(host) + ".replacesBox")
@@ -116,6 +118,10 @@ final class ConnectionController: ObservableObject {
     }
 
     func start() async {
+        if let setupError {
+            phase = .failed(setupError)
+            return
+        }
         stopped = false
         _ = machine.handle(.userConnect)
         startPathMonitor()
@@ -427,7 +433,7 @@ final class ConnectionController: ObservableObject {
         return true
     }
 
-    func agentProbe() async -> String? {
+    func agentProbe(expectedHerdrPaneID: String? = nil) async -> String? {
         guard let connection else { return nil }
         let root: String?
         switch pendingShell {
@@ -439,6 +445,7 @@ final class ConnectionController: ObservableObject {
                 let output = try? await connection.exec(Herdr.snapshotCommand(session: session)),
                 let pane = Herdr.parseFocusedPaneID(output)
             else { return nil }
+            if let expectedHerdrPaneID, pane != expectedHerdrPaneID { return nil }
             root = Herdr.paneShellPIDCommand(session: session, paneID: pane)
         case .plain, nil:
             root = nil
@@ -446,12 +453,14 @@ final class ConnectionController: ObservableObject {
         return try? await connection.exec(AgentPermissionSwitch.probeCommand(rootCommand: root))
     }
 
-    func skipAgentPermissions(_ plan: AgentPermissionSwitch.Plan) async -> AgentPermissionSwitch.Outcome {
+    func skipAgentPermissions(
+        _ plan: AgentPermissionSwitch.Plan, expectedHerdrPaneID: String? = nil
+    ) async -> AgentPermissionSwitch.Outcome {
         let bridge = bridge
         return await AgentPermissionSwitch.run(
             plan,
             io: .init(
-                probe: { [weak self] in await self?.agentProbe() },
+                probe: { [weak self] in await self?.agentProbe(expectedHerdrPaneID: expectedHerdrPaneID) },
                 send: { bridge.sendToHost?(Data($0.utf8)) },
                 screen: { bridge.visibleText() },
                 sleep: { try? await Task.sleep(for: $0) }

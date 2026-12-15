@@ -71,12 +71,13 @@ public final class ConversationLogMirror {
         let safe = CharacterSet(charactersIn: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-")
         guard !day.isEmpty, !id.isEmpty, (day + id).unicodeScalars.allSatisfy(safe.contains) else { return nil }
         let script = """
+            umask 077
             r="\(root)"; case "$r" in /*) ;; *) exit 0;; esac
             d="$r/\(day)"; f="$d/\(id).jsonl"
-            mkdir -p "$d" || exit 0
+            mkdir -p "$d" && chmod 700 "$r" "$d" || exit 0
             s=0; [ -f "$f" ] && s=$(wc -c < "$f"); s=$((s+0))
             if [ "$s" -eq \(offset) ]; then
-              printf '%s' '\(data.base64EncodedString())' | base64 -d >> "$f" && s=$(wc -c < "$f") && s=$((s+0))
+              printf '%s' '\(data.base64EncodedString())' | base64 -d >> "$f" && chmod 600 "$f" && s=$(wc -c < "$f") && s=$((s+0))
             fi
             echo "\(marker) $s"
             """

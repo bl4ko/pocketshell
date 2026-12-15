@@ -153,16 +153,25 @@
             bridge.processOutgoing(Data("\u{02}\(gesture.direction == .left ? "n" : "p")".utf8))
         }
 
+        static func allowedLinkURL(from raw: String) -> URL? {
+            guard let url = URL(string: raw),
+                let scheme = url.scheme?.lowercased(),
+                scheme == "http" || scheme == "https",
+                let host = url.host, !host.isEmpty
+            else { return nil }
+            return url
+        }
+
         func link(at location: CGPoint) -> URL? {
             guard let view else { return nil }
             let (row, col) = view.cell(at: location)
             if let target = view.terminal.hyperlink(at: VTPoint(col: col, row: row), tag: .viewport) {
-                return URL(string: target)
+                return Self.allowedLinkURL(from: target)
             }
             let lines = view.terminal.lines(tag: .viewport, trimRight: false)
             let offset = view.terminal.lineCells(row: row, tag: .viewport).lastIndex { $0.col <= col } ?? col
             return TerminalURL.find(lines: lines, wrapped: view.wrappedRows(), row: row, column: offset)
-                .flatMap(URL.init(string:))
+                .flatMap(Self.allowedLinkURL(from:))
         }
 
         func openLink(at location: CGPoint) -> Bool {
@@ -174,7 +183,11 @@
         private func presentLinkMenu(for url: URL, at point: CGPoint) {
             guard let view, let controller = view.window?.rootViewController else { return }
             let sheet = UIAlertController(title: url.absoluteString, message: nil, preferredStyle: .actionSheet)
-            sheet.addAction(UIAlertAction(title: "Open Link", style: .default) { _ in UIApplication.shared.open(url) })
+            sheet.addAction(
+                UIAlertAction(title: "Open Link", style: .default) { _ in
+                    guard Self.allowedLinkURL(from: url.absoluteString) != nil else { return }
+                    UIApplication.shared.open(url)
+                })
             sheet.addAction(
                 UIAlertAction(title: "Copy Link", style: .default) { _ in
                     UIPasteboard.general.string = url.absoluteString

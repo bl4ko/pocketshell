@@ -49,13 +49,28 @@ public struct HostConfig: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+public enum JumpChainError: Error, Equatable, LocalizedError {
+    case missingBastion(UUID)
+    case cyclicProxyJump(UUID)
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingBastion: "ProxyJump bastion host is missing."
+        case .cyclicProxyJump: "ProxyJump configuration contains a cycle."
+        }
+    }
+}
+
 extension HostConfig {
-    public static func jumpChain(to host: HostConfig, in hosts: [HostConfig]) -> [HostConfig] {
+    public static func jumpChain(to host: HostConfig, in hosts: [HostConfig]) throws -> [HostConfig] {
         var chain: [HostConfig] = []
         var visited: Set<UUID> = [host.id]
         var current = host
-        while let next = current.proxyJump, !visited.contains(next) {
-            guard let bastion = hosts.first(where: { $0.id == next }) else { break }
+        while let next = current.proxyJump {
+            if visited.contains(next) { throw JumpChainError.cyclicProxyJump(next) }
+            guard let bastion = hosts.first(where: { $0.id == next }) else {
+                throw JumpChainError.missingBastion(next)
+            }
             visited.insert(next)
             chain.append(bastion)
             current = bastion

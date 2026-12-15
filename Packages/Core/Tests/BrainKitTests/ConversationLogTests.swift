@@ -280,10 +280,27 @@ private let info = ConversationSessionInfo(
         root: ConversationLogMirror.homeRoot, day: "2026-11-15", id: "20261115-101500-ab12cd34", offset: 10,
         data: Data("{}\n".utf8))
     #expect(command?.hasPrefix("sh -c ") == true)
+    #expect(command?.contains("umask 077") == true)
+    #expect(command?.contains("chmod 700") == true)
+    #expect(command?.contains("chmod 600") == true)
     #expect(command?.contains("e30K") == true)
     #expect(ConversationLogMirror.size(from: "motd\npsh-voice-log 42\n") == 42)
     #expect(ConversationLogMirror.size(from: "nothing") == nil)
     #expect(ConversationLogMirror.size(from: nil) == nil)
+
+    let encoded = AgentToolbox.json([
+        "screen":
+            #"{"password": "MyDbPassword123", "Authorization": "Basic dXNlcjpwYXNz"} AWS_SECRET_ACCESS_KEY=supersecretvalue123 secret/with/slash"#,
+        "password": "short",
+        "nested": ["api_key": "abc"],
+    ])
+    let scrubbed = LogScrubber.scrubJSON(encoded, secrets: ["secret/with/slash"])
+    #expect(!scrubbed.contains("MyDbPassword123"))
+    #expect(!scrubbed.contains("dXNlcjpwYXNz"))
+    #expect(!scrubbed.contains("supersecretvalue123"))
+    #expect(!scrubbed.contains("secret/with/slash"))
+    #expect(!scrubbed.contains(#""short""#))
+    #expect(!scrubbed.contains(#""abc""#))
 }
 
 @Test func recallListsRecentExchangesNewestLastAndFlagsLongReads() {

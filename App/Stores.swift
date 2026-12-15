@@ -174,10 +174,19 @@ final class AppStore: ObservableObject {
         return key
     }
 
-    func hops(for host: HostConfig) -> [SSHHop] {
-        HostConfig.jumpChain(to: host, in: hosts).compactMap { bastion in
-            guard let key = try? key(for: bastion) else { return nil }
-            return SSHHop(host: bastion, key: key)
+    enum KeyResolutionError: LocalizedError {
+        case missingImportedKey(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .missingImportedKey: "The SSH key configured for this host is not installed on this device."
+            }
+        }
+    }
+
+    func hops(for host: HostConfig) throws -> [SSHHop] {
+        try HostConfig.jumpChain(to: host, in: hosts).map { bastion in
+            SSHHop(host: bastion, key: try key(for: bastion))
         }
     }
 
@@ -186,7 +195,7 @@ final class AppStore: ObservableObject {
         if let imported = try keyStore.load(tag: host.keyTag) {
             return imported
         }
-        return try deviceKey()
+        throw KeyResolutionError.missingImportedKey(host.keyTag)
     }
 
     func importKey(name: String, privateKeyText: String, passphrase: String? = nil) throws -> ImportedKey {

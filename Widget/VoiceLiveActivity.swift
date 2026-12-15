@@ -16,10 +16,12 @@
                             .font(.title2)
                             .frame(width: 32)
                         VoiceHeadline(host: context.attributes.hostName, status: context.state.status)
+                            .privacySensitive()
                         Spacer(minLength: 8)
                         VoiceActivityButtons(muted: context.state.muted)
                     }
                     VoiceCaption(text: context.state.caption)
+                        .privacySensitive()
                 }
                 .padding(16)
                 .activityBackgroundTint(Color.black.opacity(0.75))
@@ -33,12 +35,14 @@
                     }
                     DynamicIslandExpandedRegion(.center) {
                         VoiceHeadline(host: context.attributes.hostName, status: context.state.status)
+                            .privacySensitive()
                     }
                     DynamicIslandExpandedRegion(.trailing) {
                         VoiceActivityButtons(muted: context.state.muted)
                     }
                     DynamicIslandExpandedRegion(.bottom) {
                         VoiceCaption(text: context.state.caption)
+                            .privacySensitive()
                     }
                 } compactLeading: {
                     VoiceGlyph(status: context.state.status)

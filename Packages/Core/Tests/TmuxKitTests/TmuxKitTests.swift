@@ -223,11 +223,12 @@ import Models
 
 @Test func cleanupClonesCommandSkipsAttachedAndUngroupedSessions() {
     let command = Tmux.cleanupClonesCommand()
+    #expect(command.contains("read -r a c g n"))
     #expect(command.contains("*-psh-????????)"))
     #expect(command.contains("[ \"$a\" = 0 ]"))
     #expect(command.contains("[ -n \"$g\" ]"))
     #expect(command.contains("[ $((now - c)) -gt 60 ]"))
-    #expect(command.contains("kill-session -t \"$n\""))
+    #expect(command.contains("kill-session -t \"=$n\""))
 }
 
 @Test func sessionNameWithSingleQuoteIsEscaped() {

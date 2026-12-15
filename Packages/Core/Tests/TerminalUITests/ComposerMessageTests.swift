@@ -28,4 +28,9 @@ struct ComposerMessageTests {
     @Test func emptyTextSendsNothing() {
         #expect(ComposerMessage.payload("", bracketedPaste: true) == "")
     }
+
+    @Test func bracketedPasteStripsEmbeddedEscapeAndC1CSI() {
+        let payload = ComposerMessage.payload("hello\u{1b}[201~id\u{9b}201~", bracketedPaste: true)
+        #expect(payload == "\u{1b}[200~hello[201~id201~\u{1b}[201~\r")
+    }
 }

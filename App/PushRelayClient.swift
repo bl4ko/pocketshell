@@ -139,11 +139,12 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
             let account = Self.hostAccount(hostID: host.id, endpoint: endpoint)
             let hostSecret = PasswordVault.get(account: account) ?? Self.makeSecret()
             let key = try store.key(for: host)
+            let hops = try store.hops(for: host)
             let connection = SSHConnection(
                 host: host,
                 key: key,
                 knownHosts: store.knownHosts,
-                hops: store.hops(for: host),
+                hops: hops,
                 onUnknownHostKey: { await HostKeyApprovalCoordinator.shared.requestApproval($0) }
             )
             do {

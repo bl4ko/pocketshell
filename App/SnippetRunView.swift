@@ -55,8 +55,9 @@ struct SnippetRunView: View {
     private func run() async {
         do {
             let key = try store.key(for: host)
+            let hops = try store.hops(for: host)
             let connection = SSHConnection(
-                host: host, key: key, knownHosts: store.knownHosts, hops: store.hops(for: host),
+                host: host, key: key, knownHosts: store.knownHosts, hops: hops,
                 onUnknownHostKey: { await HostKeyApprovalCoordinator.shared.requestApproval($0) })
             try await connection.connect()
             let output = try await connection.exec(snippet.command)

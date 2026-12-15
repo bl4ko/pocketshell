@@ -284,6 +284,18 @@ private final class FakeTerminal {
         #expect(try runShell(AgentPermissionSwitch.probeCommand(rootCommand: "false")) == "")
     }
 
+    @Test func claudeResumeCommandRejectsControlCharactersInCwdAndArgs() {
+        let badCwd = AgentProcess(
+            pid: 10, kind: .claude, arguments: [], cwd: "/tmp/a\u{03}b",
+            sessionID: "12345678-1234-1234-1234-1234567890ab", status: "idle", hasTranscript: true)
+        #expect(AgentPermissionSwitch.claudeResumeCommand(badCwd) == nil)
+
+        let badArg = AgentProcess(
+            pid: 10, kind: .claude, arguments: ["--model", "opus\r\nid"], cwd: "/tmp/ok",
+            sessionID: "12345678-1234-1234-1234-1234567890ab", status: "idle", hasTranscript: true)
+        #expect(AgentPermissionSwitch.claudeResumeCommand(badArg) == nil)
+    }
+
     private func runShell(_ command: String) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")

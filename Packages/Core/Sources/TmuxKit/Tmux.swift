@@ -246,23 +246,26 @@ public enum Tmux {
     }
 
     public static func cleanupClonesCommand() -> String {
-        let list = "\(tmux) list-sessions -F '#{session_name}|#{session_attached}|#{session_group}|#{session_created}'"
-        let guards = "[ \"$a\" = 0 ] && [ -n \"$g\" ] && [ -n \"$c\" ] && [ $((now - c)) -gt 60 ]"
+        let list =
+            "\(tmux) list-sessions -F '#{session_attached}|#{session_created}|#{?session_group,1,}|#{session_name}'"
+        let numeric = "case \"$now:$c\" in ''|:*|*:*[!0-9]*|*[!0-9]*:*) false;; *) true;; esac"
+        let guards = "[ \"$a\" = 0 ] && [ -n \"$g\" ] && [ -n \"$c\" ] && \(numeric) && [ $((now - c)) -gt 60 ]"
         return "\(tmux) \(restoreShellSwap) 2>/dev/null; s=$(\(list) 2>/dev/null); now=$(date +%s);"
-            + " printf '%s\\n' \"$s\" | while IFS='|' read -r n a g c; do"
-            + " case \"$n\" in *-psh-????????) \(guards) && \(tmux) kill-session -t \"$n\";; esac;"
+            + " printf '%s\\n' \"$s\" | while IFS='|' read -r a c g n; do"
+            + " case \"$n\" in *-psh-????????) \(guards) && \(tmux) kill-session -t \"=$n\";; esac;"
             + " done; true"
     }
 
     public static func sendKeysCommand(session: String, windowIndex: Int, text: String, pressEnter: Bool) -> String {
-        sendKeysCommand(target: "\(shellQuote(session)):\(windowIndex)", text: text, pressEnter: pressEnter)
+        sendKeysCommand(target: "\(session):\(windowIndex)", text: text, pressEnter: pressEnter)
     }
 
     public static func sendKeysCommand(target: String, text: String, pressEnter: Bool) -> String {
-        let send = text.isEmpty ? "" : "\(tmux) send-keys -t \(target) -l -- \(shellQuote(text))"
+        let quotedTarget = shellQuote(target)
+        let send = text.isEmpty ? "" : "\(tmux) send-keys -t \(quotedTarget) -l -- \(shellQuote(text))"
         guard pressEnter else { return send }
-        let enter = "\(tmux) send-keys -t \(target) Enter"
-        return send.isEmpty ? enter : "\(send) \\; send-keys -t \(target) Enter"
+        let enter = "\(tmux) send-keys -t \(quotedTarget) Enter"
+        return send.isEmpty ? enter : "\(send) \\; send-keys -t \(quotedTarget) Enter"
     }
 
     public static func paneDirectoryCommand(target: String) -> String {

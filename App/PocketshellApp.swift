@@ -30,7 +30,7 @@ struct PocketshellApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(AppSettings.uiScaleKey) private var uiScale = 1.0
     @StateObject private var store: AppStore
-    @StateObject private var lock = AppLockController()
+    @StateObject private var lock: AppLockController
     @StateObject private var monitor: SessionMonitor
     @ObservedObject private var hostKeyApproval = HostKeyApprovalCoordinator.shared
     @ObservedObject private var pushRelay = PushRelayClient.shared
@@ -41,18 +41,22 @@ struct PocketshellApp: App {
             UIView.setAnimationsEnabled(false)
         }
         let store = AppStore()
+        let lock = AppLockController()
         let monitor = SessionMonitor(store: store)
         _store = StateObject(wrappedValue: store)
+        _lock = StateObject(wrappedValue: lock)
         _monitor = StateObject(wrappedValue: monitor)
-        WatchRelay.shared.activate(store: store, monitor: monitor)
+        WatchRelay.shared.activate(store: store, monitor: monitor, lock: lock)
         UNUserNotificationCenter.current().delegate = ForegroundNotificationDelegate.shared
         ApprovalService.registerCategory()
         #if !targetEnvironment(macCatalyst)
+            VoiceActivityController.lock = lock
             VoiceActivityController.endLeftovers()
         #endif
         MainActor.assumeIsolated {
             ApprovalService.shared.store = store
             ApprovalService.shared.monitor = monitor
+            ApprovalService.shared.lock = lock
         }
         let backgroundRefreshHandler: @Sendable (BGTask) -> Void = { task in
             guard let refresh = task as? BGAppRefreshTask else {

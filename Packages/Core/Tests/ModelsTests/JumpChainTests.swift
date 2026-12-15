@@ -6,31 +6,35 @@ private func host(_ name: String, proxyJump: UUID? = nil) -> HostConfig {
     HostConfig(name: name, hostname: "\(name).test", username: "apollo", keyTag: "device", proxyJump: proxyJump)
 }
 
-@Test func jumpChainIsEmptyWithoutProxy() {
+@Test func jumpChainIsEmptyWithoutProxy() throws {
     let target = host("target")
-    #expect(HostConfig.jumpChain(to: target, in: [target]).isEmpty)
+    #expect(try HostConfig.jumpChain(to: target, in: [target]).isEmpty)
 }
 
-@Test func jumpChainListsBastionsOutermostFirst() {
+@Test func jumpChainListsBastionsOutermostFirst() throws {
     let outer = host("outer")
     let inner = host("inner", proxyJump: outer.id)
     let target = host("target", proxyJump: inner.id)
-    let chain = HostConfig.jumpChain(to: target, in: [outer, inner, target])
+    let chain = try HostConfig.jumpChain(to: target, in: [outer, inner, target])
     #expect(chain.map(\.name) == ["outer", "inner"])
 }
 
-@Test func jumpChainStopsOnCycle() {
+@Test func jumpChainThrowsOnCycle() {
     var first = host("first")
     var second = host("second")
     first.proxyJump = second.id
     second.proxyJump = first.id
-    let chain = HostConfig.jumpChain(to: first, in: [first, second])
-    #expect(chain.map(\.name) == ["second"])
+    #expect(throws: JumpChainError.cyclicProxyJump(first.id)) {
+        _ = try HostConfig.jumpChain(to: first, in: [first, second])
+    }
 }
 
-@Test func jumpChainStopsWhenBastionMissing() {
-    let target = host("target", proxyJump: UUID())
-    #expect(HostConfig.jumpChain(to: target, in: [target]).isEmpty)
+@Test func jumpChainThrowsWhenBastionMissing() {
+    let missingID = UUID()
+    let target = host("target", proxyJump: missingID)
+    #expect(throws: JumpChainError.missingBastion(missingID)) {
+        _ = try HostConfig.jumpChain(to: target, in: [target])
+    }
 }
 
 @Test func hostWithoutProxyJumpDecodesFromOlderConfig() throws {

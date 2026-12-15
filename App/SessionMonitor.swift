@@ -80,8 +80,10 @@ final class ForegroundNotificationDelegate: NSObject, UNUserNotificationCenterDe
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         nonisolated(unsafe) let info = response.notification.request.content.userInfo
+        nonisolated(unsafe) let completion = completionHandler
         let action = response.actionIdentifier
         Task { @MainActor in
+            defer { completion() }
             let route = PushRoute.resolve(info, hosts: ApprovalService.shared.store?.hosts ?? [])
             if let host = route.host, let choice = AgentApproval.Choice(rawValue: action) {
                 await ApprovalService.shared.respond(to: SessionTarget(hostID: host.id, route: route), choice: choice)
@@ -89,7 +91,6 @@ final class ForegroundNotificationDelegate: NSObject, UNUserNotificationCenterDe
                 NotificationRouter.shared.open(route)
             }
         }
-        completionHandler()
     }
 }
 
@@ -153,9 +154,9 @@ final class SessionMonitor: ObservableObject {
         self.snapshotHeartbeatInterval = snapshotHeartbeatInterval
         self.connector =
             connector ?? { [store] host in
-                guard let key = try? store.key(for: host) else { return nil }
+                guard let key = try? store.key(for: host), let hops = try? store.hops(for: host) else { return nil }
                 let connection = SSHConnection(
-                    host: host, key: key, knownHosts: store.knownHosts, hops: store.hops(for: host))
+                    host: host, key: key, knownHosts: store.knownHosts, hops: hops)
                 do {
                     try await connection.connect()
                 } catch {

@@ -7,6 +7,8 @@
 
     @MainActor
     final class VoiceActivityController {
+        static weak var lock: AppLockController?
+
         private var feed = VoiceActivityFeed()
         private var steps: AsyncStream<VoiceActivityFeed.Step>.Continuation?
         private var observation: AnyCancellable?
@@ -22,6 +24,11 @@
             Task.detached { await Self.show(stream, attributes: attributes) }
             VoiceActivityActions.toggleMute = { [weak brain] in
                 guard let brain else { return }
+                if brain.muted, UserDefaults.standard.bool(forKey: AppSettings.appLockKey),
+                    Self.lock?.isLocked != false
+                {
+                    return
+                }
                 brain.setMuted(!brain.muted)
             }
             VoiceActivityActions.end = { [weak brain] in brain?.end(reason: "live activity") }

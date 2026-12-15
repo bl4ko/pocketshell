@@ -13,7 +13,8 @@ Built for one workflow: agents run in a persistent multiplexer on a machine at h
 - Notification taps reconnect to the named Herdr session and focus the exact workspace
 - Native Herdr controls: a finger-sized switcher for workspaces, tabs, panes and agents with their status, a focus mode that gives the screen to the zoomed Herdr pane, and quick create for tabs, splits, workspaces and worktrees with an optional agent
 - Special-keys toolbar (esc, ctrl, tab, arrows, custom sequences), editable via `toolbar.json`
-- Hands-free voice mode on iPhone: dictate into the message bar, say "send", "escape", "enter" or a digit, and "go to <tab>" to jump between Herdr tabs; an AirPods stem press pauses listening
+- Hands-free voice mode on iPhone (toolbar waveform key): a voice assistant that tells you what your agents are doing, asks you their questions, sends your prompts, and reads their replies aloud, also locked or in the background with a Live Activity; an AirPods stem press mutes and unmutes the mic
+- Dictation in the message bar (mic button): types what you say, with "send", "escape", "enter", a digit, and "go to <tab>" as spoken commands; an AirPods stem press pauses listening
 - Snippets: type into the terminal or exec-and-show-output
 - Paste images from the clipboard — uploaded to the remote host, path inserted at the cursor
 - Font zoom, themes, auto-reconnect with backoff on network change or foregrounding

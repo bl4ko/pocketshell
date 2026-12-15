@@ -27,7 +27,7 @@
         private var generation = 0
         private var flushStream: (@Sendable () async -> Void)?
         private var finishStream: (@Sendable () async -> Void)?
-        private var muteObserver: NSObjectProtocol?
+        private let mute = InputMute()
         private var routeObserver: NSObjectProtocol?
         private var model = "-"
         private var tapFormat = "-"
@@ -116,13 +116,7 @@
                 fail(error.localizedDescription)
                 return
             }
-            try? AVAudioApplication.shared.setInputMuted(false)
-            muteObserver = NotificationCenter.default.addObserver(
-                forName: AVAudioApplication.inputMuteStateChangeNotification, object: nil, queue: .main
-            ) { [weak self] note in
-                let muted = (note.userInfo?[AVAudioApplication.muteStateKey] as? NSNumber)?.boolValue ?? false
-                MainActor.assumeIsolated { self?.setMuted(muted) }
-            }
+            mute.start(muted: false) { [weak self] in self?.setMuted($0) }
             problem = nil
         }
 
@@ -217,8 +211,7 @@
             flushStream = nil
             partial = ""
             hearingSound = false
-            if let muteObserver { NotificationCenter.default.removeObserver(muteObserver) }
-            muteObserver = nil
+            mute.stop()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
 

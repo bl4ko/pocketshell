@@ -66,6 +66,7 @@ public final class VoiceBrain: ObservableObject {
     private let model: BrainModel?
     private let store: ConversationStore?
     private let audio: Audio
+    private let inputMute: InputMute?
     private let clock: @MainActor () -> TimeInterval
     private let now: @MainActor () -> Date
     private let pollInterval: Duration
@@ -111,7 +112,7 @@ public final class VoiceBrain: ObservableObject {
 
     public init(
         hostID: String, hostName: String, ears: VoiceEars, mouth: VoiceMouth, model: BrainModel?,
-        toolbox: AgentToolbox, store: ConversationStore? = nil, audio: Audio = .none,
+        toolbox: AgentToolbox, store: ConversationStore? = nil, audio: Audio = .none, inputMute: InputMute? = nil,
         pollInterval: Duration = .seconds(5),
         tickInterval: Duration = .milliseconds(150),
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -125,6 +126,7 @@ public final class VoiceBrain: ObservableObject {
         self.toolbox = toolbox
         self.store = store
         self.audio = audio
+        self.inputMute = inputMute
         self.pollInterval = pollInterval
         self.tickInterval = tickInterval
         self.clock = clock
@@ -188,6 +190,10 @@ public final class VoiceBrain: ObservableObject {
             return
         }
         guard mode == .starting else { return }
+        inputMute?.start(muted: muted) { [weak self] on in
+            guard let self, isOn, on != muted else { return }
+            applyMuted(on)
+        }
         let tickInterval = tickInterval
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -222,6 +228,7 @@ public final class VoiceBrain: ObservableObject {
         endAgentSegment()
         ears.stop()
         audio.stop()
+        inputMute?.stop()
         toolbox.gate.cancel()
         conversation.touch(now())
         store?.save(conversation)
@@ -247,6 +254,11 @@ public final class VoiceBrain: ObservableObject {
     }
 
     public func setMuted(_ on: Bool) {
+        applyMuted(on)
+        if isOn { inputMute?.set(on) }
+    }
+
+    private func applyMuted(_ on: Bool) {
         muted = on
         ears.muted = on
         feed(.muted(on))

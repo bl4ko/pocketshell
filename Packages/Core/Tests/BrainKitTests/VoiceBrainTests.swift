@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 import MonitorKit
 import Testing
@@ -110,7 +111,7 @@ private final class StagedRig {
     var commands: [String] = []
     var onCommand: ((String) -> Void)?
 
-    init(_ model: ScriptedModel, herdrScreen: String = "") async throws {
+    init(_ model: ScriptedModel, herdrScreen: String = "", inputMute: InputMute? = nil) async throws {
         self.model = model
         self.herdrScreen = herdrScreen
         let toolbox = try makeToolbox(
@@ -121,7 +122,8 @@ private final class StagedRig {
             })
         brain = VoiceBrain(
             hostID: "host-1", hostName: "devbox", ears: ears, mouth: mouth, model: model, toolbox: toolbox,
-            pollInterval: .seconds(60), tickInterval: .milliseconds(10), clock: { [weak self] in self?.time ?? 0 })
+            inputMute: inputMute, pollInterval: .seconds(60), tickInterval: .milliseconds(10),
+            clock: { [weak self] in self?.time ?? 0 })
         await brain.start()
         _ = await eventually { !self.brain.toolbox.agents.isEmpty }
     }
@@ -1308,4 +1310,38 @@ private func toolsPart(_ body: String) throws -> Substring {
         let prefix = try messagesPart(previous)
         #expect(next.hasPrefix(prefix + ","))
     }
+}
+
+@MainActor
+@Test func systemInputMuteAndTheMuteButtonMirrorEachOtherWithoutLooping() async throws {
+    let center = NotificationCenter()
+    var applied: [Bool] = []
+    let rig = try await StagedRig(
+        ScriptedModel([.success([.text("Hi."), .finished("stop")])]),
+        inputMute: InputMute(center: center) { applied.append($0) })
+    let airpods = { (muted: Bool) in
+        center.post(
+            name: AVAudioApplication.inputMuteStateChangeNotification, object: nil,
+            userInfo: [AVAudioApplication.muteStateKey: NSNumber(value: muted)])
+    }
+    #expect(applied == [false])
+
+    airpods(true)
+    #expect(await eventually { rig.brain.muted })
+    #expect(rig.ears.muted)
+    #expect(applied == [false])
+
+    rig.brain.setMuted(false)
+    #expect(!rig.ears.muted)
+    #expect(applied == [false, false])
+    airpods(false)
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(!rig.brain.muted)
+    #expect(applied == [false, false])
+
+    rig.brain.end()
+    airpods(true)
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(!rig.brain.muted)
+    #expect(applied == [false, false])
 }

@@ -168,7 +168,8 @@ final class VoiceBrainSession: ObservableObject {
         let brain = VoiceBrain(
             hostID: host.id.uuidString, hostName: host.name, ears: parts.ears, mouth: parts.mouth,
             model: BrainSettings.client(),
-            toolbox: toolbox, store: ConversationStore(directory: directory), audio: parts.lifecycle)
+            toolbox: toolbox, store: ConversationStore(directory: directory), audio: parts.lifecycle,
+            inputMute: BrainSettings.isUITest ? nil : InputMute())
         let providers = BrainSettings.providers(selection)
         brain.providers = providers
         brain.readsReplies = BrainSettings.readsReplies

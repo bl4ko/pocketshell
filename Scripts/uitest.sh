@@ -3,16 +3,7 @@ set -eu
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$(mktemp -d)
-pick_port() {
-    lo=${PS_TEST_PORT_RANGE%-*}
-    hi=${PS_TEST_PORT_RANGE#*-}
-    for _ in $(seq 1 200); do
-        p=$((lo + $(od -An -N2 -tu2 /dev/urandom) % (hi - lo + 1)))
-        [ "$p" != "${1:-}" ] && ! nc -z 127.0.0.1 "$p" 2>/dev/null && { echo "$p"; return; }
-    done
-    echo "no free port in $PS_TEST_PORT_RANGE" >&2
-    exit 1
-}
+. "$REPO/Scripts/uitest-wait.sh"
 if [ -n "${PS_TEST_PORT_RANGE:-}" ]; then
     PORT=${PS_TEST_PORT:-$(pick_port)}
     BRAIN_PORT=${PS_TEST_BRAIN_PORT:-$(pick_port "$PORT")}
@@ -89,17 +80,11 @@ SCRIPT_PID=$$
     kill "$SSHD_PID" 2>/dev/null
 ) >/dev/null 2>&1 &
 WATCHDOG_PID=$!
-for _ in $(seq 1 50); do
-    nc -z 127.0.0.1 "$PORT" 2>/dev/null && break
-    sleep 0.2
-done
+wait_reachable sshd "$PORT" "$SSHD_PID" || exit 1
 
 uv run --no-project --quiet "$REPO/Scripts/mock-brain.py" "$BRAIN_PORT" psh-test-key &
 BRAIN_PID=$!
-for _ in $(seq 1 50); do
-    nc -z 127.0.0.1 "$BRAIN_PORT" 2>/dev/null && break
-    sleep 0.2
-done
+wait_reachable "mock brain" "$BRAIN_PORT" "$BRAIN_PID" 150 || exit 1
 
 tmux new-session -d -s "$TMUX_SESSION" -n pshwin
 cat > "$DIR/codex.c" << 'EOF'

@@ -135,6 +135,9 @@ done
 step "gate self-test"
 run Scripts/ci-gate-test.sh || fail "Scripts/ci-gate-test.sh"
 
+step "uitest wait test"
+run Scripts/uitest-test.sh || fail "Scripts/uitest-test.sh"
+
 step "ship script test"
 run python3 -I Scripts/asc-compliance-test.py || fail "Scripts/asc-compliance-test.py"
 

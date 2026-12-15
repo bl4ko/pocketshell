@@ -1740,10 +1740,18 @@ final class SmokeUITests: XCTestCase {
             app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch
         }
 
-        say("open a shell tab called voiceone")
-        XCTAssertTrue(tab("voiceone").waitForExistence(timeout: 10))
-        say("open a shell tab called voicetwo")
-        XCTAssertTrue(tab("voicetwo").waitForExistence(timeout: 10))
+        let question = app.staticTexts["voice.confirm.question"]
+        func open(_ name: String) {
+            say("open a shell tab called \(name)")
+            XCTAssertTrue(waitForLabel(question, containing: "Should I open a new shell tab?"))
+            XCTAssertFalse(tab(name).exists, "open waits for a spoken yes")
+            say("yes")
+            XCTAssertTrue(waitForLabel(caption, containing: "Done"))
+            XCTAssertTrue(tab(name).waitForExistence(timeout: 10))
+        }
+
+        open("voiceone")
+        open("voicetwo")
 
         say("go to the previous tab")
         XCTAssertTrue(waitForLabel(caption, containing: "Done"))
@@ -1754,7 +1762,7 @@ final class SmokeUITests: XCTestCase {
             .completed, "the previous tab in the strip is shown")
 
         say("close the voicetwo tab")
-        XCTAssertTrue(waitForLabel(caption, containing: "Should I close the voicetwo tab?"))
+        XCTAssertTrue(waitForLabel(question, containing: "Should I close the voicetwo tab?"))
         XCTAssertTrue(tab("voicetwo").exists, "close waits for a spoken yes")
         say("yes")
         XCTAssertTrue(waitForLabel(caption, containing: "Done"))
@@ -1762,7 +1770,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(tab("voiceone").exists)
 
         say("close the voiceone tab")
-        XCTAssertTrue(waitForLabel(caption, containing: "Should I close the voiceone tab?"))
+        XCTAssertTrue(waitForLabel(question, containing: "Should I close the voiceone tab?"))
         say("yes")
         XCTAssertTrue(tab("voiceone").waitForNonExistence(timeout: 10))
         app.buttons["voice.end"].tap()

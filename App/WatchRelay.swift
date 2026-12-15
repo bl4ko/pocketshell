@@ -6,15 +6,18 @@ import WatchConnectivity
 
 final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let shared = WatchRelay()
+    static let allowedQuickReplies: Set<String> = ["", "y", "1", "2", "proceed", "continue"]
 
     private var store: AppStore?
     private weak var monitor: SessionMonitor?
+    private weak var lock: AppLockController?
 
     @MainActor
-    func activate(store: AppStore, monitor: SessionMonitor? = nil) {
+    func activate(store: AppStore, monitor: SessionMonitor? = nil, lock: AppLockController? = nil) {
         guard WCSession.isSupported() else { return }
         self.store = store
         self.monitor = monitor
+        self.lock = lock
         WCSession.default.delegate = self
         WCSession.default.activate()
     }
@@ -57,12 +60,19 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
     }
 
     private func replyStatus(_ replyHandler: @escaping ([String: Any]) -> Void) {
-        if let snapshot = SnapshotStore.shared.load(),
-            let data = try? JSONEncoder().encode(snapshot)
-        {
-            replyHandler(["snapshot": data])
-        } else {
-            replyHandler(["error": "no data"])
+        let replyHandler = SendableReply(handler: replyHandler)
+        Task { @MainActor in
+            if UserDefaults.standard.bool(forKey: AppSettings.appLockKey), self.lock?.isLocked != false {
+                replyHandler(["error": "locked"])
+                return
+            }
+            if let snapshot = SnapshotStore.shared.load(),
+                let data = try? JSONEncoder().encode(snapshot)
+            {
+                replyHandler(["snapshot": data])
+            } else {
+                replyHandler(["error": "no data"])
+            }
         }
     }
 
@@ -84,9 +94,18 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
     ) {
         let replyHandler = SendableReply(handler: replyHandler)
         Task { @MainActor in
+            if UserDefaults.standard.bool(forKey: AppSettings.appLockKey), self.lock?.isLocked != false {
+                replyHandler(["error": "locked"])
+                return
+            }
+            guard Self.allowedQuickReplies.contains(text) else {
+                replyHandler(["error": "unsupported reply"])
+                return
+            }
             guard let store = self.store,
                 let host = store.hosts.first(where: { $0.name == hostName }),
-                let key = try? store.key(for: host)
+                let key = try? store.key(for: host),
+                let hops = try? store.hops(for: host)
             else {
                 replyHandler(["error": "unknown host"])
                 return
@@ -105,7 +124,7 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
                 }
             }
             let connection = SSHConnection(
-                host: host, key: key, knownHosts: store.knownHosts, hops: store.hops(for: host))
+                host: host, key: key, knownHosts: store.knownHosts, hops: hops)
             do {
                 _ = try await connection.runBounded(timeout: 15) { try await $0.exec(command) }
                 replyHandler(["ok": true])

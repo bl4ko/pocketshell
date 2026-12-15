@@ -91,5 +91,9 @@
         #expect(throws: OpenSSHPrivateKey.ParseError.notOpenSSHKey) {
             _ = try OpenSSHPrivateKey.parse("hello world")
         }
+        #expect(throws: OpenSSHPrivateKey.ParseError.notOpenSSHKey) {
+            _ = try OpenSSHPrivateKey.parse(
+                "-----END OPENSSH PRIVATE KEY-----\nabc\n-----BEGIN OPENSSH PRIVATE KEY-----")
+        }
     }
 #endif

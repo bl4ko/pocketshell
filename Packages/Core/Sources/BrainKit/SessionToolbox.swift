@@ -232,7 +232,7 @@ public final class SessionToolbox {
         public var closeTab: @MainActor (String) -> Bool
         public var tmuxSessionRenamed: @MainActor (String, String) -> Void
         public var unseen: @MainActor (String, Int) -> Bool
-        public var skipPermissions: @MainActor () async -> String?
+        public var skipPermissions: @MainActor (_ expectedHerdrPaneID: String?) async -> String?
         public var snippets: @MainActor () -> [Snippet]
         public var defaultTmuxSession: @MainActor () -> String?
         public var view: @MainActor (ViewAction, Int) async -> String?
@@ -248,7 +248,7 @@ public final class SessionToolbox {
             closeTab: @escaping @MainActor (String) -> Bool = { _ in false },
             tmuxSessionRenamed: @escaping @MainActor (String, String) -> Void = { _, _ in },
             unseen: @escaping @MainActor (String, Int) -> Bool = { _, _ in false },
-            skipPermissions: @escaping @MainActor () async -> String? = { "Not available." },
+            skipPermissions: @escaping @MainActor (String?) async -> String? = { _ in "Not available." },
             snippets: @escaping @MainActor () -> [Snippet] = { [] },
             defaultTmuxSession: @escaping @MainActor () -> String? = { nil },
             view: @escaping @MainActor (ViewAction, Int) async -> String? = { _, _ in "Not available here." }
@@ -444,8 +444,11 @@ public final class SessionToolbox {
         case .close:
             return await close(session)
         case .skipPermissions:
-            guard await io.focus(session.place) else { return Self.error("Could not show the \(session.spokenName).") }
-            if let failure = await io.skipPermissions() { return Self.error(failure) }
+            let focused = await focus(session)
+            if AgentToolbox.failure(focused) != nil { return focused }
+            let expectedPaneID: String? =
+                if case .herdr(_, let paneID) = endpoint(session) { paneID } else { nil }
+            if let failure = await io.skipPermissions(expectedPaneID) { return Self.error(failure) }
             return AgentToolbox.done("Done.")
         case .snippet(let name, _):
             guard let snippet = snippet(named: name) else { return Self.error("That snippet is gone.") }
@@ -607,8 +610,11 @@ public final class SessionToolbox {
                 session: name, windowIndex: window.index, windowID: window.windowID, paneID: window.paneID)
         }
         guard await io.focus(place) else { return Self.error("Could not show the \(session.spokenName).") }
-        if let command = herdrFocusCommand(place), await io.exec(command) == nil {
-            return Self.error("Could not switch Herdr to the \(session.spokenName).")
+        if let command = herdrFocusCommand(place) {
+            let switched = await run(command, herdr: true) { AgentToolbox.done("Done.") }
+            if AgentToolbox.failure(switched) != nil {
+                return Self.error("Could not switch Herdr to the \(session.spokenName).")
+            }
         }
         return AgentToolbox.done("Done.")
     }

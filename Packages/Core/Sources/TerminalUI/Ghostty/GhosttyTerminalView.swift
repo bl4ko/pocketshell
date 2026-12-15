@@ -27,6 +27,8 @@
             }
         }
         var writePasteboard: (String) -> Void = { UIPasteboard.general.string = $0 }
+        var allowRemoteClipboard = true
+        static let maxRemoteClipboardBytes = 1_048_576
         var readPasteboard: () -> String? = { UIPasteboard.general.string }
         var keyRepeatDelay: TimeInterval = 0.3
         var keyRepeatInterval: TimeInterval = 1.0 / 30.0
@@ -91,7 +93,12 @@
             }
             terminal.onWrite = { [weak self] bytes in self?.onSend?(Data(bytes)) }
             terminal.onTitle = { [weak self] title in self?.onTitle?(title) }
-            terminal.onClipboard = { [weak self] text in self?.writePasteboard(text) }
+            terminal.onClipboard = { [weak self] text in
+                guard let self, self.allowRemoteClipboard, text.utf8.count <= Self.maxRemoteClipboardBytes else {
+                    return
+                }
+                self.writePasteboard(text)
+            }
             terminal.onProgress = { [weak self] progress in self?.progressBar.apply(progress) }
             addSubview(progressBar)
             rebuildRenderer()
@@ -762,7 +769,8 @@
         func pasteText(_ text: String) {
             clearSelection()
             if terminal.bracketedPaste {
-                send(Data("\u{1b}[200~".utf8) + Data(text.utf8) + Data("\u{1b}[201~".utf8))
+                let safe = ComposerMessage.sanitizeBracketedPaste(text)
+                send(Data("\u{1b}[200~".utf8) + Data(safe.utf8) + Data("\u{1b}[201~".utf8))
             } else {
                 send(Data(text.utf8))
             }

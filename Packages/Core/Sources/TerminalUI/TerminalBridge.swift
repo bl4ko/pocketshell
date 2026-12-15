@@ -60,6 +60,7 @@
         public func setLive(_ live: Bool) {
             flushTask?.cancel()
             flushTask = nil
+            view?.allowRemoteClipboard = live
             if let out = gate.setLive(live) {
                 feedView(out)
             }
@@ -167,7 +168,8 @@
                 sendToHost?(Data(text.utf8))
                 return
             }
-            sendToHost?(Data("\u{1b}[200~\(text)\u{1b}[201~".utf8))
+            let safe = ComposerMessage.sanitizeBracketedPaste(text)
+            sendToHost?(Data("\u{1b}[200~\(safe)\u{1b}[201~".utf8))
         }
 
         func pasteImage() -> Bool {

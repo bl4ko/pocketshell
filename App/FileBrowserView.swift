@@ -87,7 +87,7 @@ struct FileBrowserView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if !entry.attributes.isDirectory, let size = entry.attributes.size {
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: size), countStyle: .file))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -137,6 +137,10 @@ struct FileBrowserView: View {
 
     private func download(_ entry: SFTPName) {
         guard let sftp else { return }
+        guard SFTPSession.isSafeEntryName(entry.filename) else {
+            errorMessage = "Refused unsafe filename."
+            return
+        }
         downloading = entry.filename
         let remotePath = (path as NSString).appendingPathComponent(entry.filename)
         Task {
@@ -146,7 +150,14 @@ struct FileBrowserView: View {
                     .appendingPathComponent("sftp-downloads", isDirectory: true)
                     .appendingPathComponent(downloadSessionID, isDirectory: true)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                let local = dir.appendingPathComponent(entry.filename)
+                let canonicalDir = dir.resolvingSymlinksInPath().standardizedFileURL
+                let local = canonicalDir.appendingPathComponent(entry.filename).resolvingSymlinksInPath()
+                    .standardizedFileURL
+                guard local.path.hasPrefix(canonicalDir.path + "/") else {
+                    throw NSError(
+                        domain: "pocketshell.sftp", code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Refused path outside download staging directory."])
+                }
                 try await sftp.download(remotePath, to: local)
                 previewURL = local
             } catch {

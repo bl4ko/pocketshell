@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Models
 import MonitorKit
 import SSHKit
@@ -12,17 +13,18 @@ final class ApprovalService {
 
     weak var store: AppStore?
     weak var monitor: SessionMonitor?
+    weak var lock: AppLockController?
 
     static func registerCategory() {
         let approve = UNNotificationAction(
             identifier: AgentApproval.Choice.approve.rawValue,
             title: "Approve",
-            options: []
+            options: [.authenticationRequired]
         )
         let deny = UNNotificationAction(
             identifier: AgentApproval.Choice.deny.rawValue,
             title: "Deny",
-            options: [.destructive]
+            options: [.destructive, .authenticationRequired]
         )
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(
@@ -41,7 +43,13 @@ final class ApprovalService {
             report("Host is gone", body: "PocketShell could not find that session.")
             return
         }
-        guard let key = try? store.key(for: host) else {
+        if UserDefaults.standard.bool(forKey: AppSettings.appLockKey), lock?.isLocked != false {
+            guard await authenticateOwner(reason: "Approve agent action on \(host.name)") else {
+                report("Locked", body: "Authenticate to approve actions on \(host.name).")
+                return
+            }
+        }
+        guard let key = try? store.key(for: host), let hops = try? store.hops(for: host) else {
             report("Locked", body: "Open PocketShell to unlock the key for \(host.name).")
             return
         }
@@ -65,7 +73,7 @@ final class ApprovalService {
                 host: host,
                 key: key,
                 knownHosts: store.knownHosts,
-                hops: store.hops(for: host)
+                hops: hops
             )
             try await connection.runBounded(timeout: 15) { conn in
                 let capture = try await withDeadline(seconds: 12) {
@@ -77,6 +85,13 @@ final class ApprovalService {
         } catch {
             report("Failed", body: "\(host.name): \(error.localizedDescription)")
         }
+    }
+
+    private func authenticateOwner(reason: String) async -> Bool {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return false }
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
     }
 
     private func sendApproval(

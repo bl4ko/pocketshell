@@ -187,15 +187,24 @@ public enum AgentPermissionSwitch {
     }
 
     public static func claudeResumeCommand(_ process: AgentProcess) -> String? {
-        guard let id = process.sessionID, isSessionID(id) else { return nil }
+        guard let id = process.sessionID, isSessionID(id), !containsControlCharacters(id) else { return nil }
         var command =
             process.hasTranscript == false
             ? "claude --dangerously-skip-permissions" : "claude --resume \(id) --dangerously-skip-permissions"
         for argument in keptClaudeArguments(process.arguments) {
+            guard !containsControlCharacters(argument) else { return nil }
             command += " " + (argument.allSatisfy(isPlainShellCharacter) ? argument : shellQuote(argument))
         }
         guard let cwd = process.cwd, !cwd.isEmpty else { return command }
+        guard !containsControlCharacters(cwd) else { return nil }
         return "cd \(shellQuote(cwd)) && \(command)"
+    }
+
+    private static func containsControlCharacters(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return v <= 0x1f || v == 0x7f || (v >= 0x80 && v <= 0x9f)
+        }
     }
 
     public static func keptClaudeArguments(_ arguments: [String]) -> [String] {

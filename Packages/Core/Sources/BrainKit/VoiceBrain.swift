@@ -88,6 +88,7 @@ public final class VoiceBrain: ObservableObject {
     private var replyID = 0
     private var turnActive = false
     private var turnText: String?
+    private var userUtterances: [String] = []
     private var carry: String?
     private var echo = EchoGuard()
     private var partialSince: TimeInterval?
@@ -155,6 +156,7 @@ public final class VoiceBrain: ObservableObject {
         replies = []
         turnActive = false
         turnText = nil
+        userUtterances = []
         carry = nil
         echo = EchoGuard()
         partialSince = nil
@@ -577,6 +579,8 @@ public final class VoiceBrain: ObservableObject {
             appendUser("\(text)\n\n[app: The user did not confirm \"\(pending.question)\". Nothing was done.]")
         case .none:
             appendUser(text)
+            userUtterances.append(text)
+            if userUtterances.count > 4 { userUtterances.removeFirst(userUtterances.count - 4) }
             turnText = text
         }
         guard id == turnID, !Task.isCancelled else { return }
@@ -694,12 +698,7 @@ public final class VoiceBrain: ObservableObject {
     }
 
     private var spokenTurns: [String] {
-        let turns = conversation.messages.filter { $0.role == .user }.compactMap(\.content).map { content in
-            let draft = content.contains("has an unsent prompt in its input box")
-            let quoted = draft ? content.matches(of: /«([^»]*)»/).map { String($0.1) }.joined(separator: " ") : ""
-            return content.replacing(/\[app:[^\]]*\]/, with: " ") + " " + quoted
-        }
-        return Array(turns.suffix(4))
+        Array(userUtterances.suffix(4))
     }
 
     private func refreshPendingSend() {

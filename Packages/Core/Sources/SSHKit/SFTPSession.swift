@@ -46,6 +46,11 @@ public actor SFTPSession {
         return first.filename
     }
 
+    public static func isSafeEntryName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\\")
+            && !name.unicodeScalars.contains { $0.value == 0 }
+    }
+
     public func listDirectory(_ path: String) async throws -> [SFTPName] {
         let handle = try await openDirHandle(path)
         defer { Task { try? await self.closeHandle(handle) } }
@@ -56,7 +61,7 @@ public actor SFTPSession {
             case .name(_, let batch):
                 entries.append(contentsOf: batch)
             case .status(_, SFTPStatusCode.eof, _):
-                return entries.filter { $0.filename != "." && $0.filename != ".." }
+                return entries.filter { Self.isSafeEntryName($0.filename) }
             default:
                 throw try Self.unexpected(response)
             }

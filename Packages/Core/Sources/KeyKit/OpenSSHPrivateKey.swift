@@ -19,7 +19,7 @@ public enum OpenSSHPrivateKey {
     public static func parse(_ text: String, passphrase: String? = nil) throws -> DeviceKeyMaterial {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let headerRange = trimmed.range(of: header),
-            let footerRange = trimmed.range(of: footer)
+            let footerRange = trimmed.range(of: footer, range: headerRange.upperBound..<trimmed.endIndex)
         else { throw ParseError.notOpenSSHKey }
         let base64 = trimmed[headerRange.upperBound..<footerRange.lowerBound]
             .components(separatedBy: .whitespacesAndNewlines)
@@ -108,7 +108,9 @@ public enum OpenSSHPrivateKey {
         guard kdfName == "bcrypt" else { throw ParseError.unsupportedCipher("\(cipher)/\(kdfName)") }
 
         var options = WireReader(kdfOptions)
-        guard let salt = options.readData(), let rounds = options.readUInt32(), rounds > 0 else {
+        guard let salt = options.readData(), !salt.isEmpty,
+            let rounds = options.readUInt32(), rounds > 0, rounds <= 1024
+        else {
             throw ParseError.malformed
         }
         let ivLength = 16

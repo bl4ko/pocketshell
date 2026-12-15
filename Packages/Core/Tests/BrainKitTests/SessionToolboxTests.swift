@@ -72,7 +72,7 @@ private final class Harness {
                 },
                 tmuxSessionRenamed: { [unowned self] in self.sessionRenames.append(($0, $1)) },
                 unseen: { session, index in session == "ops" && index == 0 },
-                skipPermissions: { [unowned self] in
+                skipPermissions: { [unowned self] _ in
                     self.skipped += 1
                     return nil
                 },
@@ -209,7 +209,7 @@ private func object(_ json: String) -> [String: Any] {
     #expect(harness.focused.last == .herdrPane(session: "default", workspaceID: "w1", tabID: "w1:t1", paneID: "w1:p5"))
     #expect(harness.sent.last?.contains("pane zoom 'w1:p5' --on && ") == true)
     _ = await harness.call("focus_session", #"{"target":"logs"}"#)
-    #expect(harness.sent.last?.hasSuffix("tab focus 'w1:t2'") == true)
+    #expect(harness.sent.last?.contains("tab focus 'w1:t2'") == true)
 }
 
 @MainActor

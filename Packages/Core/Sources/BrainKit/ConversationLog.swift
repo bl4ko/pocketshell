@@ -135,13 +135,15 @@ public enum LogScrubber {
     nonisolated(unsafe) private static let patterns: [(Regex<AnyRegexOutput>, String)] = [
         (try! Regex(#"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)"#), redacted),
         (
-            try! Regex(#"(?i)\b(authorization|x-api-key|api-key)(\s*[:=]\s*)(bearer\s+|basic\s+)?[^\s"',;]+"#),
+            try! Regex(
+                #"(?i)\b(authorization|x-api-key|api-key)(["']?\s*[:=]\s*["']?)(bearer\s+|basic\s+)?[^\s"',;]+"#),
             "$1$2$3\(redacted)"
         ),
         (try! Regex(#"(?i)\bbearer\s+[A-Za-z0-9._~+/=\-]{8,}"#), "Bearer \(redacted)"),
         (
             try! Regex(
-                #"(?i)\b([A-Za-z0-9_]*(?:api[_-]?key|token|secret|passw(?:or)?d))(["']?\s*[:=]\s*["']?)[^\s"',;&]+"#),
+                #"(?i)\b([A-Za-z0-9_]*(?:api[_-]?key|token|secret(?:_[A-Za-z0-9_]+)?|passw(?:or)?d))(["']?\s*[:=]\s*["']?)[^\s"',;&]+"#
+            ),
             "$1$2\(redacted)"
         ),
         (try! Regex(#"\b(sk|pk|rk)-[A-Za-z0-9_\-]{16,}"#), redacted),
@@ -165,6 +167,41 @@ public enum LogScrubber {
             result = replace(result, pattern, template)
         }
         return result
+    }
+
+    public static func scrubJSON(_ text: String, secrets: [String] = []) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (trimmed.hasPrefix("{") || trimmed.hasPrefix("[")),
+            let data = trimmed.data(using: .utf8),
+            let parsed = try? JSONSerialization.jsonObject(with: data)
+        {
+            let cleaned = scrubJSONValue(parsed, secrets: secrets)
+            if JSONSerialization.isValidJSONObject(cleaned),
+                let encoded = try? JSONSerialization.data(
+                    withJSONObject: cleaned, options: [.sortedKeys, .withoutEscapingSlashes])
+            {
+                return String(decoding: encoded, as: UTF8.self)
+            }
+        }
+        return scrub(text, secrets: secrets)
+    }
+
+    private static func scrubJSONValue(_ value: Any, secrets: [String]) -> Any {
+        switch value {
+        case let s as String:
+            return scrub(s, secrets: secrets)
+        case let list as [Any]:
+            return list.map { scrubJSONValue($0, secrets: secrets) }
+        case let dict as [String: Any]:
+            var out: [String: Any] = [:]
+            out.reserveCapacity(dict.count)
+            for (k, v) in dict {
+                out[k] = scrubJSONValue(v, secrets: secrets)
+            }
+            return out
+        default:
+            return value
+        }
     }
 
     public static func clip(_ text: String, limit: Int = limit) -> String {
@@ -297,7 +334,7 @@ public final class ConversationLog: @unchecked Sendable {
     }
 
     private func scrubbed(_ text: String) -> String {
-        LogScrubber.clip(LogScrubber.scrub(text, secrets: secrets))
+        LogScrubber.clip(LogScrubber.scrubJSON(text, secrets: secrets))
     }
 
     private func write(_ line: Data) {

@@ -1,7 +1,9 @@
 import BrainKit
 import HerdrKit
+import KeyKit
 import Models
 import MonitorKit
+import SSHKit
 import SwiftUI
 import TerminalUI
 import TmuxKit
@@ -588,7 +590,7 @@ struct HostTabsScreen: View {
                 monitor.unseenFinished.contains(
                     SessionMonitor.windowKey(hostID: host.id, session: session, windowIndex: index))
             },
-            skipPermissions: { await skipPermissionsByVoice() },
+            skipPermissions: { await skipPermissionsByVoice(expectedHerdrPaneID: $0) },
             snippets: {
                 store.snippets.filter { $0.hostID == nil || $0.hostID == host.id }.sorted {
                     $0.sortOrder < $1.sortOrder
@@ -689,7 +691,7 @@ struct HostTabsScreen: View {
         return true
     }
 
-    private func skipPermissionsByVoice() async -> String? {
+    private func skipPermissionsByVoice(expectedHerdrPaneID: String? = nil) async -> String? {
         guard let id = selectedTab else { return "No tab is open." }
         for _ in 0..<40 where tabs.first(where: { $0.id == id })?.controller.phase != .attached {
             try? await Task.sleep(for: .milliseconds(200))
@@ -700,12 +702,17 @@ struct HostTabsScreen: View {
         if tab.controller.herdrMachine != nil {
             return "Skip Permissions works only for agents on this host, not on a saved Herdr machine."
         }
-        let process = await tab.controller.agentProbe().flatMap(AgentPermissionSwitch.parseProbe)
+        let process = await tab.controller.agentProbe(expectedHerdrPaneID: expectedHerdrPaneID)
+            .flatMap(AgentPermissionSwitch.parseProbe)
         switch AgentPermissionSwitch.plan(for: process, status: tabStatuses[id]) {
         case .failure(let refusal):
             return refusal.message
         case .success(let plan):
-            if case .failed(let message) = await tab.controller.skipAgentPermissions(plan) { return message }
+            if case .failed(let message) = await tab.controller.skipAgentPermissions(
+                plan, expectedHerdrPaneID: expectedHerdrPaneID)
+            {
+                return message
+            }
             return nil
         }
     }
@@ -773,12 +780,22 @@ struct HostTabsScreen: View {
 
     private func makeController() -> ConnectionController {
         let currentHost = store.hosts.first { $0.id == host.id } ?? host
+        var resolvedKey: DeviceKeyMaterial = .software(.init())
+        var resolvedHops: [SSHHop] = []
+        var setupError: String?
+        do {
+            resolvedKey = try store.key(for: currentHost)
+            resolvedHops = try store.hops(for: currentHost)
+        } catch {
+            setupError = error.localizedDescription
+        }
         let controller = ConnectionController(
             host: currentHost,
-            key: (try? store.key(for: currentHost)) ?? .software(.init()),
+            key: resolvedKey,
             knownHosts: store.knownHosts,
-            hops: store.hops(for: currentHost),
-            pool: connectionPool
+            hops: resolvedHops,
+            pool: connectionPool,
+            setupError: setupError
         )
         controller.bridge.skipPermissions = { [weak controller] in
             if let tab = tabs.first(where: { $0.controller === controller }) { requestSkipPermissions(tab.id) }

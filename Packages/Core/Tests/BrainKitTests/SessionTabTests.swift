@@ -76,11 +76,11 @@ private final class FocusRecorder {
 
     #expect(await focus("second tab").contains("\"done\""))
     #expect(state.focused.last == .herdrTab(session: "default", workspaceID: "w2", tabID: "w2:t2"))
-    #expect(state.commands.last?.hasSuffix("tab focus 'w2:t2'") == true)
+    #expect(state.commands.last?.contains("tab focus 'w2:t2'") == true)
 
     _ = await focus("hw-proxy")
     #expect(state.focused.last == .herdrTab(session: "default", workspaceID: "w1", tabID: "w1:t1"))
-    #expect(state.commands.last?.hasSuffix("tab focus 'w1:t1'") == true)
+    #expect(state.commands.last?.contains("tab focus 'w1:t1'") == true)
 
     state.tabs = titleTabsWith(currentID: "t3")
     _ = await focus("second tab")

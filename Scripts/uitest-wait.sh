@@ -10,3 +10,14 @@ wait_reachable() {
     echo "uitest: $name on 127.0.0.1:$port not reachable (firewall or port range?)" >&2
     return 1
 }
+
+pick_port() {
+    lo=${PS_TEST_PORT_RANGE%-*}
+    hi=${PS_TEST_PORT_RANGE#*-}
+    for _ in $(seq 1 200); do
+        p=$((lo + $(od -An -N2 -tu2 /dev/urandom) % (hi - lo + 1)))
+        [ "$p" != "${1:-}" ] && ! nc -z 127.0.0.1 "$p" 2>/dev/null && { echo "$p"; return; }
+    done
+    echo "no free port in $PS_TEST_PORT_RANGE" >&2
+    exit 1
+}

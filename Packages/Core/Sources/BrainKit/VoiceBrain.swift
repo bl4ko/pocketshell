@@ -49,6 +49,7 @@ public final class VoiceBrain: ObservableObject {
     @Published public private(set) var lastTiming: TurnTiming?
     @Published public private(set) var waitingPrompts: [WaitingPrompt] = []
     @Published public private(set) var pendingSend: PendingSend?
+    @Published public private(set) var pendingConfirmation: PendingConfirmation?
     public var onDictation: ((String) -> Void)?
     public var onEnded: (() -> Void)?
     public var onUserTurn: ((UserTurn) -> Void)?
@@ -138,12 +139,6 @@ public final class VoiceBrain: ObservableObject {
             self?.delivered(agent.id, text: text, isPrompt: true)
             self?.record(.sent(agent: agent.spokenName, text: text))
         }
-        toolbox.onReconfirmed = { [weak self] confirmed, result in
-            self?.record(
-                .confirmation(
-                    .accepted, question: confirmed.question, action: Self.describe(confirmed.action), by: "voice",
-                    result: result))
-        }
     }
 
     public var isOn: Bool { mode != .off }
@@ -168,6 +163,7 @@ public final class VoiceBrain: ObservableObject {
         interrupted = false
         waitingPrompts = []
         pendingSend = nil
+        pendingConfirmation = nil
         answered = [:]
         notes = []
         driving = [:]
@@ -238,6 +234,7 @@ public final class VoiceBrain: ObservableObject {
         interrupted = false
         waitingPrompts = []
         pendingSend = nil
+        pendingConfirmation = nil
         phase = .listening
         inputLevel = 0
         outputLevel = 0
@@ -537,7 +534,7 @@ public final class VoiceBrain: ObservableObject {
         appendUser(
             "[app: Voice mode started. \(current.spokenName) has an unsent prompt in its input box: «\(draft)». "
                 + "Mention it in one short sentence and offer to finish or send it.]")
-        await converse(id)
+        await converse(id, allowTools: false)
         finish(id)
     }
 
@@ -587,9 +584,9 @@ public final class VoiceBrain: ObservableObject {
         finish(id)
     }
 
-    private func converse(_ id: Int) async {
+    private func converse(_ id: Int, allowTools: Bool = true) async {
         guard let model else { return }
-        for round in 1...6 {
+        for round in 1...(allowTools ? 6 : 1) {
             var reply = ""
             var calls: [ToolCall] = []
             streamingReply = ""
@@ -601,7 +598,7 @@ public final class VoiceBrain: ObservableObject {
             do {
                 let stream = model.stream(
                     conversation.request(system: systemPrompt),
-                    tools: Self.tools)
+                    tools: allowTools ? Self.tools : [])
                 for try await event in stream {
                     guard id == turnID, !Task.isCancelled else { return }
                     if timing?.turn == id, timing?.firstToken == nil { timing?.firstToken = clock() }
@@ -611,7 +608,7 @@ public final class VoiceBrain: ObservableObject {
                         streamingReply = reply
                         mouth.stream(delta, reply: segment)
                     case .toolCalls(let assembled):
-                        calls = assembled
+                        if allowTools { calls = assembled }
                     case .finished:
                         break
                     }
@@ -629,8 +626,8 @@ public final class VoiceBrain: ObservableObject {
             mouth.finish()
             record(.reply(turn: id, reply: segment, generated: reply, toolCalls: calls.map(\.name)))
             appendReply(reply, calls: calls)
-            guard !calls.isEmpty else { return }
-            for call in calls {
+            guard allowTools, !calls.isEmpty else { return }
+            for (index, call) in calls.enumerated() {
                 toolbox.spokenTurns = spokenTurns
                 let driven = drivenAgent(call)
                 if let driven { driving[driven] = .infinity }
@@ -649,29 +646,51 @@ public final class VoiceBrain: ObservableObject {
                 refreshPendingSend()
                 guard id == turnID, !Task.isCancelled else { return }
                 append(.tool(call.id, result))
+                if let pending = toolbox.gate.pending, pending != held {
+                    for remaining in calls.dropFirst(index + 1) {
+                        append(.tool(remaining.id, AgentToolbox.error("Cancelled: waiting for user confirmation.")))
+                    }
+                    record(.spoken(.prompt, text: pending.question))
+                    caption = Caption(.brain, pending.question)
+                    append(.assistant(pending.question))
+                    mouth.speak(pending.question)
+                    return
+                }
             }
         }
     }
 
     public func resolvePendingSend(send: Bool) async {
         guard let pending = toolbox.gate.pending, case .sendPrompt = pending.action else { return }
+        await resolvePendingConfirmation(confirm: send)
+    }
+
+    public func resolvePendingConfirmation(confirm: Bool) async {
+        guard let pending = toolbox.gate.pending else { return }
         toolbox.gate.cancel()
         refreshPendingSend()
         if machine.phase == .speaking { mouth.stop() }
-        guard send else {
+        let isSend = if case .sendPrompt = pending.action { true } else { false }
+        guard confirm else {
             record(
                 .confirmation(
                     .declined, question: pending.question, action: Self.describe(pending.action), by: "tap"))
-            notes.append("[app: The user tapped Cancel for \"\(pending.question)\". Nothing was sent.]")
+            let nothing = isSend ? "Nothing was sent." : "Nothing was done."
+            notes.append("[app: The user tapped Cancel for \"\(pending.question)\". \(nothing)]")
             return
         }
+        let driven = AgentToolbox.agentID(pending.action)
+        if let driven { driving[driven] = .infinity }
         let result = await toolbox.perform(pending.action)
+        if let driven { driving[driven] = clock() + Self.toolGrace }
+        noteDelivery(pending.action, result: result)
         record(
             .confirmation(
                 .accepted, question: pending.question, action: Self.describe(pending.action), by: "tap",
                 result: result))
         if let failure = AgentToolbox.failure(result) { detail = failure }
-        notes.append("[app: The user tapped Send for \"\(pending.question)\". Result: \(result)]")
+        let verb = isSend ? "Send" : "Confirm"
+        notes.append("[app: The user tapped \(verb) for \"\(pending.question)\". Result: \(result)]")
     }
 
     private var spokenTurns: [String] {
@@ -684,7 +703,9 @@ public final class VoiceBrain: ObservableObject {
     }
 
     private func refreshPendingSend() {
-        guard let pending = toolbox.gate.pending, case .sendPrompt(let id, let text) = pending.action else {
+        let pending = toolbox.gate.pending
+        if pendingConfirmation != pending { pendingConfirmation = pending }
+        guard let pending, case .sendPrompt(let id, let text) = pending.action else {
             if pendingSend != nil { pendingSend = nil }
             return
         }
@@ -802,7 +823,7 @@ public final class VoiceBrain: ObservableObject {
         telling = reply
         appendUser(Self.replyNote(reply))
         turnTask = Task { [weak self] in
-            await self?.converse(id)
+            await self?.converse(id, allowTools: false)
             self?.finish(id)
         }
     }

@@ -572,7 +572,7 @@ final class SessionMonitor: ObservableObject {
         else { return }
 
         relayAttempted.insert(provision.url)
-        await relayPairing.configure(from: provision, hostName: host.name)
+        relayPairing.proposePairing(provision, hostName: host.name)
     }
 
     func connection(for host: HostConfig) async -> (any MonitorConnection)? {

@@ -35,9 +35,20 @@ public struct PushRelayProvision: Equatable, Sendable {
         return components.url?.absoluteString
     }
 
+    public static func origin(of value: String) -> String? {
+        guard let components = URLComponents(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
+            let scheme = components.scheme?.lowercased(), !scheme.isEmpty,
+            let host = components.host?.lowercased(), !host.isEmpty
+        else { return nil }
+        if let port = components.port {
+            let isDefault = (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+            return isDefault ? "\(scheme)://\(host)" : "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
     public func shouldConfigure(currentURL: String?, isConfigured: Bool, attempted: Set<String>) -> Bool {
-        if attempted.contains(url) { return false }
-        if isConfigured, let currentURL, Self.normalizedURL(currentURL) == url { return false }
+        if isConfigured || attempted.contains(url) { return false }
         return true
     }
 }

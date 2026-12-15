@@ -32,6 +32,8 @@ struct PocketshellApp: App {
     @StateObject private var store: AppStore
     @StateObject private var lock = AppLockController()
     @StateObject private var monitor: SessionMonitor
+    @ObservedObject private var hostKeyApproval = HostKeyApprovalCoordinator.shared
+    @ObservedObject private var pushRelay = PushRelayClient.shared
     private let keepAlive = BackgroundKeepAlive()
 
     init() {
@@ -76,6 +78,24 @@ struct PocketshellApp: App {
                 .environmentObject(monitor)
                 .environment(\.dynamicTypeSize, dynamicTypeSize)
                 .overlay { AppLockOverlay(lock: lock) }
+                .hostKeyApprovalAlert(hostKeyApproval)
+                .alert(
+                    "Use push relay?",
+                    isPresented: Binding(
+                        get: { hostKeyApproval.pending == nil && pushRelay.pendingPairing != nil },
+                        set: { if !$0 { pushRelay.dismissPendingPairing() } }
+                    ),
+                    presenting: pushRelay.pendingPairing
+                ) { pending in
+                    Button("Use Push Relay") {
+                        Task { await pushRelay.confirmPairing(pending) }
+                    }
+                    Button("Ignore", role: .cancel) { pushRelay.dismissPendingPairing() }
+                } message: { pending in
+                    Text(
+                        "\(pending.hostName) advertised push relay:\n\(pending.provision.url)\n\nOnly confirm if you control this relay."
+                    )
+                }
                 .onAppear {
                     if lock.isLocked {
                         lock.authenticate()

@@ -117,3 +117,35 @@ private let keyB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFhbnFTQb8zGKf22dBN9pd6G
     }
     #expect(try store.entries().count == count)
 }
+
+@Test func hostIDPinEnforcedAcrossAlternateHostnamesAndLegacyEntries() throws {
+    let (store, url) = tempStore()
+    defer { try? FileManager.default.removeItem(at: url) }
+    let hostID = UUID()
+    try store.trust(hostID: hostID, host: "lan.local", port: 22, publicKeyLine: keyA)
+    #expect(
+        try store.check(hostID: hostID, hostnames: ["lan.local", "vpn.example.com"], port: 22, publicKeyLine: keyA)
+            == .match)
+    guard
+        case .mismatch = try store.check(
+            hostID: hostID, hostnames: ["vpn.example.com"], port: 22, publicKeyLine: keyB)
+    else {
+        Issue.record("expected mismatch when alternate hostname presents different key")
+        return
+    }
+    try store.revoke(hostID: hostID, hostnames: ["lan.local", "vpn.example.com"], port: 22)
+    #expect(try store.fingerprint(hostID: hostID, hostnames: ["lan.local", "vpn.example.com"], port: 22) == nil)
+    #expect(
+        try store.check(hostID: hostID, hostnames: ["lan.local", "vpn.example.com"], port: 22, publicKeyLine: keyB)
+            == .firstUse)
+
+    let legacyHostID = UUID()
+    try store.trust(host: "lan.local", port: 22, publicKeyLine: keyA)
+    guard
+        case .mismatch = try store.check(
+            hostID: legacyHostID, hostnames: ["lan.local", "vpn.example.com"], port: 22, publicKeyLine: keyB)
+    else {
+        Issue.record("expected mismatch against legacy primary hostname pin")
+        return
+    }
+}

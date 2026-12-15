@@ -70,7 +70,8 @@
         return SSHConnection(
             host: sshd.hostConfig(),
             key: sshd.clientKeyMaterial,
-            knownHosts: KnownHostsStore(fileURL: file)
+            knownHosts: KnownHostsStore(fileURL: file),
+            onUnknownHostKey: { _ in true }
         )
     }
 #endif

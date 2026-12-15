@@ -234,6 +234,38 @@ final class AppStore: ObservableObject {
         saveConfigToCloud()
     }
 
+    @discardableResult
+    func importConfig(_ config: ConfigExport, options: ConfigImportOptions = .safeDefault) -> ConfigExport {
+        let sanitized = config.sanitized(existingHosts: hosts, options: options)
+        let previousVoiceOrigin = VoiceSync.origin(of: defaults.string(forKey: BrainSettings.baseURLKey))
+        applyingConfig = true
+        if !sanitized.hosts.isEmpty {
+            hosts = ConfigExport.mergeByID(existing: hosts, incoming: sanitized.hosts)
+        }
+        if !sanitized.vncHosts.isEmpty {
+            vncHosts = ConfigExport.mergeByID(existing: vncHosts, incoming: sanitized.vncHosts)
+        }
+        if !sanitized.snippets.isEmpty {
+            snippets = ConfigExport.mergeByID(existing: snippets, incoming: sanitized.snippets)
+        }
+        if !sanitized.toolbarKeys.isEmpty {
+            toolbarKeys = ConfigExport.mergeByID(existing: toolbarKeys, incoming: sanitized.toolbarKeys)
+        }
+        if options.includeKnownHosts, !sanitized.knownHosts.isEmpty {
+            try? knownHosts.merge(sanitized.knownHosts)
+        }
+        applyingConfig = false
+        if options.includeVoice, let importedVoice = sanitized.voice {
+            voice.receive(settings: importedVoice)
+            let newVoiceOrigin = VoiceSync.origin(of: defaults.string(forKey: BrainSettings.baseURLKey))
+            if newVoiceOrigin != previousVoiceOrigin, newVoiceOrigin != nil {
+                voice.clearLocalKey(account: BrainSettings.apiKeyAccount)
+            }
+        }
+        saveConfigToCloud()
+        return sanitized
+    }
+
     func setCloudSyncEnabled(_ enabled: Bool) {
         lastSavedCloudConfig = nil
         guard enabled else { return }

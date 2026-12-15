@@ -16,6 +16,7 @@ struct HostFormView: View {
     @State private var tmuxSession = ""
     @State private var onConnectCommand = ""
     @State private var proxyJump: UUID?
+    @State private var hostKeyFingerprint: String?
     @AppStorage(AppSettings.iCloudCredentialsSyncKey) private var credentialsSync = false
 
     var body: some View {
@@ -62,6 +63,19 @@ struct HostFormView: View {
                         "Running Herdr sessions are discovered automatically. With a tmux session set, connecting also lists its windows."
                     )
                 }
+                if let host, let fingerprint = hostKeyFingerprint {
+                    Section("SSH Host Key") {
+                        Text(fingerprint)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                        Button("Forget Host Key", role: .destructive) {
+                            try? store.knownHosts.revoke(hostID: host.id, hostnames: host.hostnames, port: host.port)
+                            hostKeyFingerprint = nil
+                            store.saveConfigToCloud()
+                        }
+                        .accessibilityIdentifier("host.forgetHostKey")
+                    }
+                }
             }
             .navigationTitle(host == nil ? "Add Host" : "Edit Host")
             .toolbar {
@@ -85,6 +99,8 @@ struct HostFormView: View {
                 tmuxSession = host.tmuxSession ?? ""
                 onConnectCommand = host.onConnectCommand ?? ""
                 proxyJump = host.proxyJump
+                hostKeyFingerprint = try? store.knownHosts.fingerprint(
+                    hostID: host.id, hostnames: host.hostnames, port: host.port)
             }
             .themedScreen()
         }

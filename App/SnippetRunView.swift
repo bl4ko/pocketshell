@@ -41,6 +41,7 @@ struct SnippetRunView: View {
             .task { await run() }
             .themedScreen()
         }
+        .hostKeyApprovalAlert()
     }
 
     private func outputText(_ text: String) -> some View {
@@ -55,7 +56,8 @@ struct SnippetRunView: View {
         do {
             let key = try store.key(for: host)
             let connection = SSHConnection(
-                host: host, key: key, knownHosts: store.knownHosts, hops: store.hops(for: host))
+                host: host, key: key, knownHosts: store.knownHosts, hops: store.hops(for: host),
+                onUnknownHostKey: { await HostKeyApprovalCoordinator.shared.requestApproval($0) })
             try await connection.connect()
             let output = try await connection.exec(snippet.command)
             await connection.disconnect()

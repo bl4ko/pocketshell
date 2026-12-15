@@ -24,13 +24,63 @@ public struct KnownHostsStore: Sendable {
         return stored == presented ? .match : .mismatch(stored: stored, presented: presented)
     }
 
+    public func check(hostID: UUID, hostnames: [String], port: Int, publicKeyLine: String) throws -> Verdict {
+        let presented = Self.fingerprint(publicKeyLine: publicKeyLine)
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        let entries = try read()
+        if let stored = entries[Self.hostKey(id: hostID)] {
+            return stored == presented ? .match : .mismatch(stored: stored, presented: presented)
+        }
+        var matched = false
+        for hostname in hostnames {
+            guard let stored = entries[key(hostname, port)] else { continue }
+            if stored != presented {
+                return .mismatch(stored: stored, presented: presented)
+            }
+            matched = true
+        }
+        return matched ? .match : .firstUse
+    }
+
     public func trust(host: String, port: Int, publicKeyLine: String) throws {
         Self.lock.lock()
         defer { Self.lock.unlock() }
         var entries = try read()
         entries[key(host, port)] = Self.fingerprint(publicKeyLine: publicKeyLine)
-        let data = try JSONEncoder().encode(entries)
-        try data.write(to: fileURL, options: .atomic)
+        try write(entries)
+    }
+
+    public func trust(hostID: UUID, host: String, port: Int, publicKeyLine: String) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        var entries = try read()
+        let fp = Self.fingerprint(publicKeyLine: publicKeyLine)
+        entries[Self.hostKey(id: hostID)] = fp
+        entries[key(host, port)] = fp
+        try write(entries)
+    }
+
+    public func fingerprint(hostID: UUID, hostnames: [String], port: Int) throws -> String? {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        let entries = try read()
+        if let stored = entries[Self.hostKey(id: hostID)] { return stored }
+        for hostname in hostnames {
+            if let stored = entries[key(hostname, port)] { return stored }
+        }
+        return nil
+    }
+
+    public func revoke(hostID: UUID, hostnames: [String], port: Int) throws {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        var entries = try read()
+        entries.removeValue(forKey: Self.hostKey(id: hostID))
+        for hostname in hostnames {
+            entries.removeValue(forKey: key(hostname, port))
+        }
+        try write(entries)
     }
 
     public func entries() throws -> [String: String] {
@@ -46,8 +96,11 @@ public struct KnownHostsStore: Sendable {
         for (key, value) in incoming where entries[key] == nil {
             entries[key] = value
         }
-        let data = try JSONEncoder().encode(entries)
-        try data.write(to: fileURL, options: .atomic)
+        try write(entries)
+    }
+
+    public static func hostKey(id: UUID) -> String {
+        "host:\(id.uuidString.lowercased())"
     }
 
     public static func fingerprint(publicKeyLine: String) -> String {
@@ -62,6 +115,11 @@ public struct KnownHostsStore: Sendable {
 
     private func key(_ host: String, _ port: Int) -> String {
         "\(host):\(port)"
+    }
+
+    private func write(_ entries: [String: String]) throws {
+        let data = try JSONEncoder().encode(entries)
+        try data.write(to: fileURL, options: .atomic)
     }
 
     private func read() throws -> [String: String] {

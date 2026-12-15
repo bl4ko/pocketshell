@@ -1,4 +1,5 @@
 import Combine
+import Crypto
 import Foundation
 import HerdrKit
 import KeyKit
@@ -6,11 +7,17 @@ import Models
 import SSHKit
 import UIKit
 
+struct PendingRelayPairing: Equatable, Identifiable {
+    var id: String { provision.url }
+    let provision: PushRelayProvision
+    let hostName: String
+}
+
 @MainActor
 protocol RelayAutoPairing: AnyObject {
     var isConfigured: Bool { get }
     var configuredURL: String? { get }
-    func configure(from provision: PushRelayProvision, hostName: String) async
+    func proposePairing(_ provision: PushRelayProvision, hostName: String)
 }
 
 @MainActor
@@ -20,6 +27,7 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
     @Published private(set) var status: String?
     @Published private(set) var isWorking = false
     @Published private(set) var configuredURL: String?
+    @Published private(set) var pendingPairing: PendingRelayPairing?
 
     private static let pairingAccount = "push-relay-pairing"
     private static let hostAccountPrefix = "push-relay-host-"
@@ -36,18 +44,37 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
             && PasswordVault.get(account: Self.pairingAccount) != nil
     }
 
-    func configure(from provision: PushRelayProvision, hostName: String) async {
+    func proposePairing(_ provision: PushRelayProvision, hostName: String) {
+        guard !isConfigured, pendingPairing == nil else { return }
+        pendingPairing = PendingRelayPairing(provision: provision, hostName: hostName)
+    }
+
+    func confirmPairing(_ pending: PendingRelayPairing) async {
+        if pendingPairing?.id == pending.id {
+            pendingPairing = nil
+        }
         do {
             try await configure(
-                urlString: provision.url, pairingSecret: provision.pairingSecret,
-                status: "Push relay configured from \(hostName).")
+                urlString: pending.provision.url, pairingSecret: pending.provision.pairingSecret,
+                status: "Push relay configured from \(pending.hostName).")
         } catch {
             status = error.localizedDescription
         }
     }
 
+    func dismissPendingPairing() {
+        pendingPairing = nil
+    }
+
     func hasInstalledPlugin(hostID: UUID) -> Bool {
-        PasswordVault.get(account: Self.hostAccountPrefix + hostID.uuidString.lowercased()) != nil
+        guard let endpoint = try? relayURL() else { return false }
+        return PasswordVault.get(account: Self.hostAccount(hostID: hostID, endpoint: endpoint)) != nil
+    }
+
+    static func hostAccount(hostID: UUID, endpoint: URL) -> String {
+        let origin = PushRelayProvision.origin(of: endpoint.absoluteString) ?? endpoint.absoluteString.lowercased()
+        let digest = SHA256.hash(data: Data(origin.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "\(hostAccountPrefix)\(digest)-\(hostID.uuidString.lowercased())"
     }
 
     func startIfConfigured() {
@@ -109,14 +136,15 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
         do {
             let endpoint = try relayURL()
             let pairingSecret = try pairingSecret()
-            let account = Self.hostAccountPrefix + host.id.uuidString.lowercased()
+            let account = Self.hostAccount(hostID: host.id, endpoint: endpoint)
             let hostSecret = PasswordVault.get(account: account) ?? Self.makeSecret()
             let key = try store.key(for: host)
             let connection = SSHConnection(
                 host: host,
                 key: key,
                 knownHosts: store.knownHosts,
-                hops: store.hops(for: host)
+                hops: store.hops(for: host),
+                onUnknownHostKey: { await HostKeyApprovalCoordinator.shared.requestApproval($0) }
             )
             do {
                 try await connection.connect()

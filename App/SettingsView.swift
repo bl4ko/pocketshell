@@ -54,6 +54,7 @@ struct SettingsView: View {
     @State private var exportDocument: ConfigDocument?
     @State private var exporting = false
     @State private var importing = false
+    @State private var pendingImport: PendingConfigImport?
     @State private var importResult: String?
     var body: some View {
         List {
@@ -113,6 +114,26 @@ struct SettingsView: View {
                         }
                         .disabled(pushRelay.isWorking)
                     }
+                }
+                if let pending = pushRelay.pendingPairing {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Push relay discovered on \(pending.hostName)")
+                            .font(.subheadline.weight(.semibold))
+                        Text(pending.provision.url)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                        HStack {
+                            Button("Use Push Relay") {
+                                Task { await pushRelay.confirmPairing(pending) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Button("Ignore", role: .cancel) {
+                                pushRelay.dismissPendingPairing()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.vertical, 4)
                 }
                 if let status = pushRelay.status {
                     Text(status)
@@ -207,9 +228,20 @@ struct SettingsView: View {
                 importResult = "Import failed — not a pocketshell config file."
                 return
             }
-            store.applyConfig(config)
-            importResult =
-                "Imported \(config.hosts.count) hosts, \(config.vncHosts.count) desktops, \(config.snippets.count) snippets."
+            pendingImport = PendingConfigImport(config: config)
+        }
+        .sheet(item: $pendingImport) { item in
+            ConfigImportReviewSheet(
+                config: item.config,
+                existingHosts: store.hosts,
+                onConfirm: { options in
+                    let applied = store.importConfig(item.config, options: options)
+                    pendingImport = nil
+                    importResult =
+                        "Imported \(applied.hosts.count) hosts, \(applied.vncHosts.count) desktops, \(applied.snippets.count) snippets."
+                },
+                onCancel: { pendingImport = nil }
+            )
         }
         .alert(importResult ?? "", isPresented: importAlertShown) {
             Button("OK") { importResult = nil }
@@ -244,5 +276,89 @@ struct SettingsView: View {
             green: Double(rgb.green) / 255,
             blue: Double(rgb.blue) / 255
         )
+    }
+}
+
+private struct PendingConfigImport: Identifiable {
+    let id = UUID()
+    let config: ConfigExport
+}
+
+private struct ConfigImportReviewSheet: View {
+    let config: ConfigExport
+    let existingHosts: [HostConfig]
+    let onConfirm: (ConfigImportOptions) -> Void
+    let onCancel: () -> Void
+    @State private var options = ConfigImportOptions.safeDefault
+
+    var body: some View {
+        let summary = config.importSummary(existingHosts: existingHosts, voiceBaseURLKey: BrainSettings.baseURLKey)
+        NavigationStack {
+            Form {
+                Section("Summary") {
+                    Text("\(summary.newHosts.count) new hosts")
+                    if !summary.overwrittenHosts.isEmpty {
+                        Text("\(summary.overwrittenHosts.count) existing hosts would be overwritten")
+                            .foregroundStyle(.orange)
+                    }
+                    if summary.vncHostCount > 0 {
+                        Text("\(summary.vncHostCount) VNC desktops")
+                    }
+                    if summary.snippetCount > 0 {
+                        Text("\(summary.snippetCount) snippets")
+                    }
+                    if summary.knownHostsCount > 0 {
+                        Text("\(summary.knownHostsCount) SSH known host keys")
+                    }
+                    if let voiceURL = summary.voiceBaseURL {
+                        Text("Voice endpoint: \(voiceURL)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.orange)
+                    }
+                }
+                if !summary.hostsWithOnConnect.isEmpty {
+                    Section("On-connect commands") {
+                        ForEach(summary.hostsWithOnConnect) { host in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(host.name).font(.subheadline.weight(.semibold))
+                                Text(host.onConnectCommand ?? "")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                }
+                Section("Sensitive items (off by default)") {
+                    if !summary.overwrittenHosts.isEmpty {
+                        Toggle("Overwrite existing hosts", isOn: $options.allowHostOverwrites)
+                    }
+                    if !summary.hostsWithOnConnect.isEmpty {
+                        Toggle("Include on-connect commands", isOn: $options.allowOnConnectCommands)
+                    }
+                    if summary.knownHostsCount > 0 {
+                        Toggle("Trust imported SSH host keys", isOn: $options.includeKnownHosts)
+                    }
+                    if summary.hasVoiceSettings {
+                        Toggle("Import voice settings", isOn: $options.includeVoice)
+                        if options.includeVoice, summary.voiceBaseURL != nil {
+                            Text("Changing the voice endpoint origin clears the saved Voice Brain API key.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Review Config Import")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onCancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Import") { onConfirm(options) }
+                        .accessibilityIdentifier("config.import.confirm")
+                }
+            }
+        }
     }
 }

@@ -124,7 +124,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                         HStack {
                             Button("Use Push Relay") {
-                                Task { await pushRelay.confirmPendingPairing() }
+                                Task { await pushRelay.confirmPairing(pending) }
                             }
                             .buttonStyle(.borderedProminent)
                             Button("Ignore", role: .cancel) {

@@ -49,9 +49,10 @@ final class PushRelayClient: ObservableObject, RelayAutoPairing {
         pendingPairing = PendingRelayPairing(provision: provision, hostName: hostName)
     }
 
-    func confirmPendingPairing() async {
-        guard let pending = pendingPairing else { return }
-        pendingPairing = nil
+    func confirmPairing(_ pending: PendingRelayPairing) async {
+        if pendingPairing?.id == pending.id {
+            pendingPairing = nil
+        }
         do {
             try await configure(
                 urlString: pending.provision.url, pairingSecret: pending.provision.pairingSecret,

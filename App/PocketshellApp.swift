@@ -78,21 +78,7 @@ struct PocketshellApp: App {
                 .environmentObject(monitor)
                 .environment(\.dynamicTypeSize, dynamicTypeSize)
                 .overlay { AppLockOverlay(lock: lock) }
-                .alert(
-                    "Trust SSH host key?",
-                    isPresented: Binding(
-                        get: { hostKeyApproval.pending != nil },
-                        set: { if !$0 { hostKeyApproval.respond(trust: false) } }
-                    ),
-                    presenting: hostKeyApproval.pending
-                ) { _ in
-                    Button("Trust") { hostKeyApproval.respond(trust: true) }
-                    Button("Cancel", role: .cancel) { hostKeyApproval.respond(trust: false) }
-                } message: { challenge in
-                    Text(
-                        "\(challenge.hostName) (\(challenge.hostname):\(challenge.port))\n\(challenge.keyType)\n\(challenge.fingerprint)\n\nVerify this fingerprint before trusting."
-                    )
-                }
+                .hostKeyApprovalAlert(hostKeyApproval)
                 .alert(
                     "Use push relay?",
                     isPresented: Binding(
@@ -100,9 +86,9 @@ struct PocketshellApp: App {
                         set: { if !$0 { pushRelay.dismissPendingPairing() } }
                     ),
                     presenting: pushRelay.pendingPairing
-                ) { _ in
+                ) { pending in
                     Button("Use Push Relay") {
-                        Task { await pushRelay.confirmPendingPairing() }
+                        Task { await pushRelay.confirmPairing(pending) }
                     }
                     Button("Ignore", role: .cancel) { pushRelay.dismissPendingPairing() }
                 } message: { pending in

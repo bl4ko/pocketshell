@@ -41,6 +41,7 @@ struct SnippetRunView: View {
             .task { await run() }
             .themedScreen()
         }
+        .hostKeyApprovalAlert()
     }
 
     private func outputText(_ text: String) -> some View {

@@ -9,7 +9,7 @@ import Testing
 #if os(macOS)
     @Suite(.serialized) struct ShellStreamCoalescingTests {
         @Test func bulkShellOutputArrivesWhole() async throws {
-            let sshd = try TestSSHD()
+            let sshd = try await TestSSHD()
             defer { sshd.stop() }
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")

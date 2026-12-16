@@ -24,7 +24,7 @@
             .timeLimit(.minutes(3))
         )
         func negotiatesPostQuantumHybridKeyExchange() async throws {
-            let sshd = try TestSSHD(kexAlgorithms: "mlkem768x25519-sha256")
+            let sshd = try await TestSSHD(kexAlgorithms: "mlkem768x25519-sha256")
             defer { sshd.stop() }
             for attempt in 0..<24 {
                 try await connectAndExec(sshd, marker: "pq-\(attempt)")
@@ -32,7 +32,7 @@
         }
 
         @Test(.timeLimit(.minutes(1))) func fallsBackToCurve25519WhenServerOffersOnlyIt() async throws {
-            let sshd = try TestSSHD(kexAlgorithms: "curve25519-sha256")
+            let sshd = try await TestSSHD(kexAlgorithms: "curve25519-sha256")
             defer { sshd.stop() }
             for attempt in 0..<3 {
                 try await connectAndExec(sshd, marker: "classic-\(attempt)")

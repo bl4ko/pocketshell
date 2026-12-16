@@ -1,7 +1,7 @@
 import Foundation
 
 struct ArrowPrompt {
-    private(set) var visible = false
+    private var visible = false
     private var missingSince: ContinuousClock.Instant?
     var needsRecheck: Bool { missingSince != nil }
 
@@ -20,7 +20,7 @@ struct ArrowPrompt {
         "arrows to move", "arrows to navigate", "↑/k", "↓/j",
     ].map { Array($0.utf8) }
     private static let standaloneFooterHints = [
-        "use arrows to move", "arrows to navigate", "arrows to move",
+        "[use arrows to move", "(use arrow keys)",
     ].map { Array($0.utf8) }
     private static let confirmSymbols = ["↵", "⏎"].map { Array($0.utf8) }
     private static let confirmVerbs = [
@@ -130,7 +130,7 @@ struct ArrowPrompt {
         var lastRadioUnselected: Int?
 
         for row in rows {
-            if (row.confirm || row.nav) && row.index >= minMatchIndex {
+            if row.confirm, row.option == nil, row.index >= minMatchIndex {
                 if hasOptionPair(marked: lastNumberedMarked, unselected: lastNumberedUnselected, before: row.index)
                     || hasOptionPair(marked: lastRadioMarked, unselected: lastRadioUnselected, before: row.index)
                 {

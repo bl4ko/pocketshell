@@ -154,6 +154,28 @@ struct ArrowPromptTests {
                 "  the footer updates",
             ],
             [
+                "+ Use arrows to move the cursor."
+            ],
+            [
+                "❯ Please make the TUI use arrows to move between rows"
+            ],
+            [
+                "use the",
+                "arrows to navigate between items.",
+                "❯ ",
+            ],
+            [
+                "[x] Install dependencies",
+                "[ ] Write tests",
+                "[ ] Support arrow keys in search",
+            ],
+            [
+                "❯ 1. fix the panel",
+                "  2. update tests",
+                "  3. make the up/down keys work",
+                "  and check the arrow keys still work",
+            ],
+            [
                 "? Choose a branch: [Use arrows to move]",
                 "> main",
                 "  develop",

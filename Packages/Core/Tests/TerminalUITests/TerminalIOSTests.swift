@@ -553,5 +553,29 @@
             #expect(!field.isFirstResponder)
             withExtendedLifetime(window) {}
         }
+
+        @MainActor
+        @Test func imeCompositionWrapsLongTextWithinVisibleBounds() {
+            let overlay = IMECompositionView()
+            let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+            let visible = CGRect(x: 0, y: 0, width: 200, height: 300)
+            let shortCaret = CGRect(x: 10, y: 40, width: 10, height: 20)
+            overlay.update(
+                text: "かな", clause: NSRange(location: 0, length: 2), font: font,
+                foreground: .white, background: .black, caret: shortCaret, visible: visible)
+            let singleLineHeight = overlay.frame.height
+            #expect(!overlay.isHidden)
+            #expect(overlay.frame.width < visible.width)
+
+            let longText = String(repeating: "あいうえお", count: 12)
+            let bottomCaret = CGRect(x: 80, y: 280, width: 10, height: 20)
+            overlay.update(
+                text: longText, clause: NSRange(location: 0, length: 5), font: font,
+                foreground: .white, background: .black, caret: bottomCaret, visible: visible)
+            #expect(overlay.frame.width <= visible.width)
+            #expect(overlay.frame.height > singleLineHeight)
+            #expect(overlay.frame.minY >= visible.minY)
+            #expect(overlay.frame.maxY == bottomCaret.maxY)
+        }
     #endif
 #endif

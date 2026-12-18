@@ -8,6 +8,7 @@
         private let bridge: TerminalBridge
         private let onStationaryPress: (CGPoint) -> Void
         private var origin = CGPoint.zero
+        private var pressPoint = CGPoint.zero
         private var movement: CursorGesture.Movement?
         private var repeatGate = CursorGesture.RepeatGate()
         private var repeatTask: Task<Void, Never>?
@@ -44,20 +45,18 @@
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool { false }
 
-        @objc private func handlePress(_ gesture: UILongPressGestureRecognizer) {
+        @objc func handlePress(_ gesture: UILongPressGestureRecognizer) {
             guard let view else { return }
             let point = gesture.location(in: view)
             let windowPoint = gesture.location(in: view.window)
             switch gesture.state {
             case .began:
                 origin = windowPoint
+                pressPoint = point
                 moved = false
                 selecting = bridge.selectMode || view.selectionActive
                 bridge.userInteracted?()
-                if selecting {
-                    if !view.grabSelectionHandle(at: point, slop: 30) { view.selectWord(at: point) }
-                    return
-                }
+                if selecting { return }
                 indicator.frame = CGRect(x: view.bounds.minX + 12, y: view.bounds.minY + 12, width: 104, height: 52)
                 indicator.text = "← ↑ ↓ →"
                 indicator.isHidden = false
@@ -75,6 +74,14 @@
                 }
             case .changed:
                 if selecting {
+                    // A second hold near a handle is still a word press until the finger drags.
+                    if !moved {
+                        guard hypot(windowPoint.x - origin.x, windowPoint.y - origin.y) >= 10 else { return }
+                        moved = true
+                        if !view.grabSelectionHandle(at: pressPoint) {
+                            view.startPointerSelection(at: pressPoint)
+                        }
+                    }
                     if view.selectionHandleDragActive {
                         view.dragSelectionHandle(to: point)
                     } else {
@@ -93,13 +100,23 @@
                 movement = next
                 sendPendingKey()
             case .ended:
-                let stationary = !moved && !selecting
                 stop()
-                view.endSelectionHandleDrag()
-                if stationary { onStationaryPress(point) }
+                if !moved {
+                    if selecting {
+                        view.selectWord(at: pressPoint)
+                    } else {
+                        onStationaryPress(pressPoint)
+                    }
+                } else if selecting {
+                    if view.selectionHandleDragActive {
+                        view.endSelectionHandleDrag()
+                    } else {
+                        view.copyFinishedSelection()
+                    }
+                }
             case .cancelled, .failed:
                 stop()
-                view.endSelectionHandleDrag()
+                view.endSelectionHandleDrag(cancelled: true)
             default:
                 break
             }

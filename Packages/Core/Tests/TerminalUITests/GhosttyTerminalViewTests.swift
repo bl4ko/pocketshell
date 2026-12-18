@@ -90,6 +90,34 @@
             #expect(!view.selectionActive)
         }
 
+        #if !targetEnvironment(macCatalyst)
+            @Test func finishedSelectionsGoStraightToThePasteboard() {
+                let view = makeGhostty()
+                var copied: [String] = []
+                view.writePasteboard = { copied.append($0) }
+                view.feed(Data("foo barbaz qux".utf8))
+                view.selectWord(at: point(view, col: 5, row: 0))
+                #expect(copied == ["barbaz"])
+                #expect(view.grabSelectionHandle(at: point(view, col: 9, row: 0)))
+                view.dragSelectionHandle(to: point(view, col: 13, row: 0))
+                #expect(copied == ["barbaz"])
+                view.endSelectionHandleDrag()
+                #expect(copied == ["barbaz", "barbaz qux"])
+                view.endSelectionHandleDrag()
+                #expect(copied.count == 2)
+            }
+
+            @Test func blankPressDoesNotCopyThePreviousSelection() {
+                let view = makeGhostty()
+                var copies: [String] = []
+                view.writePasteboard = { copies.append($0) }
+                view.feed(Data("previous".utf8))
+                view.selectWord(at: point(view, col: 2, row: 0))
+                view.selectWord(at: point(view, col: 2, row: 4))
+                #expect(copies == ["previous"])
+            }
+        #endif
+
         @Test func editMenuOffersCopyOnlyWithASelection() {
             let view = makeGhostty()
             view.feed(Data("foo bar".utf8))
@@ -136,9 +164,16 @@
         @Test func editMenuSelectAllSelectsTheWholeBuffer() {
             let view = makeGhostty()
             view.feed(Data("first\r\nsecond".utf8))
+            var copies: [String] = []
+            view.writePasteboard = { copies.append($0) }
             let selectAll = #selector(UIResponderStandardEditActions.selectAll(_:))
             #expect(view.canPerformAction(selectAll, withSender: nil))
             view.selectAll(nil)
+            #if targetEnvironment(macCatalyst)
+                #expect(copies.isEmpty)
+            #else
+                #expect(copies == ["first\nsecond"])
+            #endif
             #expect(view.selectedText() == "first\nsecond")
         }
 

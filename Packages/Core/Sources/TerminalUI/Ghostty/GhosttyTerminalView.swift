@@ -513,19 +513,29 @@
         }
 
         func selectWord(at point: CGPoint) {
+            clearSelection()
             if let selection = terminal.selectWord(at: screenPoint(point)) {
                 selectionPivot = selection.start
                 rectangularSelection = false
             }
-            setNeedsRender()
+            copyFinishedSelection()
         }
 
         func selectRow(at point: CGPoint) {
+            clearSelection()
             if let selection = terminal.selectLine(at: screenPoint(point)) {
                 selectionPivot = selection.start
                 rectangularSelection = false
             }
-            setNeedsRender()
+            copyFinishedSelection()
+        }
+
+        func copyFinishedSelection() {
+            #if !targetEnvironment(macCatalyst)
+                if let text = terminal.selectionText(), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    writePasteboard(text)
+                }
+            #endif
         }
 
         func isNearCaret(_ point: CGPoint) -> Bool {
@@ -547,12 +557,15 @@
             if let selection = terminal.selectAll() {
                 selectionPivot = selection.start
                 rectangularSelection = false
+                copyFinishedSelection()
             }
             setNeedsRender()
         }
 
         func showEditMenu(at point: CGPoint) {
             #if !targetEnvironment(macCatalyst)
+                // Raising the keyboard to show Copy can slide the selected rows offscreen.
+                guard isFirstResponder || !selectionActive else { return }
                 editMenuPoint = point
                 _ = becomeFirstResponder()
                 editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
@@ -599,8 +612,10 @@
             setNeedsRender()
         }
 
-        func endSelectionHandleDrag() {
+        func endSelectionHandleDrag(cancelled: Bool = false) {
+            guard handleGrab != nil else { return }
             handleGrab = nil
+            if !cancelled { copyFinishedSelection() }
         }
 
         private func handlePaint() -> HandlePaint? {

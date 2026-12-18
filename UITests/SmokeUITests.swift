@@ -56,7 +56,8 @@ final class SmokeUITests: XCTestCase {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
                 #"{"sessions":[{"name":"psh-uitest-kbd","default":false,"running":true}]}"#
         }
-        if name.contains("testHerdrSelectDrag") || name.contains("testKeyboardKeepsHerdr")
+        if name.contains("testHerdrSelectDrag") || name.contains("testHerdrLongPress")
+            || name.contains("testKeyboardKeepsHerdr")
             || name.contains("testZHerdrNative"),
             let session = ProcessInfo.processInfo.environment["PS_TEST_HERDR_SELECT"]
         {
@@ -171,7 +172,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertFalse(app.keyboards.element.exists)
     }
 
-    func testHerdrSelectDragCopiesOnlyThePane() throws {
+    private func openHerdrSelectionFixture() throws -> XCUIElement {
         guard let session = ProcessInfo.processInfo.environment["PS_TEST_HERDR_SELECT"], !session.isEmpty else {
             throw XCTSkip("PS_TEST_HERDR_SELECT not set; Herdr select test skipped")
         }
@@ -187,6 +188,11 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 20))
         sleep(3)
+        return terminal
+    }
+
+    func testHerdrSelectDragCopiesOnlyThePane() throws {
+        let terminal = try openHerdrSelectionFixture()
         UIPasteboard.general.string = ""
         let clipboard = app.buttons["terminal.clipboard"]
         XCTAssertTrue(clipboard.waitForExistence(timeout: 5))
@@ -203,6 +209,20 @@ final class SmokeUITests: XCTestCase {
         let copied = readPasteboardAllowingPaste()
         XCTAssertTrue(copied.contains("LEFTPANE"), copied)
         XCTAssertFalse(copied.contains("RIGHTPANE"), copied)
+    }
+
+    func testHerdrLongPressSelectsOneWordAndCopies() throws {
+        let terminal = try openHerdrSelectionFixture()
+        UIPasteboard.general.string = ""
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).press(forDuration: 0.8)
+        let copied = readPasteboardAllowingPaste()
+        XCTAssertNotNil(copied.wholeMatch(of: /LEFTPANE[0-9]+/), copied)
+        XCTAssertFalse(app.keyboards.element.exists)
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.35)).doubleTap()
+        let next = readPasteboardAllowingPaste()
+        XCTAssertNotNil(next.wholeMatch(of: /LEFTPANE[0-9]+/), next)
+        XCTAssertNotEqual(next, copied)
+        XCTAssertFalse(app.keyboards.element.exists)
     }
 
     func testKeyboardKeepsHerdrTerminalSize() throws {
@@ -2617,12 +2637,13 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText("clear\n")
+        // A single tap at the focused caret opens Paste without copying a prompt word.
+        terminal.typeText("clear; PS1='$ ' /bin/sh -i\n")
         sleep(1)
         let path = "/tmp/psh-edit-paste-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: path) }
         UIPasteboard.general.string = "printf edit-paste > \(path)"
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.02)).doubleTap()
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.02)).tap()
         let paste = app.menuItems["Paste"].firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         paste.tap()

@@ -46,6 +46,10 @@
             doubleTap.cancelsTouchesInView = false
             doubleTap.delegate = self
             view.addGestureRecognizer(doubleTap)
+            #if !targetEnvironment(macCatalyst)
+                // A word selection must not also click the remote pane or clear its highlight.
+                tap.require(toFail: doubleTap)
+            #endif
             let tripleTap = UITapGestureRecognizer(target: self, action: #selector(handleTripleTap(_:)))
             tripleTap.numberOfTapsRequired = 3
             tripleTap.cancelsTouchesInView = false
@@ -123,7 +127,10 @@
         }
 
         @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
-            guard gesture.state == .ended, let view, !view.mouseReportingActive else { return }
+            guard gesture.state == .ended, let view else { return }
+            #if targetEnvironment(macCatalyst)
+                guard !view.mouseReportingActive else { return }
+            #endif
             view.selectWord(at: gesture.location(in: view))
             view.showEditMenu(at: gesture.location(in: view))
         }
@@ -317,9 +324,10 @@
                             }
                         } else {
                             view.extendPointerSelection(to: gesture.location(in: view))
+                            if gesture.state == .ended { view.copyFinishedSelection() }
                         }
                     case .cancelled, .failed:
-                        view.endSelectionHandleDrag()
+                        view.endSelectionHandleDrag(cancelled: true)
                     default:
                         break
                     }
@@ -338,7 +346,7 @@
                         view.dragSelectionHandle(to: gesture.location(in: view))
                         view.endSelectionHandleDrag()
                     case .cancelled, .failed:
-                        view.endSelectionHandleDrag()
+                        view.endSelectionHandleDrag(cancelled: true)
                     default:
                         break
                     }

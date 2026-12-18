@@ -370,6 +370,63 @@
             withExtendedLifetime(window) {}
         }
 
+        @MainActor
+        @Test func doubleTapCopiesOneWordInAMouseReportingPane() {
+            let view = makeTerminal()
+            let coordinator = gestures(view, TerminalBridge())
+            view.multiplexerMode = true
+            var copies: [String] = []
+            view.writePasteboard = { copies.append($0) }
+            view.feed(Data("\u{1b}[?1049h\u{1b}[?1002hfirst line\r\nsecond line".utf8))
+            let tap = EndedTap()
+            tap.point = cellPoint(view, col: 3, row: 1)
+            view.addGestureRecognizer(tap)
+            coordinator.handleDoubleTap(tap)
+            #expect(view.selectedText() == "second")
+            #expect(copies == ["second"])
+        }
+
+        private final class ScriptedPress: UILongPressGestureRecognizer {
+            var forced = UIGestureRecognizer.State.possible
+            var point = CGPoint.zero
+            override var state: UIGestureRecognizer.State {
+                get { forced }
+                set { forced = newValue }
+            }
+            override func location(in view: UIView?) -> CGPoint { point }
+        }
+
+        @MainActor
+        @Test func holdingNearAnOldHandleCopiesOnlyTheNewWordDespiteJitterAndRepaint() {
+            let view = makeTerminal()
+            let bridge = TerminalBridge()
+            let coordinator = gestures(view, bridge)
+            coordinator.install()
+            view.multiplexerMode = true
+            var copies: [String] = []
+            view.writePasteboard = { copies.append($0) }
+            view.feed(Data("\u{1b}[?1049h\u{1b}[?1002hfirst line\r\nsecond line\r\nthird line\r\nlast line".utf8))
+            view.startPointerSelection(at: cellPoint(view, col: 0, row: 0))
+            view.extendPointerSelection(to: cellPoint(view, col: 3, row: 3))
+            let press = ScriptedPress()
+            view.addGestureRecognizer(press)
+            press.point = cellPoint(view, col: 2, row: 1)
+            press.forced = .began
+            coordinator.cursorGesture?.handlePress(press)
+            view.feed(Data("\u{1b}[2;1Hsecond line\u{1b}[6;1Hworking...".utf8))
+            press.point.x += 3
+            press.forced = .changed
+            coordinator.cursorGesture?.handlePress(press)
+            #expect(copies.isEmpty)
+            press.forced = .ended
+            coordinator.cursorGesture?.handlePress(press)
+            for frame in 1...10 {
+                view.feed(Data("\u{1b}[2;1Hsecond line\u{1b}[6;1Hworking \(frame)".utf8))
+                #expect(view.selectedText() == "second")
+            }
+            #expect(copies == ["second"])
+        }
+
         private final class ScriptedPan: UIPanGestureRecognizer {
             var forced = UIGestureRecognizer.State.possible
             var point = CGPoint.zero

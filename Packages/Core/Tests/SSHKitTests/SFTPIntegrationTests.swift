@@ -64,7 +64,7 @@
         }
 
         @Test func streamsDownloadDirectlyToDisk() async throws {
-            let sshd = try TestSSHD()
+            let sshd = try await TestSSHD()
             defer { sshd.stop() }
             let temp = FileManager.default.temporaryDirectory
             let knownHosts = temp.appendingPathComponent("kh-\(UUID().uuidString).json")

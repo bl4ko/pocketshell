@@ -27,11 +27,23 @@ struct IMECompositionLayoutTests {
         #expect(frame.minX == 290)
     }
 
-    @Test func clampsToTheLeftEdgeWhenWiderThanTheScreen() {
+    @Test func placesMultiLineCompositionBelowCaretWhenRoomExists() {
         let caret = CGRect(x: 200, y: 40, width: 10, height: 20)
-        let frame = IMECompositionLayout.frame(caret: caret, textWidth: 900, textHeight: 18, visible: visible)
-        #expect(frame.minX == visible.minX)
-        #expect(frame.width == visible.width)
+        let frame = IMECompositionLayout.frame(caret: caret, textWidth: 390, textHeight: 54, visible: visible)
+        #expect(frame == CGRect(x: 0, y: 40, width: 390, height: 54))
+    }
+
+    @Test func placesMultiLineCompositionAboveCaretNearBottom() {
+        let caret = CGRect(x: 200, y: 760, width: 10, height: 20)
+        let frame = IMECompositionLayout.frame(caret: caret, textWidth: 390, textHeight: 54, visible: visible)
+        #expect(frame == CGRect(x: 0, y: 726, width: 390, height: 54))
+    }
+
+    @Test func clampsWrappedSizeToViewport() {
+        let short = CGRect(x: 0, y: 100, width: 200, height: 40)
+        let caret = CGRect(x: 10, y: 120, width: 10, height: 20)
+        let frame = IMECompositionLayout.frame(caret: caret, textWidth: 260, textHeight: 80, visible: short)
+        #expect(frame == CGRect(x: 0, y: 100, width: 200, height: 40))
     }
 
     @Test func followsAHorizontallyScrolledViewport() {

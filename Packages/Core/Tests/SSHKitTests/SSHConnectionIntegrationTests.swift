@@ -11,6 +11,54 @@
     enum TestSSHDError: Error {
         case noFreePort
         case notListening
+        case keygenFailed(Int32)
+    }
+
+    private final class ProcessCancelBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private let process: Process
+        private var cancelled = false
+
+        init(_ process: Process) { self.process = process }
+
+        func start() throws {
+            try lock.withLock {
+                if cancelled { throw CancellationError() }
+                try process.run()
+            }
+        }
+
+        func cancel() {
+            lock.withLock {
+                cancelled = true
+                if process.isRunning { process.terminate() }
+            }
+        }
+    }
+
+    func runProcess(_ executable: URL, arguments: [String]) async throws -> Int32 {
+        try Task.checkCancellation()
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        let box = ProcessCancelBox(process)
+        return try await withTaskCancellationHandler {
+            let status: Int32 = try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { finished in
+                    continuation.resume(returning: finished.terminationStatus)
+                }
+                do {
+                    try box.start()
+                } catch {
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: error)
+                }
+            }
+            try Task.checkCancellation()
+            return status
+        } onCancel: {
+            box.cancel()
+        }
     }
 
     private final class PortAllocator: @unchecked Sendable {
@@ -39,7 +87,7 @@
         func provideScope(
             for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
         ) async throws {
-            let sshd = try TestSSHD()
+            let sshd = try await TestSSHD()
             defer { sshd.stop() }
             try await TestSSHD.$current.withValue(sshd) {
                 try await function()
@@ -64,26 +112,31 @@
             sftpServer: String = "/usr/libexec/sftp-server",
             kexAlgorithms: String? = nil,
             pickPort: () -> Int = TestSSHD.freePort
-        ) throws {
-            dir = FileManager.default.temporaryDirectory
+        ) async throws {
+            let tempDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("pocketshell-sshd-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            var started = false
+            defer {
+                if !started { try? FileManager.default.removeItem(at: tempDir) }
+            }
+            dir = tempDir
             clientKeyMaterial = key
 
-            let hostKey = dir.appendingPathComponent("host_ed25519")
-            let keygen = Process()
-            keygen.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keygen")
-            keygen.arguments = ["-t", "ed25519", "-N", "", "-f", hostKey.path, "-q"]
-            try keygen.run()
-            while keygen.isRunning { usleep(10_000) }
+            let hostKey = tempDir.appendingPathComponent("host_ed25519")
+            let status = try await runProcess(
+                URL(fileURLWithPath: "/usr/bin/ssh-keygen"),
+                arguments: ["-t", "ed25519", "-N", "", "-f", hostKey.path, "-q"]
+            )
+            guard status == 0 else { throw TestSSHDError.keygenFailed(status) }
 
-            let authorizedKeys = dir.appendingPathComponent("authorized_keys")
+            let authorizedKeys = tempDir.appendingPathComponent("authorized_keys")
             let pubLine = clientKeyMaterial.openSSHPublicKeyLine(comment: "test")
             try (pubLine + "\n").write(to: authorizedKeys, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: authorizedKeys.path)
 
-            let pidFile = dir.appendingPathComponent("sshd.pid")
-            let configURL = dir.appendingPathComponent("sshd_config")
+            let pidFile = tempDir.appendingPathComponent("sshd.pid")
+            let configURL = tempDir.appendingPathComponent("sshd_config")
             for _ in 0..<20 {
                 let candidate = pickPort()
                 let config = """
@@ -111,6 +164,7 @@
                 if try Self.listening(daemon, pidFile: pidFile) {
                     port = candidate
                     process = daemon
+                    started = true
                     return
                 }
             }
@@ -238,7 +292,7 @@
         @Test func startsOnAnotherPortWhenThePickedOneIsTaken() async throws {
             let holder = try #require(TestSSHD.current)
             var picks = [holder.port]
-            let sshd = try TestSSHD(pickPort: { picks.popLast() ?? TestSSHD.freePort() })
+            let sshd = try await TestSSHD(pickPort: { picks.popLast() ?? TestSSHD.freePort() })
             defer { sshd.stop() }
             #expect(sshd.port != holder.port)
             let connection = makeConnection(sshd)
@@ -269,7 +323,7 @@
 
         @Test func connectsThroughJumpHostAndRecordsBothHostKeys() async throws {
             let target = try #require(TestSSHD.current)
-            let bastion = try TestSSHD()
+            let bastion = try await TestSSHD()
             defer { bastion.stop() }
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
@@ -672,7 +726,7 @@
         }
 
         @Test func importedEd25519KeyAuthenticates() async throws {
-            let sshd = try TestSSHD(key: .ed25519(Curve25519.Signing.PrivateKey()))
+            let sshd = try await TestSSHD(key: .ed25519(Curve25519.Signing.PrivateKey()))
             defer { sshd.stop() }
             let connection = makeConnection(sshd)
             try await connection.connect()
@@ -827,7 +881,7 @@
         }
 
         @Test func openSFTPThrowsWhenSubsystemExitsAndConnectionStaysUsable() async throws {
-            let sshd = try TestSSHD(sftpServer: "/usr/bin/false")
+            let sshd = try await TestSSHD(sftpServer: "/usr/bin/false")
             defer { sshd.stop() }
             let connection = makeConnection(sshd)
             try await connection.connect()

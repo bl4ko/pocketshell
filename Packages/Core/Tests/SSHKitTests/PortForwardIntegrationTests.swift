@@ -27,7 +27,7 @@
 
     @Suite(.serialized) struct PortForwardIntegrationTests {
         @Test func forwardsLocalPortToRemoteService() async throws {
-            let sshd = try TestSSHD()
+            let sshd = try await TestSSHD()
             defer { sshd.stop() }
 
             let file = FileManager.default.temporaryDirectory

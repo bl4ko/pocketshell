@@ -8,8 +8,8 @@
             super.init(frame: .zero)
             isUserInteractionEnabled = false
             isHidden = true
-            label.numberOfLines = 1
-            label.lineBreakMode = .byTruncatingHead
+            label.numberOfLines = 0
+            label.lineBreakMode = .byCharWrapping
             addSubview(label)
             isAccessibilityElement = true
             accessibilityIdentifier = "terminal.composition"
@@ -44,10 +44,11 @@
                 attributed.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: clause)
             }
             label.attributedText = attributed
-            let size = attributed.size()
+            let maxWidth = visible.width > 0 ? visible.width : CGFloat.greatestFiniteMagnitude
+            let size = label.sizeThatFits(CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
             frame = IMECompositionLayout.frame(
                 caret: caret,
-                textWidth: ceil(size.width),
+                textWidth: min(ceil(size.width), maxWidth),
                 textHeight: ceil(size.height),
                 visible: visible
             )

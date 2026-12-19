@@ -244,8 +244,11 @@ extension VTTerminal {
             while ghostty_render_state_row_cells_next(rowCellsHandle) {
                 rowCells.append(readCell(&graphemes, palette: palette))
             }
-            screen.set(
-                row: y, cells: rowCells, selection: selected ? Int(range.start_x)...Int(range.end_x) : nil)
+            var highlight = selected ? Int(range.start_x)...Int(range.end_x) : nil
+            if let columns = selectionColumns, let span = highlight {
+                highlight = span.overlaps(columns) ? span.clamped(to: columns) : nil
+            }
+            screen.set(row: y, cells: rowCells, selection: highlight)
         }
     }
 

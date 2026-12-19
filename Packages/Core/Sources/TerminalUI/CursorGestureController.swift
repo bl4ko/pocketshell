@@ -1,6 +1,7 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 
     import UIKit
+    import VTKit
 
     @MainActor
     final class CursorGestureController: NSObject, UIGestureRecognizerDelegate {
@@ -12,6 +13,7 @@
         private var movement: CursorGesture.Movement?
         private var repeatGate = CursorGesture.RepeatGate()
         private var repeatTask: Task<Void, Never>?
+        private var word: VTSelection?
         private var selecting = false
         private var moved = false
         private let indicator = UILabel()
@@ -54,13 +56,17 @@
                 origin = windowPoint
                 pressPoint = point
                 moved = false
-                selecting = bridge.selectMode || view.selectionActive
                 bridge.userInteracted?()
-                if selecting { return }
+                word = view.beginWordSelection(at: point)
+                selecting = word != nil || bridge.selectMode
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if selecting {
+                    if word == nil { view.startPointerSelection(at: point) }
+                    return
+                }
                 indicator.frame = CGRect(x: view.bounds.minX + 12, y: view.bounds.minY + 12, width: 104, height: 52)
                 indicator.text = "← ↑ ↓ →"
                 indicator.isHidden = false
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 repeatTask = Task { [weak self] in
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .milliseconds(50))
@@ -75,18 +81,7 @@
             case .changed:
                 if selecting {
                     // A second hold near a handle is still a word press until the finger drags.
-                    if !moved {
-                        guard hypot(windowPoint.x - origin.x, windowPoint.y - origin.y) >= 10 else { return }
-                        moved = true
-                        if !view.grabSelectionHandle(at: pressPoint) {
-                            view.startPointerSelection(at: pressPoint)
-                        }
-                    }
-                    if view.selectionHandleDragActive {
-                        view.dragSelectionHandle(to: point)
-                    } else {
-                        view.extendPointerSelection(to: point)
-                    }
+                    updateSelection(in: view, at: point, windowPoint: windowPoint)
                     return
                 }
                 let next = CursorGesture.movement(
@@ -101,24 +96,33 @@
                 sendPendingKey()
             case .ended:
                 stop()
-                if !moved {
-                    if selecting {
-                        view.selectWord(at: pressPoint)
-                    } else {
-                        onStationaryPress(pressPoint)
-                    }
+                if selecting, moved { updateSelection(in: view, at: point, windowPoint: windowPoint) }
+                if !moved && !bridge.selectMode {
+                    onStationaryPress(pressPoint)
                 } else if selecting {
-                    if view.selectionHandleDragActive {
-                        view.endSelectionHandleDrag()
-                    } else {
-                        view.copyFinishedSelection()
-                    }
+                    view.copyFinishedSelection()
                 }
+                word = nil
+                selecting = false
             case .cancelled, .failed:
                 stop()
-                view.endSelectionHandleDrag(cancelled: true)
+                if selecting { view.clearSelection() }
+                word = nil
+                selecting = false
             default:
                 break
+            }
+        }
+
+        private func updateSelection(in view: GhosttyTerminalView, at point: CGPoint, windowPoint: CGPoint) {
+            let outside = hypot(windowPoint.x - origin.x, windowPoint.y - origin.y) >= 14
+            guard outside || moved else { return }
+            moved = outside
+            let target = outside ? point : pressPoint
+            if let word {
+                view.extendWordSelection(word, to: target)
+            } else {
+                view.extendPointerSelection(to: target)
             }
         }
 

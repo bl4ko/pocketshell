@@ -223,6 +223,29 @@ final class SmokeUITests: XCTestCase {
         XCTAssertNotNil(next.wholeMatch(of: /LEFTPANE[0-9]+/), next)
         XCTAssertNotEqual(next, copied)
         XCTAssertFalse(app.keyboards.element.exists)
+
+        // Extend the local start handle, which uses a different path from Herdr's mouse drag.
+        let handle = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.035, dy: 0.35))
+        handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: -55)))
+        let lines = readPasteboardAllowingPaste().components(separatedBy: "\n")
+        XCTAssertGreaterThan(lines.count, 1)
+        XCTAssertEqual(lines.last, next)
+        for line in lines {
+            XCTAssertNotNil(line.wholeMatch(of: /LEFTPANE[0-9]+/), line)
+        }
+    }
+
+    func testHerdrLongPressAndDragCopiesOnlyTheStartingPane() throws {
+        let terminal = try openHerdrSelectionFixture()
+        UIPasteboard.general.string = ""
+        let word = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.30))
+        let end = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.40))
+        word.press(forDuration: 0.8, thenDragTo: end)
+        let lines = readPasteboardAllowingPaste().components(separatedBy: "\n")
+        XCTAssertGreaterThan(lines.count, 1)
+        for line in lines {
+            XCTAssertNotNil(line.wholeMatch(of: /LEFTPANE[0-9]+/), line)
+        }
     }
 
     func testKeyboardKeepsHerdrTerminalSize() throws {

@@ -60,6 +60,7 @@
         private var handleGrab: (handle: SelectionHandleSide, colOffset: Int, rowOffset: Int)?
         private var selectionPivot: VTPoint?
         private var rectangularSelection = false
+        private var paneColumns: ClosedRange<Int>?
         var editMenuPoint: CGPoint?
         private lazy var editMenu: UIEditMenuInteraction = {
             let interaction = UIEditMenuInteraction(delegate: nil)
@@ -501,33 +502,61 @@
             let hit = screenPoint(point)
             selectionPivot = hit
             terminal.updateScreen()
-            rectangularSelection = SplitPanes.hasVerticalDivider(terminal.screen)
+            let columns = SplitPanes.columns(terminal.screen, containing: hit.col)
+            paneColumns = multiplexerMode ? columns : nil
+            rectangularSelection = columns != nil && paneColumns == nil
             terminal.clearSelection()
             setNeedsRender()
         }
 
         func extendPointerSelection(to point: CGPoint) {
             guard let pivot = selectionPivot else { return }
-            terminal.select(VTSelection(start: pivot, end: screenPoint(point), rectangle: rectangularSelection))
+            terminal.select(
+                VTSelection(start: pivot, end: screenPoint(point), rectangle: rectangularSelection), within: paneColumns
+            )
             setNeedsRender()
         }
 
         func selectWord(at point: CGPoint) {
-            clearSelection()
-            if let selection = terminal.selectWord(at: screenPoint(point)) {
-                selectionPivot = selection.start
-                rectangularSelection = false
-            }
+            selectText(at: point, word: true)
             copyFinishedSelection()
         }
 
         func selectRow(at point: CGPoint) {
-            clearSelection()
-            if let selection = terminal.selectLine(at: screenPoint(point)) {
-                selectionPivot = selection.start
-                rectangularSelection = false
-            }
+            selectText(at: point, word: false)
             copyFinishedSelection()
+        }
+
+        private func selectText(at point: CGPoint, word: Bool) {
+            clearSelection()
+            let hit = screenPoint(point)
+            guard var selection = word ? terminal.selectWord(at: hit) : terminal.selectLine(at: hit) else { return }
+            if multiplexerMode {
+                terminal.updateScreen()
+                paneColumns = SplitPanes.columns(terminal.screen, containing: hit.col)
+                // Multiplexers draw independent panes on the same physical rows.
+                if selection.start.row < hit.row { selection.start = VTPoint(col: 0, row: hit.row) }
+                if selection.end.row > hit.row { selection.end = VTPoint(col: terminal.cols - 1, row: hit.row) }
+                terminal.select(selection, within: paneColumns)
+            }
+            selectionPivot = terminal.selection?.start
+            rectangularSelection = false
+        }
+
+        func beginWordSelection(at point: CGPoint) -> VTSelection? {
+            selectText(at: point, word: true)
+            guard let text = selectedText(), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                clearSelection()
+                return nil
+            }
+            return terminal.selection
+        }
+
+        func extendWordSelection(_ word: VTSelection, to point: CGPoint) {
+            let hit = screenPoint(point)
+            let range = VTSelection(start: min(word.start, hit), end: max(word.end, hit))
+            terminal.select(range, within: paneColumns)
+            setNeedsRender()
         }
 
         func copyFinishedSelection() {
@@ -554,6 +583,7 @@
         }
 
         override func selectAll(_ sender: Any?) {
+            paneColumns = nil
             if let selection = terminal.selectAll() {
                 selectionPivot = selection.start
                 rectangularSelection = false
@@ -574,6 +604,7 @@
 
         func clearSelection() {
             terminal.clearSelection()
+            paneColumns = nil
             selectionPivot = nil
             handleGrab = nil
             setNeedsRender()
@@ -608,7 +639,8 @@
             let target = VTPoint(
                 col: min(max(0, hit.col + handleGrab.colOffset), terminal.cols - 1),
                 row: max(0, hit.row + handleGrab.rowOffset))
-            terminal.select(VTSelection(start: pivot, end: target, rectangle: rectangularSelection))
+            terminal.select(
+                VTSelection(start: pivot, end: target, rectangle: rectangularSelection), within: paneColumns)
             setNeedsRender()
         }
 
@@ -712,6 +744,7 @@
 
         private func reveal(_ match: VTSelection) {
             findMatch = match
+            paneColumns = nil
             terminal.select(match)
             let viewportTop = terminal.scrollbar.offset
             if match.start.row < viewportTop || match.end.row >= viewportTop + terminal.rows {

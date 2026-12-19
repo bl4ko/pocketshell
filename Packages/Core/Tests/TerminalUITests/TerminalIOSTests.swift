@@ -414,7 +414,8 @@
             press.forced = .began
             coordinator.cursorGesture?.handlePress(press)
             view.feed(Data("\u{1b}[2;1Hsecond line\u{1b}[6;1Hworking...".utf8))
-            press.point.x += 3
+            #expect(view.selectedText() == "second")
+            press.point.y += 12
             press.forced = .changed
             coordinator.cursorGesture?.handlePress(press)
             #expect(copies.isEmpty)
@@ -425,6 +426,41 @@
                 #expect(view.selectedText() == "second")
             }
             #expect(copies == ["second"])
+        }
+
+        @MainActor
+        @Test func firstHoldExtendsTheWholeWordInEitherDirectionAndCopiesOnce() {
+            let view = makeTerminal()
+            view.multiplexerMode = true
+            let bridge = TerminalBridge()
+            let coordinator = gestures(view, bridge)
+            coordinator.install()
+            var copies: [String] = []
+            var sent: [Data] = []
+            bridge.sendToHost = { sent.append($0) }
+            view.writePasteboard = { copies.append($0) }
+            view.feed(
+                Data(
+                    ("\u{1b}[?1049h\u{1b}[?1002h"
+                        + Array(repeating: "│hello world│other", count: view.terminalRows)
+                        .joined(separator: "\r\n")).utf8))
+            let press = ScriptedPress()
+            view.addGestureRecognizer(press)
+            func deliver(_ state: UIGestureRecognizer.State, col: Int, row: Int) {
+                press.point = cellPoint(view, col: col, row: row)
+                press.forced = state
+                coordinator.cursorGesture?.handlePress(press)
+            }
+            deliver(.began, col: 9, row: 3)
+            #expect(view.selectedText() == "world")
+            deliver(.changed, col: 5, row: 4)
+            #expect(view.selectedText() == "world\nhello")
+            deliver(.changed, col: 1, row: 2)
+            #expect(view.selectedText() == "hello world\nhello world")
+            #expect(copies.isEmpty)
+            deliver(.ended, col: 1, row: 2)
+            #expect(copies == ["hello world\nhello world"])
+            #expect(sent.isEmpty)
         }
 
         private final class ScriptedPan: UIPanGestureRecognizer {

@@ -27,7 +27,10 @@
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
-            true
+            #if !targetEnvironment(macCatalyst)
+                if other === cursorGesture?.press { return false }
+            #endif
+            return true
         }
 
         func install() {
@@ -83,8 +86,10 @@
                 let cursorGesture = CursorGestureController(view: view, bridge: bridge) {
                     [weak self, weak view] point in
                     guard let self, let view else { return }
-                    if !self.openLink(at: point) {
-                        view.selectWord(at: point)
+                    if self.openLink(at: point) {
+                        view.clearSelection()
+                    } else {
+                        view.copyFinishedSelection()
                         view.showEditMenu(at: point)
                     }
                 }

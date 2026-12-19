@@ -85,14 +85,23 @@ struct SplitPaneTests {
         let terminal = VTKit.VTTerminal(cols: 20, rows: 6)
         terminal.feed(Array(repeating: "left     │right", count: 6).joined(separator: "\r\n"))
         terminal.updateScreen()
-        #expect(SplitPanes.hasVerticalDivider(terminal.screen))
+        #expect(SplitPanes.columns(terminal.screen, containing: 2) == 0...8)
+        #expect(SplitPanes.columns(terminal.screen, containing: 12) == 10...19)
+    }
+
+    @Test func excludesBothPartsOfTheHerdrScrollbar() {
+        let terminal = VTKit.VTTerminal(cols: 20, rows: 6)
+        terminal.feed((["left    ▕│right"] + Array(repeating: "left    ▐│right", count: 5)).joined(separator: "\r\n"))
+        terminal.updateScreen()
+        #expect(SplitPanes.columns(terminal.screen, containing: 2) == 0...7)
+        #expect(SplitPanes.columns(terminal.screen, containing: 12) == 10...19)
     }
 
     @Test func ignoresStrayDividers() {
         let terminal = VTKit.VTTerminal(cols: 20, rows: 6)
         terminal.feed("a │ b\r\nplain\r\nplain")
         terminal.updateScreen()
-        #expect(!SplitPanes.hasVerticalDivider(terminal.screen))
+        #expect(SplitPanes.columns(terminal.screen, containing: 1) == nil)
     }
 
     @Test func rectangularCopyTakesOnePane() {

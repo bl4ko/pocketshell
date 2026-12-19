@@ -243,6 +243,15 @@ struct VTSelectionTests {
         #expect(terminal.selectionText() == "export TART")
     }
 
+    @Test func paneSelectionPreservesBlankRowsAndResetsForTheNextSelection() {
+        let terminal = VTTerminal(cols: 24, rows: 4)
+        terminal.feed("A│first    │B\r\nA│         │B\r\nA│last     │B")
+        terminal.select(VTSelection(start: VTPoint(col: 20, row: 2), end: VTPoint(col: 0, row: 0)), within: 2...10)
+        #expect(terminal.selectionText() == "first\n\nlast")
+        terminal.selectLine(at: VTPoint(col: 4, row: 0))
+        #expect(terminal.selectionText() == "A│first    │B")
+    }
+
     @Test func selectionRendersPerRow() {
         let terminal = VTTerminal(cols: 20, rows: 3)
         terminal.feed("hello world")

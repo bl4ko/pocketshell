@@ -108,6 +108,7 @@ public final class VTTerminal {
     public private(set) var rows: Int
     public private(set) var tracker = CursorAddressTracker()
     public let screen = VTScreen()
+    var selectionColumns: ClosedRange<Int>?
 
     let handle: GhosttyTerminal
     let renderStateHandle: GhosttyRenderState

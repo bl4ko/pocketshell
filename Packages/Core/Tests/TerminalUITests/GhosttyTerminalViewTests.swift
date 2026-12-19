@@ -91,6 +91,33 @@
         }
 
         #if !targetEnvironment(macCatalyst)
+            @Test func draggingAWordHandleAcrossRowsStaysInsideItsPane() {
+                let view = makeGhostty()
+                view.multiplexerMode = true
+                var copied: [String] = []
+                view.writePasteboard = { copied.append($0) }
+                let row = "abc▏hello world▐│other pane"
+                view.feed(
+                    Data(
+                        ("\u{1b}[?1049h\u{1b}[?1002h"
+                            + Array(repeating: row, count: view.terminalRows)
+                            .joined(separator: "\r\n")).utf8))
+                view.selectWord(at: point(view, col: 12, row: 1))
+                #expect(copied == ["world"])
+                #expect(view.grabSelectionHandle(at: point(view, col: 14, row: 1)))
+                view.dragSelectionHandle(to: point(view, col: 8, row: 3))
+                view.endSelectionHandleDrag()
+                view.terminal.updateScreen()
+                #expect(view.terminal.screen.selection[1] == 10...14)
+                #expect(view.terminal.screen.selection[2] == 4...14)
+                #expect(view.terminal.screen.selection[3] == 4...8)
+                #expect(copied.last == "world\nhello world\nhello")
+                #expect(view.grabSelectionHandle(at: point(view, col: 8, row: 3)))
+                view.dragSelectionHandle(to: point(view, col: 24, row: 3))
+                view.endSelectionHandleDrag()
+                #expect(copied.last == "world\nhello world\nhello world")
+            }
+
             @Test func finishedSelectionsGoStraightToThePasteboard() {
                 let view = makeGhostty()
                 var copied: [String] = []

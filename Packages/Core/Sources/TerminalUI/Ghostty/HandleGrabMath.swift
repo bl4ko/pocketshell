@@ -33,17 +33,25 @@ enum HandleGrabMath {
 }
 
 enum SplitPanes {
-    static func hasVerticalDivider(_ screen: VTScreen) -> Bool {
-        guard screen.rows >= 3, screen.cols >= 3 else { return false }
+    static func columns(_ screen: VTScreen, containing column: Int) -> ClosedRange<Int>? {
+        guard screen.rows >= 3, screen.cols >= 3 else { return nil }
+        var left = 0
+        var right = screen.cols - 1
         let threshold = max(3, screen.rows / 2)
-        let dividers: Set<UInt32> = [0x2502, 0x2503, 0x2551]
-        for col in 1..<(screen.cols - 1) {
+        let dividers = Set("│┃║▕▐▏".unicodeScalars.map(\.value))
+        for col in 0..<screen.cols {
             var matches = 0
             for row in 0..<screen.rows where dividers.contains(screen.cell(col: col, row: row).scalar) {
                 matches += 1
             }
-            if matches >= threshold { return true }
+            guard matches >= threshold else { continue }
+            if col < column {
+                left = col + 1
+            } else if col > column {
+                right = col - 1
+                break
+            }
         }
-        return false
+        return left == 0 && right == screen.cols - 1 ? nil : left...right
     }
 }

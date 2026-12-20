@@ -2152,12 +2152,13 @@ final class SmokeUITests: XCTestCase {
     func testSettingsVoicePickerSelectsAndPreviewsAVoice() {
         app.buttons["Settings"].tap()
         let mouth = app.descendants(matching: .any)["settings.speech.mouth"]
-        for _ in 0..<8 where !(mouth.exists && mouth.isHittable) {
+        let voice = app.descendants(matching: .any)["settings.speech.voice"]
+        for _ in 0..<8 {
+            if mouth.exists && mouth.isHittable && voice.exists && voice.isHittable { break }
             app.swipeUp(velocity: .slow)
         }
         XCTAssertTrue(mouth.waitForExistence(timeout: 5))
         choose("Soniox", in: mouth)
-        let voice = app.descendants(matching: .any)["settings.speech.voice"]
         XCTAssertTrue(waitForSetting(voice, showing: "Hazel"))
 
         voice.tap()

@@ -2152,9 +2152,8 @@ final class SmokeUITests: XCTestCase {
     func testSettingsVoicePickerSelectsAndPreviewsAVoice() {
         app.buttons["Settings"].tap()
         let mouth = app.descendants(matching: .any)["settings.speech.mouth"]
-        let saveAudio = app.switches["settings.benchmark.saveAudio"]
-        for _ in 0..<4 where !(saveAudio.exists && saveAudio.isHittable) {
-            app.swipeUp()
+        for _ in 0..<8 where !(mouth.exists && mouth.isHittable) {
+            app.swipeUp(velocity: .slow)
         }
         XCTAssertTrue(mouth.waitForExistence(timeout: 5))
         choose("Soniox", in: mouth)
@@ -2273,7 +2272,9 @@ final class SmokeUITests: XCTestCase {
         pocketshellAgain.tap()
         app.navigationBars.buttons.firstMatch.tap()
 
-        let accent = pixel(XCUIScreen.main.screenshot().image, x: 0.91, y: 0.11)
+        let addHost = app.buttons["plus"].firstMatch
+        XCTAssertTrue(addHost.waitForExistence(timeout: 5))
+        let accent = pixel(addHost.screenshot().image, x: 0.25, y: 0.25)
         XCTAssertGreaterThan(accent.red, 150)
         XCTAssertLessThan(accent.blue, 100)
     }

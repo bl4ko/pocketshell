@@ -173,12 +173,12 @@
         @Test func shortcutPanelTakesTheTypingKeyboardHeight() {
             let saved = TerminalViewController.keyboardHeights
             defer { TerminalViewController.keyboardHeights = saved }
-            let screen = CGSize(width: 402, height: 874)
-            TerminalViewController.keyboardHeights = KeyboardHeights()
-            TerminalViewController.keyboardHeights.record(308, screen: screen)
-            let window = UIWindow(frame: CGRect(origin: .zero, size: screen))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
             let controller = TerminalViewController()
             window.addSubview(controller.view)
+            let screen = window.windowScene?.screen.bounds.size ?? window.bounds.size
+            TerminalViewController.keyboardHeights = KeyboardHeights()
+            TerminalViewController.keyboardHeights.record(308, screen: screen)
             let bridge = TerminalBridge()
             let keys = [key("a")]
             controller.updateShortcuts(bridge: bridge, keys: keys, theme: .pocketshell)

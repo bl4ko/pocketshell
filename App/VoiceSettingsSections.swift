@@ -31,7 +31,6 @@ struct VoiceSettingsSections: View {
             benchmarkSection
         }
         .onAppear {
-            exportFailure = nil
             systemVoices = SpeechVoices.ranked(SpeechVoices.installed())
             lastTurn = BrainSettings.benchmarkLog.last
         }

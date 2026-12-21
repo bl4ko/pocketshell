@@ -2125,9 +2125,10 @@ final class SmokeUITests: XCTestCase {
         XCTAssertFalse(logsError.exists)
 
         let clear = app.buttons["settings.benchmark.clear"]
-        for _ in 0..<2 where !clear.isHittable {
+        for _ in 0..<2 where !(clear.exists && clear.isHittable) {
             app.swipeUp()
         }
+        XCTAssertTrue(timingsError.exists)
         clear.tap()
         XCTAssertTrue(timingsError.waitForNonExistence(timeout: 5))
     }

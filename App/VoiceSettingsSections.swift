@@ -20,7 +20,7 @@ struct VoiceSettingsSections: View {
     @State private var systemVoices: [VoiceChoice] = []
     @State private var lastTurn: TurnTiming?
     @State private var shared: SharedFile?
-    @State private var exportError: String?
+    @State private var exportFailure: ExportFailure?
     @ObservedObject private var mic = MicModeMonitor.shared
 
     var body: some View {
@@ -134,10 +134,12 @@ struct VoiceSettingsSections: View {
                 isOn: Binding(get: { logsRaw != "off" }, set: { logsRaw = $0 ? "on" : "off" })
             )
             .accessibilityIdentifier("settings.logs.save")
-            Button("Share logs…") { share(BenchmarkExport.logs) }
-                .accessibilityIdentifier("settings.logs.share")
-            Button("Delete logs", role: .destructive) { BrainSettings.logStore.deleteAll() }
-                .accessibilityIdentifier("settings.logs.delete")
+            exportRow("Share logs…", id: "settings.logs.share", make: BenchmarkExport.logs)
+            Button("Delete logs", role: .destructive) {
+                BrainSettings.logStore.deleteAll()
+                exportFailure = nil
+            }
+            .accessibilityIdentifier("settings.logs.delete")
         } header: {
             Text("Conversation logs")
         } footer: {
@@ -155,33 +157,43 @@ struct VoiceSettingsSections: View {
                 LabeledContent("Last turn", value: lastTurn?.summary ?? "No turn yet")
                     .accessibilityIdentifier("settings.benchmark.lastTurn")
             }
-            Button("Export timings (CSV)") { share(BenchmarkExport.timings) }
-                .accessibilityIdentifier("settings.benchmark.exportTimings")
-            Button("Export saved audio") { share(BenchmarkExport.audio) }
-                .accessibilityIdentifier("settings.benchmark.exportAudio")
+            exportRow("Export timings (CSV)", id: "settings.benchmark.exportTimings", make: BenchmarkExport.timings)
+            exportRow("Export saved audio", id: "settings.benchmark.exportAudio", make: BenchmarkExport.audio)
             Button("Delete benchmark data", role: .destructive) {
                 BrainSettings.benchmarkLog.clear()
                 BrainSettings.audioArchive.clear()
                 lastTurn = nil
+                exportFailure = nil
             }
             .accessibilityIdentifier("settings.benchmark.clear")
         } header: {
             Text("Benchmark")
         } footer: {
-            if let exportError {
-                Text(exportError).foregroundStyle(.red)
-            } else {
-                Text("Times each voice turn. Saved audio stays on this device until you export it.")
+            Text("Times each voice turn. Saved audio stays on this device until you export it.")
+        }
+    }
+
+    private func exportRow(_ title: String, id: String, make: @escaping () throws -> URL) -> some View {
+        HStack(spacing: 12) {
+            Button(title) { share(make, from: id) }
+                .accessibilityIdentifier(id)
+            if let exportFailure, exportFailure.action == id {
+                Spacer(minLength: 0)
+                Text(exportFailure.message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityIdentifier("\(id).error")
             }
         }
     }
 
-    private func share(_ make: () throws -> URL) {
+    private func share(_ make: () throws -> URL, from action: String) {
         do {
+            exportFailure = nil
             shared = SharedFile(url: try make())
-            exportError = nil
         } catch {
-            exportError = error.localizedDescription
+            exportFailure = ExportFailure(action: action, message: error.localizedDescription)
         }
     }
 
@@ -237,6 +249,11 @@ struct KeychainKeyRow: View {
         draft = ""
         saved = true
     }
+}
+
+private struct ExportFailure {
+    var action: String
+    var message: String
 }
 
 struct SharedFile: Identifiable {

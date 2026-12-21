@@ -26,8 +26,15 @@ enum BrainSettings {
 
     static var isUITest: Bool { ProcessInfo.processInfo.environment["PS_UI_TEST"] == "1" }
 
+    private static var voiceDataRoot: URL {
+        guard isUITest, let name = ProcessInfo.processInfo.environment["PS_UI_TEST_VOICE_DATA"] else {
+            return URL.applicationSupportDirectory
+        }
+        return FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    }
+
     static var benchmarkDirectory: URL {
-        URL.applicationSupportDirectory.appendingPathComponent("VoiceBenchmark")
+        voiceDataRoot.appendingPathComponent("VoiceBenchmark")
     }
 
     static var benchmarkLog: BenchmarkLog { BenchmarkLog(directory: benchmarkDirectory) }
@@ -39,7 +46,7 @@ enum BrainSettings {
     static var logsEnabled: Bool { UserDefaults.standard.string(forKey: logsKey) != "off" }
 
     static var logStore: ConversationLogStore {
-        ConversationLogStore(directory: URL.applicationSupportDirectory.appendingPathComponent("VoiceLogs"))
+        ConversationLogStore(directory: voiceDataRoot.appendingPathComponent("VoiceLogs"))
     }
 
     static func sessionInfo(host: HostConfig, providers: BenchmarkProviders) -> ConversationSessionInfo {

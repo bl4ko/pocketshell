@@ -42,6 +42,9 @@ final class SmokeUITests: XCTestCase {
         if name.contains("testVoiceBrainMicMode") {
             app.launchEnvironment["PS_UI_TEST_MIC_HINT"] = "1"
         }
+        if name.contains("testSettingsExportFailures") {
+            app.launchEnvironment["PS_UI_TEST_VOICE_DATA"] = "ui-test-voice-\(UUID().uuidString)"
+        }
         if name.contains("testSettingsVoicePicker") {
             app.launchEnvironment["PS_UI_TEST_VOICES"] = Self.voiceCatalog
         }
@@ -2090,6 +2093,43 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(exportAudio.waitForExistence(timeout: 5))
         XCTAssertTrue(app.switches["settings.benchmark.saveAudio"].exists)
         XCTAssertTrue(app.buttons["settings.benchmark.exportTimings"].exists)
+    }
+
+    func testSettingsExportFailuresShowNextToTheirButton() {
+        app.buttons["Settings"].tap()
+        let share = app.buttons["settings.logs.share"]
+        for _ in 0..<8 where !(share.exists && share.isHittable) {
+            app.swipeUp()
+        }
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+        let logsError = app.descendants(matching: .any)["settings.logs.share.error"]
+        XCTAssertTrue(logsError.waitForExistence(timeout: 5))
+        XCTAssertTrue(logsError.isHittable)
+        XCTAssertEqual(logsError.label, "Nothing recorded yet")
+        XCTAssertTrue(share.isHittable)
+
+        let timings = app.buttons["settings.benchmark.exportTimings"]
+        for _ in 0..<4 where !(timings.exists && timings.isHittable) {
+            app.swipeUp()
+        }
+        let guidance = app.staticTexts["Times each voice turn. Saved audio stays on this device until you export it."]
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["settings.benchmark.exportTimings.error"].exists)
+
+        timings.tap()
+        let timingsError = app.descendants(matching: .any)["settings.benchmark.exportTimings.error"]
+        XCTAssertTrue(timingsError.waitForExistence(timeout: 5))
+        XCTAssertTrue(timingsError.isHittable)
+        XCTAssertTrue(guidance.exists)
+        XCTAssertFalse(logsError.exists)
+
+        let clear = app.buttons["settings.benchmark.clear"]
+        for _ in 0..<2 where !clear.isHittable {
+            app.swipeUp()
+        }
+        clear.tap()
+        XCTAssertTrue(timingsError.waitForNonExistence(timeout: 5))
     }
 
     func testSettingsBrainModelListsAndChecksModels() throws {

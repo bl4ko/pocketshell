@@ -13,7 +13,7 @@ import Models
 @Test func listWindowsCommandUsesPipeFormat() {
     #expect(
         Tmux.listWindowsCommand(session: "claude")
-            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux list-windows -t 'claude' -F "
+            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux -u list-windows -t 'claude' -F "
             + "'#{window_index}|#{window_id}|#{window_active}|#{pane_current_command}|#{host}|#{pane_title}\t#{window_name}'"
     )
 }
@@ -84,7 +84,7 @@ import Models
 @Test func listSessionsCommandUsesPipeFormat() {
     #expect(
         Tmux.listSessionsCommand()
-            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux list-sessions -F '#{session_name}|#{session_windows}|#{session_attached}|#{session_group}'"
+            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux -u list-sessions -F '#{session_name}|#{session_windows}|#{session_attached}|#{session_group}'"
     )
 }
 
@@ -232,7 +232,7 @@ import Models
 }
 
 @Test func sessionNameWithSingleQuoteIsEscaped() {
-    #expect(Tmux.listWindowsCommand(session: "a'b").contains("tmux list-windows -t 'a'\\''b' -F '#{window_index}|"))
+    #expect(Tmux.listWindowsCommand(session: "a'b").contains("tmux -u list-windows -t 'a'\\''b' -F '#{window_index}|"))
 }
 
 @Test func nextPaneKeysIsPrefixO() {

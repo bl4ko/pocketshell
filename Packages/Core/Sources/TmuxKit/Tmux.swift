@@ -158,12 +158,13 @@ public enum Tmux {
     static let tmux = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux"
 
     public static func listWindowsCommand(session: String) -> String {
-        "\(tmux) list-windows -t \(shellQuote(session)) -F "
+        // Without -u, tmux in the C locale substitutes an underscore for the field-separating tab.
+        "\(tmux) -u list-windows -t \(shellQuote(session)) -F "
             + "'#{window_index}|#{window_id}|#{window_active}|#{pane_current_command}|#{host}|#{pane_title}\t#{window_name}'"
     }
 
     public static func listSessionsCommand() -> String {
-        "\(tmux) list-sessions -F '#{session_name}|#{session_windows}|#{session_attached}|#{session_group}'"
+        "\(tmux) -u list-sessions -F '#{session_name}|#{session_windows}|#{session_attached}|#{session_group}'"
     }
 
     public static func diagnosticsCommand() -> String {

@@ -1,10 +1,8 @@
-import HerdrKit
 import Models
 import MonitorKit
 import PhotosUI
 import SwiftUI
 import TerminalUI
-import TmuxKit
 import ToolbarUI
 import UIKit
 import UniformTypeIdentifiers
@@ -435,6 +433,17 @@ struct TerminalScreen: View {
         } message: {
             Text(attachmentError ?? "")
         }
+        .alert(
+            "Pane created",
+            isPresented: Binding(
+                get: { isActive && connection.herdrSetupWarning != nil },
+                set: { if !$0 { connection.herdrSetupWarning = nil } }
+            )
+        ) {
+            Button("OK") {}
+        } message: {
+            Text(connection.herdrSetupWarning ?? "")
+        }
         .task {
             connection.bridge.userSentInput = { onQuickReply?() }
             await connection.start()
@@ -689,111 +698,5 @@ struct TerminalScreen: View {
 
     private var windowPicker: some View {
         WindowDashboardSheet(connection: connection, host: host)
-    }
-}
-
-struct WindowDashboardSheet: View {
-    @EnvironmentObject var store: AppStore
-    @ObservedObject var connection: ConnectionController
-    @State private var sessions: [TmuxSession] = []
-    @State private var herdrSessions: [HerdrSession] = []
-    @State private var windowsBySession: [String: [WindowDashboardItem]] = [:]
-    @State private var recent: [RecentDirectory] = []
-
-    let host: HostConfig
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Button("Plain shell") {
-                    Task { await connection.openPlainShell() }
-                }
-                if !herdrSessions.isEmpty {
-                    Section("Herdr") {
-                        ForEach(herdrSessions) { session in
-                            Button(session.isDefault ? "Default session" : session.name) {
-                                Task { await connection.selectHerdrSession(session) }
-                            }
-                        }
-                    }
-                }
-                if sessions.isEmpty,
-                    case .pickingSession(let windows, _) = connection.phase
-                {
-                    Section(host.tmuxSession ?? "tmux") {
-                        ForEach(windows) { window in
-                            Button {
-                                Task { await connection.selectWindow(window) }
-                            } label: {
-                                Text("\(window.index): \(window.shownName)")
-                            }
-                        }
-                    }
-                }
-                if !recent.isEmpty {
-                    Section("Recent directories") {
-                        ForEach(recent) { directory in
-                            Button {
-                                Task { await connection.openDirectory(directory.path) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(directory.name)
-                                        .font(PocketshellTheme.mono(13, weight: .semibold))
-                                    Text(directory.path)
-                                        .font(PocketshellTheme.mono(10))
-                                        .foregroundStyle(PocketshellTheme.muted)
-                                        .lineLimit(1)
-                                        .truncationMode(.head)
-                                }
-                            }
-                        }
-                    }
-                }
-                ForEach(sessions) { session in
-                    Section(session.name) {
-                        ForEach(windowsBySession[session.name] ?? []) { item in
-                            Button {
-                                Task {
-                                    await connection.jump(
-                                        toSession: session.name, windowIndex: item.window.index,
-                                        windowID: item.window.windowID)
-                                }
-                            } label: {
-                                DashboardRow(item: item)
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Sessions")
-            .navigationBarTitleDisplayMode(.inline)
-            .presentationDetents([.medium, .large])
-            .themedScreen()
-            .task {
-                await refresh()
-            }
-            .refreshable {
-                await refresh(force: true)
-            }
-        }
-    }
-
-    private func refresh(force: Bool = false) async {
-        if !force, case .pickingSession(_, let initialHerdrSessions) = connection.phase {
-            herdrSessions = initialHerdrSessions
-        } else {
-            herdrSessions = await connection.herdrSessions(refresh: force)
-        }
-        var list = await connection.tmuxSessions()
-        if let saved = store.sessionOrder[host.id.uuidString] {
-            list = Tmux.orderSessions(list, by: saved)
-        }
-        var map: [String: [WindowDashboardItem]] = [:]
-        for session in list {
-            map[session.name] = await connection.dashboardItems(session: session.name)
-        }
-        sessions = list
-        windowsBySession = map
-        recent = await connection.recentDirectories()
     }
 }

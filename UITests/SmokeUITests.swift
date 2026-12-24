@@ -64,7 +64,7 @@ final class SmokeUITests: XCTestCase {
         }
         if name.contains("testHerdrSelectDrag") || name.contains("testHerdrLongPress")
             || name.contains("testKeyboardKeepsHerdr")
-            || name.contains("testZHerdrNative"),
+            || name.contains("testZHerdrNative") || name.contains("testTmuxNewSession"),
             let session = ProcessInfo.processInfo.environment["PS_TEST_HERDR_SELECT"]
         {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
@@ -1185,6 +1185,51 @@ final class SmokeUITests: XCTestCase {
             app.staticTexts.matching(
                 NSPredicate(format: "label CONTAINS 'HOST KEY'")
             ).firstMatch.exists)
+    }
+
+    func testTmuxNewSessionFromNewTabValidatesNameAndOpensSession() throws {
+        guard let session = ProcessInfo.processInfo.environment["PS_TEST_TMUX"] else {
+            throw XCTSkip("PS_TEST_TMUX not set; tmux creation skipped")
+        }
+        openHost("localbox")
+        app.buttons["new-tab"].tap()
+        let newSession = app.buttons["session-new-tmux"]
+        XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+        let window = app.buttons["session-window-\(session)-0"]
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        XCTAssertTrue(window.label.contains("0: pshwin"), window.label)
+        keepScreenshot("new-tab-sessions")
+        app.buttons["new-tab-cancel"].tap()
+        XCTAssertTrue(newSession.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["terminal-tab-2"].exists)
+        app.buttons["tmux-sessions"].tap()
+        let add = app.buttons["switcher-new-tab"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        XCTAssertTrue(newSession.waitForExistence(timeout: 5))
+        newSession.tap()
+        let name = app.textFields["tmux-create-name"]
+        let create = app.buttons["tmux-create-confirm"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertFalse(create.isEnabled)
+        name.tap()
+        name.typeText(session)
+        XCTAssertTrue(app.staticTexts["tmux-create-duplicate"].waitForExistence(timeout: 10))
+        XCTAssertFalse(create.isEnabled)
+        name.typeText("-created")
+        XCTAssertTrue(create.isEnabled)
+        XCTAssertTrue(create.isHittable)
+        keepScreenshot("tmux-create")
+        create.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(newSession.waitForNonExistence(timeout: 5))
+        app.buttons["tmux-sessions"].tap()
+        let created = app.descendants(matching: .any)["tmux-session-\(session)-created"].firstMatch
+        let search = app.searchFields["Search tabs, sessions, windows"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("\(session)-created")
+        XCTAssertTrue(created.waitForExistence(timeout: 10))
     }
 
     func testTmuxNewWindowButtonCreatesWindow() throws {
@@ -2491,6 +2536,8 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap()
         name.typeText("native")
+        XCTAssertTrue(app.buttons["herdr-create-confirm"].isHittable)
+        XCTAssertTrue(app.buttons["herdr-create-folders"].isHittable)
         keepScreenshot("herdr-quick-create")
         app.buttons["herdr-create-confirm"].tap()
         XCTAssertTrue(name.waitForNonExistence(timeout: 15), "creating a tab closes the form")
@@ -2512,6 +2559,53 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No Results'")).firstMatch
                 .waitForExistence(timeout: 5))
+    }
+
+    func testZHerdrNativeWorkspaceAndSplitForms() throws {
+        guard ProcessInfo.processInfo.environment["PS_TEST_HERDR_SELECT"] != nil else {
+            throw XCTSkip("PS_TEST_HERDR_SELECT not set; Herdr creation skipped")
+        }
+        app.staticTexts["localbox"].firstMatch.tap()
+        app.buttons["Herdr"].tap()
+        let switcher = app.buttons["herdr-switcher"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10))
+        switcher.tap()
+        let plus = app.buttons["herdr-create"]
+        XCTAssertTrue(app.buttons["herdr-pane-w1:p4"].waitForExistence(timeout: 15))
+        plus.tap()
+        app.buttons["New Workspace"].firstMatch.tap()
+        let name = app.textFields["herdr-create-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("scratch")
+        app.buttons["herdr-create-folders"].tap()
+        app.buttons["Herdr default"].firstMatch.tap()
+        let create = app.buttons["herdr-create-confirm"]
+        XCTAssertTrue(create.isHittable)
+        keepScreenshot("herdr-new-workspace")
+        create.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(plus.waitForNonExistence(timeout: 5))
+        switcher.tap()
+        XCTAssertTrue(plus.waitForExistence(timeout: 5))
+        plus.tap()
+        app.buttons["New Tab"].firstMatch.tap()
+        let workspace = app.buttons["herdr-create-workspace"].firstMatch
+        XCTAssertTrue(workspace.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForSetting(workspace, showing: "scratch"))
+        workspace.tap()
+        app.buttons["sel"].firstMatch.tap()
+        XCTAssertTrue(waitForSetting(workspace, showing: "sel"))
+        app.buttons["herdr-create-cancel"].tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+        plus.tap()
+        app.buttons["Split Down"].firstMatch.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["herdr-create-folder"].exists)
+        XCTAssertTrue(create.isHittable)
+        keepScreenshot("herdr-split-down")
+        app.buttons["herdr-create-cancel"].tap()
+        XCTAssertTrue(plus.waitForExistence(timeout: 5))
     }
 
     private func keepScreenshot(_ name: String) {

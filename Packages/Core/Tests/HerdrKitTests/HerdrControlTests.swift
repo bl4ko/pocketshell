@@ -39,6 +39,19 @@ private func fixtureSnapshot() throws -> HerdrSnapshot {
     #expect(outline.tab(containing: "w1:p3")?.tabID == "w1:t1")
 }
 
+@Test func newTabsUseTheFocusedPanesDirectoryAndOfferEachFolderOnce() throws {
+    var snapshot = try fixtureSnapshot()
+    snapshot.focusedPaneID = "w1:p3"
+    snapshot.panes = snapshot.panes?.map { pane in
+        var pane = pane
+        if pane.paneID == "w1:p3" { pane.foregroundCwd = "/srv/my project" }
+        return pane
+    }
+    let outline = HerdrOutline(snapshot)
+    #expect(outline.focusedWorkspace?.workingDirectory == "/srv/my project")
+    #expect(outline.workingDirectories == ["/Users/dev", "/srv/my project", "/tmp", "/Users/dev/src/repo"])
+}
+
 @Test func outlinesOlderSnapshotsWithoutPanesFromTheirAgents() throws {
     let output = """
         {"result":{"snapshot":{"version":"0.8.0","protocol":19,"focused_workspace_id":"w1",

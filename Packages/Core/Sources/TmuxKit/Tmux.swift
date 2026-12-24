@@ -637,11 +637,15 @@ public enum Tmux {
     }
 
     public static func newWindowCommand(session: String) -> String {
-        "\(tmux) new-window -t \(shellQuote(session))"
+        "\(tmux) new-window -t \(shellQuote("=" + session)):"
     }
 
     public static func newWindowCommand(session: String, directory: String) -> String {
-        inDirectory(directory, command: "\(tmux) new-window -t \(shellQuote(session))") + " -P -F '#{window_index}'"
+        let exists = "\(tmux) has-session -t \(shellQuote("=" + session))"
+        let window = inDirectory(directory, command: newWindowCommand(session: session))
+        let create = newSessionCommand(name: session, directory: directory)
+        let metadata = " -P -F '#{window_index}|#{window_id}|#{window_active}|#{window_name}'"
+        return "if \(exists) 2>/dev/null; then \(window)\(metadata); else \(create)\(metadata); fi"
     }
 
     public static func renameWindowCommand(session: String, windowIndex: Int, name: String) -> String {

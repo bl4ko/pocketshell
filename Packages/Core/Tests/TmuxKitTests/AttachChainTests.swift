@@ -61,33 +61,58 @@ import Testing
         return left
     }
 
+    private func runWithPrivateServer(_ command: String, home: URL) async throws -> String {
+        let environment = [
+            "HOME": home.path, "TMUX_TMPDIR": home.path, "SHELL": "/bin/sh", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        ]
+        return try await run("set -e\ntrap '\(Tmux.tmux) kill-server' EXIT\n" + command, environment)
+    }
+
     @Test(.enabled(if: hasTmux()), .timeLimit(.minutes(1)))
     func recentDirectoryReusesOnlyItsExactSession() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("psh-\(UUID().uuidString.prefix(8))")
         let folder = home.appendingPathComponent("project's.app#2")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        let environment = [
-            "HOME": home.path, "TMUX_TMPDIR": home.path, "SHELL": "/bin/sh", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-        ]
         let target = Tmux.directorySession(folder.path)
         let missing = Tmux.directorySession(home.appendingPathComponent("project").path)
         let window = Tmux.newWindowCommand(session: target.name, directory: "~/\(folder.lastPathComponent)")
         let session = Tmux.shellQuote("=" + target.name)
-        let output = try await run(
+        let output = try await runWithPrivateServer(
             """
-            set -e
-            trap '\(Tmux.tmux) kill-server' EXIT
             \(target.command)
             \(Tmux.tmux) display-message -p -t \(session): '#{pane_start_path}'
             \(target.command)
             \(Tmux.tmux) list-sessions -F '#{session_name}|#{session_windows}'
             if \(missing.command); then echo 'wrong prefix'; fi
             if \(Tmux.newSessionCommand(name: target.name)); then echo 'duplicate'; fi
-            \(window) >/dev/null
+            { \(window); } >/dev/null
             \(Tmux.tmux) display-message -p -t \(session): '#{pane_start_path}'
-            """, environment)
+            """, home: home)
         #expect(output == "\(folder.path)\nproject's_app_2|1\n\(folder.path)")
+    }
+
+    @Test(.enabled(if: hasTmux()), .timeLimit(.minutes(1)))
+    func folderCreatesMissingDefaultSessionAndReturnsStableWindowIDs() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("psh-\(UUID().uuidString.prefix(8))")
+        let folder = home.appendingPathComponent("src")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let open = Tmux.newWindowCommand(session: "work", directory: folder.path)
+        let output = try await runWithPrivateServer(
+            """
+            \(Tmux.tmux) -f /dev/null new-session -d -s works
+            \(open)
+            \(open)
+            \(Tmux.tmux) list-windows -t '=work' -F '#{window_id}|#{pane_start_path}'
+            \(Tmux.tmux) list-windows -t '=works' -F '#{session_name}'
+            """, home: home)
+        let windows = Tmux.parseWindows(output)
+        try #require(windows.count == 2)
+        let first = try #require(windows[0].windowID)
+        let second = try #require(windows[1].windowID)
+        #expect(first != second)
+        #expect(output.hasSuffix("\(first)|\(folder.path)\n\(second)|\(folder.path)\nworks"))
     }
 
     @Test(.enabled(if: hasTmux()))

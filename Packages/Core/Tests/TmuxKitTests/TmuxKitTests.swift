@@ -6,7 +6,7 @@ import Models
 @Test func newWindowTargetsSession() {
     #expect(
         Tmux.newWindowCommand(session: "my work")
-            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux new-window -t 'my work'"
+            == "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux new-window -t '=my work':"
     )
 }
 

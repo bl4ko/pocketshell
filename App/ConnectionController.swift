@@ -569,14 +569,16 @@ final class ConnectionController: ObservableObject {
 
     func createInDirectory(_ path: String) async throws -> (session: String, window: TmuxWindow?) {
         guard let connection else { throw SSHError.notConnected }
-        guard let session = host.tmuxSession else {
+        guard let configured = host.tmuxSession else {
             let target = Tmux.directorySession(path)
             _ = try await connection.exec(target.command, timeout: 15)
             return (target.name, nil)
         }
+        let session = Tmux.normalizedSessionName(configured)
         let output = try await connection.exec(Tmux.newWindowCommand(session: session, directory: path), timeout: 15)
-        guard let window = Tmux.parseCurrentWindow(output) else { throw CocoaError(.coderReadCorrupt) }
-        return (session, TmuxWindow(index: window, name: (path as NSString).lastPathComponent, active: true))
+        guard var window = Tmux.parseWindows(output).first else { throw CocoaError(.coderReadCorrupt) }
+        window.name = (path as NSString).lastPathComponent
+        return (session, window)
     }
 
     func run(_ command: String) async -> String? {

@@ -10,9 +10,11 @@ struct GhosttyRendererTests {
     private let device = MTLCreateSystemDefaultDevice()
     private let font = CTFontCreateWithName("Menlo" as CFString, 14, nil)
 
-    private func render(_ text: String, cols: Int = 10, rows: Int = 3, caret: CaretPaint? = nil) throws -> (
-        pixels: [UInt8], width: Int, metrics: CellMetrics
-    ) {
+    private func render(_ text: String, cols: Int = 10, rows: Int = 3, caret: CaretPaint? = nil, slideRows: Int = 0)
+        throws -> (
+            pixels: [UInt8], width: Int, metrics: CellMetrics
+        )
+    {
         let device = try #require(device)
         let atlas = try #require(GlyphAtlas(device: device, font: font, scale: 2))
         let palette = RenderPalette(
@@ -34,8 +36,10 @@ struct GhosttyRendererTests {
         descriptor.usage = [.renderTarget, .shaderRead]
         descriptor.storageMode = .shared
         let target = try #require(device.makeTexture(descriptor: descriptor))
-        let instances = renderer.instances(screen: terminal.screen, caret: caret, handles: nil)
-        let buffer = try #require(renderer.encode(instances: instances, into: target, background: palette.background))
+        let buffer = try #require(
+            renderer.encode(
+                screen: terminal.screen, caret: caret, handles: nil, into: target, background: palette.background,
+                bodySlide: CGFloat(slideRows) * metrics.pointHeight))
         buffer.commit()
         buffer.waitUntilCompleted()
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -92,6 +96,18 @@ struct GhosttyRendererTests {
         let result = try render("A", caret: CaretPaint(col: 1, row: 0, style: .block))
         #expect(cellMax(result, col: 1, row: 0).g == 255)
         #expect(cellMax(result, col: 0, row: 0).g > 200)
+    }
+
+    @Test func slidingTheBodyPinsBothHeaderRowsAndClipsOutputBehindThem() throws {
+        let result = try render(
+            "\u{1b}[41m \r\n \u{1b}[0m\u{1b}[4;2HXX\u{1b}[5;2HXX\u{1b}[6;3HX",
+            rows: 7, caret: CaretPaint(col: 3, row: 6, style: .block), slideRows: 3)
+        for row in 0...1 {
+            #expect(cellMax(result, col: 0, row: row).r == 255)
+            #expect(cellMax(result, col: 1, row: row).r == 0)
+        }
+        #expect(cellMax(result, col: 2, row: 2).r > 200)
+        #expect(cellMax(result, col: 3, row: 3).g == 255)
     }
 
     @Test func boxDrawingFillsTheWholeCellHeight() throws {

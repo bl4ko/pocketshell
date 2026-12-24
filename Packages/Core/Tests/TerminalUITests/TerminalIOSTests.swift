@@ -347,6 +347,35 @@
         }
 
         @MainActor
+        @Test func pinnedHeaderAndSlidBodyMapTouchesAndCaretToTheirDrawnRows() {
+            let view = makeTerminal()
+            view.multiplexerMode = true
+            let rows = view.terminalRows
+            view.feed(Data("\u{1b}[?1049hTabs\r\nStatus\u{1b}[8;1Hinput".utf8))
+            view.bodySlide = 5 * view.lineHeight
+            #expect(view.terminalRows == rows)
+            #expect(view.cell(at: cellPoint(view, col: 2, row: 0)).row == 0)
+            #expect(view.cell(at: cellPoint(view, col: 2, row: 1)).row == 1)
+            let input = cellPoint(view, col: 2, row: 2)
+            #expect(view.cell(at: input).row == 7)
+            #expect(abs(view.caretFrame.midY - input.y) < 0.01)
+            view.writePasteboard = { _ in }
+            view.selectWord(at: input)
+            #expect(view.selectedText() == "input")
+            #expect(view.grabSelectionHandle(at: CGPoint(x: 0, y: input.y)))
+            view.dragSelectionHandle(to: .zero)
+            #expect(view.selectedText() == "input")
+            var compositionTop: CGFloat?
+            view.markedTextObserver = { [weak view] _, _ in compositionTop = view?.caretFrame.minY }
+            view.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0))
+            #expect(compositionTop == view.caretFrame.minY)
+            view.bodySlide = 0
+            #expect(compositionTop == 7 * view.lineHeight)
+            #expect(view.cell(at: input).row == 2)
+            #expect(view.terminalRows == rows)
+        }
+
+        @MainActor
         @Test func unaddressedPromptAfterOutputParksOnceTheStreamGoesQuiet() {
             let (view, window) = windowedTerminal()
             view.multiplexerMode = true

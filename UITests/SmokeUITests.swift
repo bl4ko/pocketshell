@@ -271,6 +271,7 @@ final class SmokeUITests: XCTestCase {
         let keyboard = app.keyboards.element
         let contentMotion = app.otherElements["keyboard.content"]
         let resizes = terminal.label
+        let headerTop = terminal.frame.minY
         keyboardButton.tap()
         terminal.typeText(" ")
         for cycle in 0..<3 {
@@ -279,6 +280,8 @@ final class SmokeUITests: XCTestCase {
             sleep(1)
             XCTAssertGreaterThan(keyboard.frame.height, 200, "the software keyboard is not on screen")
             XCTAssertEqual(terminal.label, resizes, "the keyboard resized the Herdr terminal")
+            XCTAssertEqual(terminal.frame.minY, headerTop, accuracy: 1, "the keyboard pushed Herdr’s header off screen")
+            if cycle == 0 { keepScreenshot("herdr-keyboard") }
             keyboardButton.tap()
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
             sleep(1)

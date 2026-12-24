@@ -2,6 +2,11 @@ public enum WorkspacePoll {
     public static func isDue(tick: Int, herdrOnly: Bool, monitorEnabled: Bool) -> Bool {
         !herdrOnly && (tick == 0 || (!monitorEnabled && tick.isMultiple(of: 30)))
     }
+
+    public static func shouldSyncOnExit(herdrOnly: Bool, savedTabCount: Int?) -> Bool {
+        // Closing the final tab saves an empty workspace. A screen dismissed before loading has no record.
+        !herdrOnly && savedTabCount != nil
+    }
 }
 
 public struct HostBackoff<Key: Hashable & Sendable>: Sendable {

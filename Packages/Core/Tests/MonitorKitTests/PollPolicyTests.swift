@@ -3,6 +3,14 @@ import Testing
 @testable import MonitorKit
 
 struct PollPolicyTests {
+    @Test func closingTheLastTabSyncsButLeavingBeforeTheWorkspaceLoadsDoesNot() {
+        #expect(WorkspacePoll.shouldSyncOnExit(herdrOnly: false, savedTabCount: 0))
+        #expect(WorkspacePoll.shouldSyncOnExit(herdrOnly: false, savedTabCount: 2))
+        #expect(!WorkspacePoll.shouldSyncOnExit(herdrOnly: false, savedTabCount: nil))
+        #expect(!WorkspacePoll.shouldSyncOnExit(herdrOnly: true, savedTabCount: 0))
+        #expect(!WorkspacePoll.shouldSyncOnExit(herdrOnly: true, savedTabCount: 2))
+    }
+
     @Test(arguments: [true, false])
     func workspaceSyncStartsOnEveryActivationBeforeTabPolling(monitorEnabled: Bool) {
         let ticks = [0, 1, 2, 0, 1, 29, 30, 31]

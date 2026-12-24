@@ -324,7 +324,8 @@ struct HostTabsScreen: View {
                 }
                 await pool.disconnectAll()
             }
-            if !herdrOnly, !closingTabs.isEmpty {
+            let savedTabs = store.savedTabs[host.id.uuidString]
+            if WorkspacePoll.shouldSyncOnExit(herdrOnly: herdrOnly, savedTabCount: savedTabs?.count) {
                 Task { await monitor.syncWorkspaceNow(for: host) }
             }
         }

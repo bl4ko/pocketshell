@@ -199,13 +199,14 @@ public enum Tmux {
     public static func attachCommand(session: String, windowIndex: Int?, windowID: String? = nil, clientTag: String)
         -> String
     {
-        let clone = shellQuote(cloneName(session: session, clientTag: clientTag))
+        let name = cloneName(session: session, clientTag: clientTag)
+        let clone = shellQuote(name)
         let base = formatEscape(session)
         let grouped = "#{S:#{?#{||:#{==:#{session_name},\(base)},#{==:#{session_group},\(base)}},1,}}"
         var parts = [
             "\(tmux) -u \(restoreShellSwap)",
             "if-shell -F \(shellQuote(grouped)) \(shellQuote(swapShell))",
-            "new-session -d -t \(shellQuote(session)) -s \(clone)",
+            "new-session -d -t \(shellQuote(session)) -s \(shellQuote(formatLiteral(name)))",
             restoreShellSwap,
         ]
         if let windowID, windowID.count > 1, windowID.hasPrefix("@"), windowID.dropFirst().allSatisfy(\.isNumber) {
@@ -241,9 +242,13 @@ public enum Tmux {
                 "set-option -gu @psh-command",
             ].joined(separator: " ; "))
 
+    // tmux expands formats in new names and working directories. Targets use the stored value verbatim.
+    private static func formatLiteral(_ value: String) -> String {
+        value.replacingOccurrences(of: "#", with: "##")
+    }
+
     static func formatEscape(_ value: String) -> String {
-        value.replacingOccurrences(of: "#", with: "##").replacingOccurrences(of: ",", with: "#,")
-            .replacingOccurrences(of: "}", with: "#}")
+        formatLiteral(value).replacingOccurrences(of: ",", with: "#,").replacingOccurrences(of: "}", with: "#}")
     }
 
     public static func cleanupClonesCommand() -> String {
@@ -608,12 +613,11 @@ public enum Tmux {
     }
 
     public static func normalizedSessionName(_ name: String) -> String {
-        // Dots and colons address panes and windows. A hash starts a tmux format.
-        name.replacing(/[.:#]/, with: "_")
+        name.replacing(/[.:]/, with: "_")
     }
 
     public static func newSessionCommand(name: String, directory: String? = nil) -> String {
-        let command = "\(tmux) new-session -d -s \(shellQuote(name))"
+        let command = "\(tmux) new-session -d -s \(shellQuote(formatLiteral(name)))"
         guard let directory else { return command }
         return inDirectory(directory, command: command)
     }
@@ -632,7 +636,7 @@ public enum Tmux {
         }
         // tmux silently falls back to the home directory if it cannot enter -c.
         let folder = quote(path)
-        let start = quote(path.replacingOccurrences(of: "#", with: "##"))
+        let start = quote(formatLiteral(path))
         return "[ -d \(folder) ] && [ -x \(folder) ] && \(command) -c \(start)"
     }
 
@@ -653,7 +657,7 @@ public enum Tmux {
     }
 
     public static func renameSessionCommand(from oldName: String, to newName: String) -> String {
-        "\(tmux) rename-session -t \(shellQuote(oldName)) \(shellQuote(newName))"
+        "\(tmux) rename-session -t \(shellQuote(oldName)) \(shellQuote(formatLiteral(newName)))"
     }
 
     public static func killSessionCommand(name: String) -> String {

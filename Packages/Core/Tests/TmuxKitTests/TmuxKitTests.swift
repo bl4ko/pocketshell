@@ -256,12 +256,12 @@ import Models
 
 @Test func explicitAndFolderSessionsUseAnAttachableName() {
     let name = Tmux.normalizedSessionName("my.app:dev#2")
-    #expect(name == "my_app_dev_2")
+    #expect(name == "my_app_dev#2")
     #expect(Tmux.normalizedSessionName("my project") == "my project")
     let target = Tmux.directorySession("/src/my.app:dev#2")
     #expect(target.name == name)
-    #expect(target.command.contains("new-session -d -s 'my_app_dev_2' -c '/src/my.app:dev##2'"))
-    #expect(target.command.hasSuffix("has-session -t '=my_app_dev_2'"))
+    #expect(target.command.contains("new-session -d -s 'my_app_dev##2' -c '/src/my.app:dev##2'"))
+    #expect(target.command.hasSuffix("has-session -t '=my_app_dev#2'"))
     #expect(!Tmux.newSessionCommand(name: name).contains("has-session"))
 }
 

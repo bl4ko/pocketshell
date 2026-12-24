@@ -113,7 +113,9 @@ private struct KeyboardReveal: AnimatableModifier {
     func body(content: Content) -> some View {
         let covered = max(0, animatableData - layout)
         let offset = slides ? -(caretSlide?.offset(keyboard: covered) ?? covered) : 0
-        content.offset(y: offset)
+        let pinsHeader = caretSlide?.pinsHeader == true
+        content.offset(y: pinsHeader ? 0 : offset)
+            .environment(\.terminalBodySlide, pinsHeader ? -offset : 0)
             .mask {
                 Rectangle().padding(.bottom, covered)
             }
@@ -172,6 +174,7 @@ private struct KeyboardToolbarSlide: AnimatableModifier {
 private struct KeyboardTarget: Equatable {
     var inset: CGFloat
     var active: Bool
+    var pinHeader: Bool
 }
 
 private struct KeyboardMotionProbe: UIViewRepresentable {
@@ -281,6 +284,7 @@ struct TerminalScreen: View {
             let keyboardHeight =
                 UITestFlags.keyboardResize
                 ? testKeyboardHeight : measured > 1 ? measured : held ?? measured
+            let target = KeyboardTarget(inset: keyboardHeight, active: isActive, pinHeader: connection.isHerdrAttached)
             VStack(spacing: 0) {
                 statusBanner
                 if connection.findVisible {
@@ -370,10 +374,11 @@ struct TerminalScreen: View {
             .background(Color(hexRGB: TerminalTheme.named(themeName).background))
             .padding(.bottom, keyboardInset.layout)
             .onChange(of: bridge.caretPlacement, initial: true) { _, placement in
-                keyboardSlide.follow(placement, keyboard: isActive ? keyboardHeight : 0)
+                keyboardSlide.follow(placement, keyboard: isActive ? keyboardHeight : 0, pinHeader: target.pinHeader)
             }
-            .onChange(of: KeyboardTarget(inset: keyboardHeight, active: isActive), initial: true) { old, new in
-                keyboardSlide.follow(bridge.caretPlacement, keyboard: new.active ? new.inset : 0)
+            .onChange(of: target, initial: true) { old, new in
+                keyboardSlide.follow(
+                    bridge.caretPlacement, keyboard: new.active ? new.inset : 0, pinHeader: new.pinHeader)
                 followKeyboard(
                     new.active ? new.inset : 0,
                     animated: KeyboardInset.animates(

@@ -256,14 +256,14 @@ final class TerminalRenderer {
 
     func encode(
         screen: VTScreen, caret: CaretPaint?, handles: HandlePaint?, into texture: MTLTexture, background: VTColor,
-        yOffset: Float = 0
+        bodySlide: CGFloat = 0
     ) -> MTLCommandBuffer? {
         var overlay: [RenderInstance] = []
         overlay.reserveCapacity(8)
         appendOverlay(screen: screen, caret: caret, handles: handles, into: &overlay)
         let totalCount =
             backgrounds.reduce(0) { $0 + $1.count } + glyphs.reduce(0) { $0 + $1.count } + overlay.count
-        return encodePass(count: totalCount, into: texture, background: background, yOffset: yOffset) { dst in
+        return encodePass(count: totalCount, into: texture, background: background, bodySlide: bodySlide) { dst in
             var offset = 0
             let stride = MemoryLayout<RenderInstance>.stride
             for row in backgrounds where !row.isEmpty {
@@ -285,10 +285,8 @@ final class TerminalRenderer {
         }
     }
 
-    func encode(
-        instances: [RenderInstance], into texture: MTLTexture, background: VTColor, yOffset: Float = 0
-    ) -> MTLCommandBuffer? {
-        encodePass(count: instances.count, into: texture, background: background, yOffset: yOffset) { dst in
+    func encode(instances: [RenderInstance], into texture: MTLTexture, background: VTColor) -> MTLCommandBuffer? {
+        encodePass(count: instances.count, into: texture, background: background, bodySlide: 0) { dst in
             let length = instances.count * MemoryLayout<RenderInstance>.stride
             instances.withUnsafeBytes { bytes in
                 dst.copyMemory(from: bytes.baseAddress!, byteCount: length)
@@ -297,7 +295,7 @@ final class TerminalRenderer {
     }
 
     private func encodePass(
-        count: Int, into texture: MTLTexture, background: VTColor, yOffset: Float,
+        count: Int, into texture: MTLTexture, background: VTColor, bodySlide: CGFloat,
         write: (UnsafeMutableRawPointer) -> Void
     ) -> MTLCommandBuffer? {
         guard let commandBuffer = queue.makeCommandBuffer() else { return nil }
@@ -319,13 +317,22 @@ final class TerminalRenderer {
                 var uniforms = Uniforms(
                     viewport: SIMD2(Float(texture.width), Float(texture.height)),
                     atlasSizes: SIMD2(Float(atlas.size), Float(atlas.colorSize)),
-                    yOffset: yOffset
+                    yOffset: 0
                 )
                 encoder.setRenderPipelineState(pipeline)
                 encoder.setVertexBuffer(instanceBuffer, offset: 0, index: 0)
-                encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 1)
                 encoder.setFragmentTexture(atlas.texture, index: 0)
                 encoder.setFragmentTexture(atlas.colorTexture, index: 1)
+                let header = metrics.height * KeyboardSlide.headerRows
+                if bodySlide > 0, header < texture.height {
+                    encoder.setScissorRect(MTLScissorRect(x: 0, y: 0, width: texture.width, height: header))
+                    encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 1)
+                    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+                    encoder.setScissorRect(
+                        MTLScissorRect(x: 0, y: header, width: texture.width, height: texture.height - header))
+                    uniforms.yOffset = -Float((bodySlide * metrics.scale).rounded())
+                }
+                encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 1)
                 encoder.drawPrimitives(
                     type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
             }

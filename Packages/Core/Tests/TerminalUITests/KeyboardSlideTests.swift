@@ -59,6 +59,35 @@ struct KeyboardSlideTests {
         }
     }
 
+    @Test func typingAndMovingBackUpKeepsTheCaretBelowThePinnedHeader() {
+        var slide = KeyboardSlide()
+        for row in [3, 26, 34, 39, 38, 17, 16, 5, 2, 39] {
+            let placement = caret(row: row)
+            slide.follow(placement, keyboard: keyboard, pinHeader: true)
+            #expect(slide.pinsHeader)
+            let top = placement.top - slide.offset(keyboard: keyboard)
+            #expect(top >= 2 * line)
+            #expect(top + line <= height - keyboard)
+        }
+        slide.follow(caret(row: 39), keyboard: 0, pinHeader: true)
+        #expect(slide.pinsHeader)
+        #expect(slide.offset(keyboard: 50) == 50)
+        #expect(slide.offset(keyboard: 0) == 0)
+    }
+
+    @Test func shortViewportGivesTheCaretPriorityOverTheHeaderAndFooter() {
+        var slide = KeyboardSlide()
+        for rows in [7, 5, 2, 1, 6, 12] {
+            let covered = height - CGFloat(rows) * line
+            let placement = caret(row: 28)
+            slide.follow(placement, keyboard: covered, pinHeader: true)
+            #expect(slide.pinsHeader == (rows >= 6))
+            let top = placement.top - slide.offset(keyboard: covered)
+            #expect(top >= (slide.pinsHeader ? 2 * line : 0))
+            #expect(top + line <= height - covered)
+        }
+    }
+
     @Test func caretAboveTheVisibleTopShrinksTheSlide() {
         var slide = opened(at: 39)
         slide.follow(caret(row: 2), keyboard: keyboard)

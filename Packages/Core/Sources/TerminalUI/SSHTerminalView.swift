@@ -229,6 +229,10 @@
         #endif
     }
 
+    public extension EnvironmentValues {
+        @Entry var terminalBodySlide: CGFloat = 0
+    }
+
     public struct SSHTerminalView: UIViewControllerRepresentable {
         @ObservedObject private var bridge: TerminalBridge
         let theme: TerminalTheme
@@ -304,6 +308,7 @@
             guard let controller = uiViewController as? TerminalViewController else { return }
             let view = controller.terminalView
             view.multiplexerMode = multiplexerMode
+            view.bodySlide = context.environment.terminalBodySlide
             bridge.setTheme(theme)
             #if !targetEnvironment(macCatalyst)
                 bridge.updateShortcutKeyboard = { [weak controller, weak bridge] in

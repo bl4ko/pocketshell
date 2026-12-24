@@ -18,6 +18,14 @@
         var onCaretPlacement: ((CaretPlacement) -> Void)?
         private(set) var caretPlacement: CaretPlacement?
         var markedTextObserver: ((String, NSRange) -> Void)?
+        var bodySlide: CGFloat = 0 {
+            didSet {
+                guard oldValue != bodySlide else { return }
+                if document.markedRange != nil { notifyMarked() }
+                forceFullRender = true
+                setNeedsRender()
+            }
+        }
         var multiplexerMode = false {
             didSet {
                 guard multiplexerMode != oldValue else { return }
@@ -321,10 +329,19 @@
             }
         }
 
+        private func terminalPoint(_ point: CGPoint) -> CGPoint {
+            guard point.y >= CGFloat(KeyboardSlide.headerRows) * lineHeight else { return point }
+            return CGPoint(x: point.x, y: point.y + bodySlide)
+        }
+
+        private func rowTop(_ row: Int) -> CGFloat {
+            CGFloat(row) * lineHeight - (row >= KeyboardSlide.headerRows ? bodySlide : 0)
+        }
+
         func cell(at point: CGPoint) -> (row: Int, col: Int) {
             guard let metrics else { return (0, 0) }
             let col = Int(floor(point.x / metrics.pointWidth))
-            let row = Int(floor(point.y / metrics.pointHeight))
+            let row = Int(floor(terminalPoint(point).y / metrics.pointHeight))
             return (min(max(row, 0), terminal.rows - 1), min(max(col, 0), terminal.cols - 1))
         }
 
@@ -419,7 +436,7 @@
             guard
                 let buffer = renderer.encode(
                     screen: terminal.screen, caret: caretPaint, handles: handles, into: drawable.texture,
-                    background: palette.background)
+                    background: palette.background, bodySlide: bodySlide)
             else {
                 forceFullRender = true
                 renderPending = true
@@ -486,16 +503,22 @@
             terminal.updateScreen()
             let cursor = terminal.screen.cursor
             return CGRect(
-                x: CGFloat(cursor.col) * metrics.pointWidth, y: CGFloat(cursor.row) * metrics.pointHeight,
+                x: CGFloat(cursor.col) * metrics.pointWidth, y: rowTop(cursor.row),
                 width: metrics.pointWidth, height: metrics.pointHeight)
         }
 
         var selectionActive: Bool { terminal.hasSelection }
         var selectionHandleDragActive: Bool { handleGrab != nil }
 
-        private func screenPoint(_ point: CGPoint) -> VTPoint {
+        private func screenPoint(_ point: CGPoint, extending anchor: VTPoint? = nil, rowOffset: Int = 0) -> VTPoint {
             let hit = cell(at: point)
-            return VTPoint(col: hit.col, row: terminal.screenRow(forViewportRow: hit.row))
+            var row = terminal.screenRow(forViewportRow: hit.row) + rowOffset
+            if let anchor, bodySlide > 0, let metrics {
+                let body = terminal.screenRow(forViewportRow: KeyboardSlide.headerRows)
+                let hiddenRows = Int((bodySlide * metrics.scale).rounded()) / metrics.height
+                row = anchor.row < body ? min(row, body - 1) : max(row, body + hiddenRows)
+            }
+            return VTPoint(col: hit.col, row: max(0, row))
         }
 
         func startPointerSelection(at point: CGPoint) {
@@ -512,7 +535,8 @@
         func extendPointerSelection(to point: CGPoint) {
             guard let pivot = selectionPivot else { return }
             terminal.select(
-                VTSelection(start: pivot, end: screenPoint(point), rectangle: rectangularSelection), within: paneColumns
+                VTSelection(start: pivot, end: screenPoint(point, extending: pivot), rectangle: rectangularSelection),
+                within: paneColumns
             )
             setNeedsRender()
         }
@@ -553,7 +577,7 @@
         }
 
         func extendWordSelection(_ word: VTSelection, to point: CGPoint) {
-            let hit = screenPoint(point)
+            let hit = screenPoint(point, extending: word.start)
             let range = VTSelection(start: min(word.start, hit), end: max(word.end, hit))
             terminal.select(range, within: paneColumns)
             setNeedsRender()
@@ -621,7 +645,8 @@
             let end = VTPoint(col: selection.end.col, row: selection.end.row - offset)
             guard
                 let grab = HandleGrabMath.grab(
-                    point: point, start: (start.col, start.row), end: (end.col, end.row), cellWidth: metrics.pointWidth,
+                    point: terminalPoint(point), start: (start.col, start.row), end: (end.col, end.row),
+                    cellWidth: metrics.pointWidth,
                     cellHeight: metrics.pointHeight, slop: slop)
             else {
                 handleGrab = nil
@@ -635,10 +660,9 @@
 
         func dragSelectionHandle(to point: CGPoint) {
             guard let handleGrab, let pivot = selectionPivot else { return }
-            let hit = screenPoint(point)
+            let hit = screenPoint(point, extending: pivot, rowOffset: handleGrab.rowOffset)
             let target = VTPoint(
-                col: min(max(0, hit.col + handleGrab.colOffset), terminal.cols - 1),
-                row: max(0, hit.row + handleGrab.rowOffset))
+                col: min(max(0, hit.col + handleGrab.colOffset), terminal.cols - 1), row: hit.row)
             terminal.select(
                 VTSelection(start: pivot, end: target, rectangle: rectangularSelection), within: paneColumns)
             setNeedsRender()
@@ -955,9 +979,8 @@
         }
 
         func accessibilityFrame(forLineNumber lineNumber: Int) -> CGRect {
-            let height = lineHeight
-            return UIAccessibility.convertToScreenCoordinates(
-                CGRect(x: 0, y: CGFloat(lineNumber) * height, width: bounds.width, height: height), in: self)
+            UIAccessibility.convertToScreenCoordinates(
+                CGRect(x: 0, y: rowTop(lineNumber), width: bounds.width, height: lineHeight), in: self)
         }
 
         func accessibilityPageContent() -> String? {

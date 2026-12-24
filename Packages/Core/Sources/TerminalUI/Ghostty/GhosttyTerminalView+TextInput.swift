@@ -102,7 +102,7 @@
             }
         }
 
-        private func notifyMarked() {
+        func notifyMarked() {
             guard let marked = document.markedRange, let text = document.markedText, !text.isEmpty else {
                 markedTextObserver?("", NSRange(location: 0, length: 0))
                 return

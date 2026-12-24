@@ -72,7 +72,7 @@ import Testing
     @Test(.enabled(if: hasTmux()), .timeLimit(.minutes(1)))
     func recentDirectoryReusesOnlyItsExactSession() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("psh-\(UUID().uuidString.prefix(8))")
-        let folder = home.appendingPathComponent("project's.app#P")
+        let folder = home.appendingPathComponent("project's.app#P#[dev]")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         let target = Tmux.directorySession(folder.path)
@@ -89,10 +89,10 @@ import Testing
             if \(Tmux.newSessionCommand(name: target.name)); then echo 'duplicate'; fi
             { \(window); } >/dev/null
             \(Tmux.tmux) display-message -p -t \(session): '#{pane_start_path}'
-            \(Tmux.renameSessionCommand(from: target.name, to: "team#S"))
+            \(Tmux.renameSessionCommand(from: target.name, to: "team#S##[new]"))
             \(Tmux.tmux) list-sessions -F '#{session_name}'
             """, home: home)
-        #expect(output == "\(folder.path)\nproject's_app#P|1\n\(folder.path)\nteam#S")
+        #expect(output == "\(folder.path)\nproject's_app#P#[dev]|1\n\(folder.path)\nteam#S##[new]")
     }
 
     @Test(.enabled(if: hasTmux()), .timeLimit(.minutes(1)))

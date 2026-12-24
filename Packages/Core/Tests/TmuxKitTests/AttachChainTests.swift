@@ -14,8 +14,9 @@ import Testing
         parts[1].hasPrefix(
             "if-shell -F '#{S:#{?#{||:#{==:#{session_name},\(base)},#{==:#{session_group},\(base)}},1,}}' "))
     #expect(parts[1].hasSuffix(Tmux.shellQuote(Tmux.swapShell)))
+    #expect(parts[2].hasSuffix("-s 'a,b}##-psh-ab12cd'"))
     #expect(parts[3] == Tmux.restoreShellSwap)
-    #expect(parts[4].hasPrefix("attach-session"))
+    #expect(parts[4] == "attach-session -t 'a,b}#-psh-ab12cd'")
 }
 
 @Test func cleanupClonesCommandRestoresAnAbortedShellSwapFirst() {
@@ -71,7 +72,7 @@ import Testing
     @Test(.enabled(if: hasTmux()), .timeLimit(.minutes(1)))
     func recentDirectoryReusesOnlyItsExactSession() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("psh-\(UUID().uuidString.prefix(8))")
-        let folder = home.appendingPathComponent("project's.app#2")
+        let folder = home.appendingPathComponent("project's.app#P")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         let target = Tmux.directorySession(folder.path)
@@ -88,8 +89,10 @@ import Testing
             if \(Tmux.newSessionCommand(name: target.name)); then echo 'duplicate'; fi
             { \(window); } >/dev/null
             \(Tmux.tmux) display-message -p -t \(session): '#{pane_start_path}'
+            \(Tmux.renameSessionCommand(from: target.name, to: "team#S"))
+            \(Tmux.tmux) list-sessions -F '#{session_name}'
             """, home: home)
-        #expect(output == "\(folder.path)\nproject's_app_2|1\n\(folder.path)")
+        #expect(output == "\(folder.path)\nproject's_app#P|1\n\(folder.path)\nteam#S")
     }
 
     @Test(.enabled(if: hasTmux()), .timeLimit(.minutes(1)))

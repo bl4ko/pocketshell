@@ -40,7 +40,8 @@ public struct HerdrCreation: Sendable {
 
     @MainActor
     public func run(
-        session: HerdrServer, takenNames: [String], exec: (String) async -> String?, onCreated: () -> Void
+        session: HerdrServer, reserveAgentName: (String) -> String, exec: (String) async -> String?,
+        onCreated: () async -> Void
     ) async -> Result {
         guard canCreate else { return .failed("Enter a branch name.") }
         let create = Herdr.createCommand(session: session, item: item, label: label, cwd: cwd, branch: branch)
@@ -54,7 +55,7 @@ public struct HerdrCreation: Sendable {
         }
 
         // Agent readiness can take 30 seconds. The pane is already usable, even at a trust prompt.
-        onCreated()
+        await onCreated()
         let rename = item.isSplit && !label.isEmpty
         guard let paneID else {
             return .created(warning: rename || agentKind != nil ? "Herdr did not identify the new pane." : nil)
@@ -67,7 +68,7 @@ public struct HerdrCreation: Sendable {
             }
         }
         if let agentKind {
-            let name = Herdr.agentName(kind: agentKind, taken: takenNames)
+            let name = reserveAgentName(agentKind)
             let command = Herdr.startAgentCommand(session: session, name: name, kind: agentKind, paneID: paneID)
             let result = Herdr.parseActionResult(await exec(command) ?? "")
             if !Herdr.agentStarted(result), case .failed(_, let message) = result {

@@ -1546,12 +1546,19 @@ struct TmuxJumpSheet: View {
     }
 
     var body: some View {
+        ObservingController(controller: controller) { connection in
+            switcher(phase: connection?.phase ?? .idle)
+        }
+    }
+
+    private func switcher(phase: ConnectionController.Phase) -> some View {
         NavigationStack {
             VStack(spacing: 0) {
                 tabsPanel
                 List {
                     Section {
-                        if filteredSessions.isEmpty, loaded {
+                        SessionConnectionNotice(phase: phase)
+                        if phase.canListSessions, filteredSessions.isEmpty, loaded {
                             Text(query.isEmpty ? "No tmux sessions found" : "No matches")
                                 .font(PocketshellTheme.mono(11))
                                 .foregroundStyle(PocketshellTheme.muted)
@@ -1669,8 +1676,14 @@ struct TmuxJumpSheet: View {
             )
             .presentationDetents([.medium, .large], selection: $detent)
             .presentationDragIndicator(.visible)
-            .task {
-                await load()
+            .task(id: phase.canListSessions) {
+                if phase.canListSessions {
+                    await load()
+                } else {
+                    sessions = []
+                    windowsBySession = [:]
+                    loaded = false
+                }
             }
             .onAppear {
                 #if targetEnvironment(macCatalyst)
@@ -1876,7 +1889,7 @@ struct TmuxJumpSheet: View {
             Button(action, action: perform)
                 .font(PocketshellTheme.mono(12, weight: .bold))
                 .foregroundStyle(PocketshellTheme.accent)
-                .disabled(controller == nil)
+                .disabled(controller?.phase.canListSessions != true)
                 .accessibilityIdentifier("tmux-new-session")
         }
         .textCase(nil)
@@ -2017,6 +2030,7 @@ struct TmuxJumpSheet: View {
         let controller = controller
         switch prompt {
         case .renameSession(let old):
+            let name = Tmux.normalizedSessionName(name)
             Task {
                 guard await controller?.renameTmuxSession(from: old, to: name) == true else { return }
                 if let orderKey, var saved = store.sessionOrder[orderKey], let index = saved.firstIndex(of: old) {
@@ -2126,7 +2140,9 @@ struct TmuxJumpSheet: View {
                 expandedSessions = [initial]
             }
         }
-        await controller.loadDashboards(list) { windowsBySession[$0] = $1 }
+        let names = list.map(\.name)
+        let order = names.filter(expandedSessions.contains) + names.filter { !expandedSessions.contains($0) }
+        await WindowDashboardItem.load(order, using: controller.dashboardItems) { windowsBySession[$0] = $1 }
         loaded = true
     }
 }

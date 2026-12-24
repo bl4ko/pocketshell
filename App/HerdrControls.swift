@@ -18,12 +18,20 @@ final class HerdrState: ObservableObject {
     var othersMachines: [HerdrMachine]?
     var othersMachinesAt: Date?
     var othersHashes: [String: String] = [:]
+    var startingAgents: Set<String> = []
 
     init(hostID: UUID) {
         zoom = HerdrZoomKeeper(ledgerKey: "pocketshell.herdrZoomed.\(hostID.uuidString)")
     }
 
     var focusMode: Bool { zoom.focusMode }
+
+    func reserveAgentName(kind: String) -> String {
+        let taken = snapshot?.agents.compactMap(\.name) ?? []
+        let name = Herdr.agentName(kind: kind, taken: taken + startingAgents)
+        startingAgents.insert(name)
+        return name
+    }
 }
 
 extension ConnectionController {

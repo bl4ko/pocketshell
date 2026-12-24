@@ -1216,7 +1216,10 @@ final class SmokeUITests: XCTestCase {
         name.typeText(session)
         XCTAssertTrue(app.staticTexts["tmux-create-duplicate"].waitForExistence(timeout: 10))
         XCTAssertFalse(create.isEnabled)
-        name.typeText("-created")
+        name.typeText(".created")
+        let normalized = app.staticTexts["tmux-create-normalized"]
+        XCTAssertTrue(normalized.waitForExistence(timeout: 5))
+        XCTAssertTrue(normalized.label.contains("\(session)_created"))
         XCTAssertTrue(create.isEnabled)
         XCTAssertTrue(create.isHittable)
         keepScreenshot("tmux-create")
@@ -1224,11 +1227,11 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(name.waitForNonExistence(timeout: 10))
         XCTAssertTrue(newSession.waitForNonExistence(timeout: 5))
         app.buttons["tmux-sessions"].tap()
-        let created = app.descendants(matching: .any)["tmux-session-\(session)-created"].firstMatch
+        let created = app.descendants(matching: .any)["tmux-session-\(session)_created"].firstMatch
         let search = app.searchFields["Search tabs, sessions, windows"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
-        search.typeText("\(session)-created")
+        search.typeText("\(session)_created")
         XCTAssertTrue(created.waitForExistence(timeout: 10))
     }
 

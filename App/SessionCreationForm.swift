@@ -71,17 +71,19 @@ struct TmuxCreateSheet: View {
     @State private var folder = ""
     @FocusState private var naming: Bool
 
-    let controller: ConnectionController
+    @ObservedObject var controller: ConnectionController
     let hostName: String
     let sessions: [TmuxSession]
     let onCreated: (String) -> Void
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var duplicate: Bool { sessions.contains { $0.name == trimmed } }
+    private var sessionName: String { Tmux.normalizedSessionName(trimmed) }
+    private var duplicate: Bool { sessions.contains { $0.name == sessionName } }
 
     var body: some View {
         SessionCreationForm(
-            title: "New tmux session", identifier: "tmux-create", canCreate: !trimmed.isEmpty && !duplicate,
+            title: "New tmux session", identifier: "tmux-create",
+            canCreate: controller.phase.canListSessions && !trimmed.isEmpty && !duplicate,
             create: create
         ) {
             Section {
@@ -97,19 +99,23 @@ struct TmuxCreateSheet: View {
                 }
             } footer: {
                 if duplicate {
-                    Text("This session already exists.")
+                    Text("A session named “\(sessionName)” already exists.")
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("tmux-create-duplicate")
+                } else if sessionName != trimmed {
+                    Text("tmux will use “\(sessionName)”.")
+                        .accessibilityIdentifier("tmux-create-normalized")
                 }
             }
             .listRowBackground(PocketshellTheme.surface)
+            SessionConnectionNotice(phase: controller.phase)
         }
         .onAppear { naming = true }
     }
 
     private func create() async -> String? {
         naming = false
-        let session = trimmed
+        let session = sessionName
         let directory = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try await controller.createTmuxSession(named: session, directory: directory.isEmpty ? nil : directory)

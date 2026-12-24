@@ -404,18 +404,28 @@ final class ConnectionController: ObservableObject {
             return "PocketShell is not connected to Herdr."
         }
         let generation = shellGeneration
+        var reserved: String?
+        defer { if let reserved { herdr.startingAgents.remove(reserved) } }
         let result = await creation.run(
-            session: session, takenNames: herdr.snapshot?.agents.compactMap(\.name) ?? [],
+            session: session,
+            reserveAgentName: { kind in
+                let name = herdr.reserveAgentName(kind: kind)
+                reserved = name
+                return name
+            },
             exec: { command in
                 guard isCurrentShell(connection, generation: generation) else { return nil }
                 return try? await connection.exec(command, timeout: 40)
-            }, onCreated: onCreated)
+            },
+            onCreated: {
+                onCreated()
+                if isCurrentShell(connection, generation: generation) { await settleHerdrZoom() }
+            })
         switch result {
         case .failed(let message): return message
         case .created(let warning):
             guard isCurrentShell(connection, generation: generation) else { return nil }
             if let warning { herdrSetupWarning = warning }
-            await settleHerdrZoom()
             return nil
         }
     }
@@ -513,7 +523,7 @@ final class ConnectionController: ObservableObject {
             case .tmux(let session, _, _) = pendingShell
         else { return nil }
         let clone = Tmux.cloneName(session: session, clientTag: cloneTag)
-        let output = (try? await connection.exec(Tmux.currentWindowCommand(clone: clone))) ?? ""
+        let output = (try? await connection.exec(Tmux.currentWindowCommand(clone: clone), timeout: 12)) ?? ""
         return Tmux.parseCurrentWindow(output)
     }
 
@@ -559,14 +569,14 @@ final class ConnectionController: ObservableObject {
 
     func createInDirectory(_ path: String) async throws -> (session: String, window: TmuxWindow?) {
         guard let connection else { throw SSHError.notConnected }
-        let folder = (path as NSString).lastPathComponent
         guard let session = host.tmuxSession else {
-            try await createTmuxSession(named: folder, directory: path)
-            return (folder, nil)
+            let target = Tmux.directorySession(path)
+            _ = try await connection.exec(target.command, timeout: 15)
+            return (target.name, nil)
         }
         let output = try await connection.exec(Tmux.newWindowCommand(session: session, directory: path), timeout: 15)
         guard let window = Tmux.parseCurrentWindow(output) else { throw CocoaError(.coderReadCorrupt) }
-        return (session, TmuxWindow(index: window, name: folder, active: true))
+        return (session, TmuxWindow(index: window, name: (path as NSString).lastPathComponent, active: true))
     }
 
     func run(_ command: String) async -> String? {

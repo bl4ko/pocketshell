@@ -607,9 +607,33 @@ public enum Tmux {
         name.contains(/-psh-[[:alnum:]]+$/)
     }
 
+    public static func normalizedSessionName(_ name: String) -> String {
+        // Dots and colons address panes and windows. A hash starts a tmux format.
+        name.replacing(/[.:#]/, with: "_")
+    }
+
     public static func newSessionCommand(name: String, directory: String? = nil) -> String {
-        let start = directory.map { " -c \(shellQuote($0))" } ?? ""
-        return "\(tmux) new-session -d -s \(shellQuote(name))\(start)"
+        let command = "\(tmux) new-session -d -s \(shellQuote(name))"
+        guard let directory else { return command }
+        return inDirectory(directory, command: command)
+    }
+
+    public static func directorySession(_ path: String) -> (name: String, command: String) {
+        let name = normalizedSessionName((path as NSString).lastPathComponent)
+        let create = newSessionCommand(name: name, directory: path)
+        return (name, "\(create) || \(tmux) has-session -t \(shellQuote("=" + name))")
+    }
+
+    private static func inDirectory(_ path: String, command: String) -> String {
+        func quote(_ path: String) -> String {
+            if path == "~" { return "\"$HOME\"" }
+            if path.hasPrefix("~/") { return "\"$HOME\"" + shellQuote(String(path.dropFirst())) }
+            return shellQuote(path)
+        }
+        // tmux silently falls back to the home directory if it cannot enter -c.
+        let folder = quote(path)
+        let start = quote(path.replacingOccurrences(of: "#", with: "##"))
+        return "[ -d \(folder) ] && [ -x \(folder) ] && \(command) -c \(start)"
     }
 
     public static func newWindowCommand(session: String) -> String {
@@ -617,7 +641,7 @@ public enum Tmux {
     }
 
     public static func newWindowCommand(session: String, directory: String) -> String {
-        "\(tmux) new-window -t \(shellQuote(session)) -c \(shellQuote(directory)) -P -F '#{window_index}'"
+        inDirectory(directory, command: "\(tmux) new-window -t \(shellQuote(session))") + " -P -F '#{window_index}'"
     }
 
     public static func renameWindowCommand(session: String, windowIndex: Int, name: String) -> String {

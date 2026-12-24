@@ -9,19 +9,58 @@ struct WindowDashboardItem: Identifiable {
     let preview: String
     let status: AgentStatus
     var id: Int { window.index }
-}
 
-extension ConnectionController {
-    func loadDashboards(_ sessions: [TmuxSession], receive: (String, [WindowDashboardItem]) -> Void) async {
-        await withTaskGroup(of: (String, [WindowDashboardItem]).self) { group in
-            for session in sessions {
-                group.addTask { (session.name, await self.dashboardItems(session: session.name)) }
+    @MainActor
+    static func load(
+        _ names: [String], using fetch: @escaping @MainActor (String) async -> [Self],
+        receive: (String, [Self]) -> Void
+    ) async {
+        await withTaskGroup(of: (String, [Self]).self) { group in
+            var pending = names.makeIterator()
+            func startNext() {
+                guard let name = pending.next() else { return }
+                group.addTask { (name, await fetch(name)) }
             }
-            for await (name, items) in group {
+            // Each preview uses two SSH channels. Don't queue every session ahead of a Create request.
+            for _ in 0..<2 { startNext() }
+            while let (name, items) = await group.next() {
                 guard !Task.isCancelled else { return }
                 receive(name, items)
+                startNext()
             }
         }
+    }
+}
+
+extension ConnectionController.Phase {
+    var canListSessions: Bool {
+        switch self {
+        case .attached, .pickingSession: true
+        default: false
+        }
+    }
+}
+
+struct SessionConnectionNotice: View {
+    let phase: ConnectionController.Phase
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .idle, .connecting:
+                ProgressView("Connecting…")
+            case .reconnecting:
+                ProgressView("Reconnecting…")
+            case .failed(let reason), .herdrUnavailable(let reason):
+                Label(reason, systemImage: "exclamationmark.triangle")
+            case .exited:
+                Text("The connection has closed.")
+            case .attached, .pickingSession:
+                EmptyView()
+            }
+        }
+        .accessibilityIdentifier("session-connection-status")
+        .listRowBackground(Color.clear)
     }
 }
 
@@ -63,8 +102,10 @@ struct WindowDashboardSheet: View {
                         Label("New tmux session", systemImage: "plus.rectangle.on.rectangle")
                     }
                     .accessibilityIdentifier("session-new-tmux")
+                    .disabled(!connection.phase.canListSessions)
                 }
                 .listRowBackground(PocketshellTheme.surface)
+                SessionConnectionNotice(phase: connection.phase)
                 if !herdrSessions.isEmpty {
                     Section("Herdr") {
                         ForEach(herdrSessions) { session in
@@ -135,7 +176,7 @@ struct WindowDashboardSheet: View {
                         }
                     }
                 }
-                if loading {
+                if loading && connection.phase.canListSessions {
                     ProgressView("Loading sessions…")
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
@@ -170,7 +211,7 @@ struct WindowDashboardSheet: View {
                 Text(directoryFailure ?? "")
             }
             .themedScreen()
-            .task {
+            .task(id: connection.phase.canListSessions) {
                 await refresh()
             }
             .refreshable {
@@ -212,6 +253,14 @@ struct WindowDashboardSheet: View {
     }
 
     private func refresh(force: Bool = false) async {
+        guard connection.phase.canListSessions else {
+            sessions = []
+            herdrSessions = []
+            windowsBySession = [:]
+            recent = []
+            return
+        }
+        loading = true
         async let herdr: Void = loadHerdr(force: force)
         async let folders: Void = loadRecentDirectories()
         var list = await connection.tmuxSessions()
@@ -220,8 +269,9 @@ struct WindowDashboardSheet: View {
             list = Tmux.orderSessions(list, by: saved)
         }
         sessions = list
-        await connection.loadDashboards(list) { windowsBySession[$0] = $1 }
+        await WindowDashboardItem.load(list.map(\.name), using: connection.dashboardItems) { windowsBySession[$0] = $1 }
         _ = await (folders, herdr)
+        guard !Task.isCancelled else { return }
         loading = false
     }
 

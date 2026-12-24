@@ -135,25 +135,27 @@ public actor SSHConnection {
 
     private func dial(host: HostConfig, key: DeviceKeyMaterial) async throws -> Channel {
         var lastError: Error = SSHError.notConnected
-        for hostname in orderedHostnames(for: host) {
+        var addresses = SSHAddressAttempts(orderedHostnames(for: host))
+        while let attempt = addresses.next() {
             try Task.checkCancellation()
             var candidate = host
-            candidate.hostname = hostname
+            candidate.hostname = attempt.hostname
             do {
-                let channel = try await dialOnce(host: candidate, key: key)
-                PreferredHostnameCache.shared.record(hostname, for: host.id)
+                let channel = try await dialOnce(host: candidate, key: key, timeout: attempt.timeout)
+                PreferredHostnameCache.shared.record(attempt.hostname, for: host.id)
                 return channel
             } catch let error as SSHError {
                 if error == .authenticationFailed || isHostKeyFailure(error) { throw error }
                 lastError = error
             } catch {
+                addresses.retryIfTimedOut(attempt, error: error)
                 lastError = error
             }
         }
         throw lastError
     }
 
-    private func dialOnce(host: HostConfig, key: DeviceKeyMaterial) async throws -> Channel {
+    private func dialOnce(host: HostConfig, key: DeviceKeyMaterial, timeout: TimeAmount) async throws -> Channel {
         let userAuth = KeyAuthDelegate(username: host.username, key: key)
         let approvalGate = ApprovalPause()
         let serverAuth = TOFUServerAuthDelegate(
@@ -166,7 +168,7 @@ public actor SSHConnection {
         let handshake = HandshakeWaiter()
 
         let bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-            .connectTimeout(.seconds(10))
+            .connectTimeout(timeout)
             .channelOption(ChannelOptions.socketOption(.so_keepalive), value: 1)
             .channelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {

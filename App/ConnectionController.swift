@@ -39,6 +39,7 @@ final class ConnectionController: ObservableObject {
         case idle
         case connecting
         case pickingSession(tmuxWindows: [TmuxWindow], herdrSessions: [HerdrSession])
+        case herdrUnavailable(String)
         case attached
         case reconnecting(String)
         case failed(String)
@@ -77,6 +78,8 @@ final class ConnectionController: ObservableObject {
     private let hops: [SSHHop]
     private let defaults: UserDefaults
     private weak var poolHolder: HostConnectionPoolHolder?
+    private let sessionCache: HerdrSessionCache
+    private let herdrOnly: Bool
     private var connection: SSHConnection?
     private var shell: ShellStream?
     private var machine = ReconnectMachine(baseDelay: .seconds(3), jitterFraction: 0.25)
@@ -102,7 +105,8 @@ final class ConnectionController: ObservableObject {
 
     init(
         host: HostConfig, key: DeviceKeyMaterial, knownHosts: KnownHostsStore, hops: [SSHHop] = [],
-        defaults: UserDefaults = .standard, pool: HostConnectionPoolHolder? = nil, setupError: String? = nil
+        defaults: UserDefaults = .standard, pool: HostConnectionPoolHolder? = nil,
+        herdrSessions: HerdrSessionCache = HerdrSessionCache(), herdrOnly: Bool = false, setupError: String? = nil
     ) {
         self.host = host
         self.key = key
@@ -110,6 +114,8 @@ final class ConnectionController: ObservableObject {
         self.hops = hops
         self.defaults = defaults
         self.poolHolder = pool
+        self.sessionCache = herdrSessions
+        self.herdrOnly = herdrOnly
         self.setupError = setupError
         herdr = HerdrState(hostID: host.id)
         composerDraft = defaults.string(forKey: Self.draftKey(host)) ?? ""
@@ -226,6 +232,7 @@ final class ConnectionController: ObservableObject {
         case .connecting: phaseName = "connecting"
         case .pickingSession(let windows, let sessions):
             phaseName = "picking-session(tmux=\(windows.count),herdr=\(sessions.count))"
+        case .herdrUnavailable: phaseName = "herdr-unavailable"
         case .attached: phaseName = "attached"
         case .reconnecting: phaseName = "reconnecting"
         case .failed: phaseName = "failed"
@@ -327,10 +334,13 @@ final class ConnectionController: ObservableObject {
         return Tmux.consolidateGroups(Tmux.parseSessions(output))
     }
 
-    func herdrSessions() async -> [HerdrSession] {
+    func herdrSessions(refresh: Bool = false) async -> [HerdrSession] {
         guard let connection else { return [] }
-        let output = (try? await connection.exec(Herdr.listSessionsCommand())) ?? ""
-        return Herdr.parseSessions(output)
+        do {
+            return try await sessionCache.sessions(for: host, using: connection, policy: refresh ? .refresh : .open)
+        } catch {
+            return sessionCache.cached(for: host) ?? []
+        }
     }
 
     func cachedHerdrSnapshot(maxAge: TimeInterval = 5) async -> HerdrSnapshot? {
@@ -685,7 +695,7 @@ final class ConnectionController: ObservableObject {
         }
 
         let shouldCleanup: Bool
-        if isTmuxAttached || host.tmuxSession != nil {
+        if isTmuxAttached || (!herdrOnly && host.tmuxSession != nil) {
             if let pool {
                 shouldCleanup = await pool.shouldCleanupClones()
             } else {
@@ -735,22 +745,47 @@ final class ConnectionController: ObservableObject {
         return text
     }
 
-    private func listInitialSessions(connection: SSHConnection) async {
-        var herdrOutput = ProcessInfo.processInfo.environment["PS_UI_TEST_HERDR_SESSIONS"]
-        if herdrOutput == nil {
-            herdrOutput = (try? await connection.exec(Herdr.listSessionsCommand())) ?? ""
+    func retryHerdrDiscovery() async {
+        guard !stopped, case .herdrUnavailable = phase, let connection else { return }
+        phase = .connecting
+        await listInitialSessions(connection: connection, policy: .refresh)
+    }
+
+    private func listInitialSessions(connection: SSHConnection, policy: HerdrSessionCache.Policy = .open) async {
+        if herdrOnly {
+            do {
+                let sessions = try await sessionCache.sessions(for: host, using: connection, policy: policy)
+                guard !stopped, self.connection === connection else { return }
+                guard let session = sessions.first(where: \.isDefault) ?? sessions.first else {
+                    phase = .herdrUnavailable("This host has no Herdr sessions.")
+                    return
+                }
+                await selectHerdrSession(session)
+            } catch {
+                guard !stopped, self.connection === connection else { return }
+                if let failure = error as? SSHError, failure == .notConnected || failure == .connectionClosed {
+                    handleConnectFailure(humanize(failure))
+                } else if error is DecodingError {
+                    phase = .herdrUnavailable("Herdr returned an unreadable session list.")
+                } else {
+                    phase = .herdrUnavailable("Could not list Herdr sessions. \(humanize(error))")
+                }
+            }
+            return
         }
-        let herdrSessions = Herdr.parseSessions(herdrOutput ?? "")
+        async let listed = herdrSessions()
         var tmuxWindows: [TmuxWindow] = []
         if let session = host.tmuxSession,
-            let output = try? await connection.exec(Tmux.listWindowsCommand(session: session))
+            let output = try? await connection.exec(Tmux.listWindowsCommand(session: session), timeout: 12)
         {
             tmuxWindows = Tmux.parseWindows(output)
         }
-        if tmuxWindows.isEmpty, herdrSessions.isEmpty {
+        let sessions = await listed
+        guard !stopped, self.connection === connection else { return }
+        if tmuxWindows.isEmpty, sessions.isEmpty {
             await openPlainShell()
         } else {
-            phase = .pickingSession(tmuxWindows: tmuxWindows, herdrSessions: herdrSessions)
+            phase = .pickingSession(tmuxWindows: tmuxWindows, herdrSessions: sessions)
         }
     }
 
@@ -817,9 +852,9 @@ final class ConnectionController: ObservableObject {
     }
 
     private func prepareHerdr(session: String, using connection: SSHConnection, mayUpdate: Bool = true) async -> Bool {
-        let client = (try? await connection.exec(Herdr.clientStatusCommand(session: .local(session)))) ?? ""
-        let server = (try? await connection.exec(Herdr.serverStatusCommand(session: .local(session)))) ?? ""
-        switch Herdr.compatibility(clientOutput: client, serverOutput: server, session: session) {
+        async let client = (try? await connection.exec(Herdr.clientStatusCommand(session: .local(session)))) ?? ""
+        async let server = (try? await connection.exec(Herdr.serverStatusCommand(session: .local(session)))) ?? ""
+        switch await Herdr.compatibility(clientOutput: client, serverOutput: server, session: session) {
         case .compatible:
             return true
         case .liveHandoff(let command):

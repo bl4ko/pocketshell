@@ -94,17 +94,29 @@ final class ForegroundNotificationDelegate: NSObject, UNUserNotificationCenterDe
     }
 }
 
-protocol MonitorConnection: Sendable {
-    var isConnected: Bool { get async }
-    func exec(_ command: String) async throws -> String
-    func disconnect() async
+extension HerdrSessionCache {
+    func sessions(for host: HostConfig, using connection: any MonitorConnection, policy: Policy = .open)
+        async throws -> [HerdrSession]
+    {
+        try await sessions(for: host, policy: policy) {
+            if let fixture = ProcessInfo.processInfo.environment["PS_UI_TEST_HERDR_SESSIONS"] {
+                return try Herdr.decodeSessions(fixture)
+            }
+            do {
+                let output = try await withDeadline(seconds: 12) {
+                    try await connection.exec(Herdr.listSessionsCommand())
+                }
+                return try Herdr.decodeSessions(output)
+            } catch SSHError.commandFailed(exitStatus: 127) {
+                return []
+            }
+        }
+    }
 }
-
-extension SSHConnection: MonitorConnection {}
 
 @MainActor
 final class SessionMonitor: ObservableObject {
-    typealias Connector = @MainActor (HostConfig) async -> (any MonitorConnection)?
+    typealias Connector = MonitorConnections.Connector
 
     static let refreshTaskID = "com.bl4ko.pocketshell.refresh"
 
@@ -119,11 +131,10 @@ final class SessionMonitor: ObservableObject {
     private let store: AppStore
     private var tracker = AgentActivityTracker()
     private var pollTask: Task<Void, Never>?
-    private var connections: [UUID: any MonitorConnection] = [:]
-    private let connector: Connector
+    private let connections: MonitorConnections
     private var hookPush = HookPushCache()
     private var relayProbe = HookPushCache()
-    private var herdrProbe = HookPushCache(ttl: 300)
+    let herdrSessions: HerdrSessionCache
     private var relayAttempted: Set<String> = []
     private let relayPairing: any RelayAutoPairing
     private let defaults: UserDefaults
@@ -151,19 +162,21 @@ final class SessionMonitor: ObservableObject {
         self.relayPairing = relayPairing ?? PushRelayClient.shared
         self.defaults = defaults
         self.clock = clock
+        herdrSessions = HerdrSessionCache(clock: clock)
         self.snapshotHeartbeatInterval = snapshotHeartbeatInterval
-        self.connector =
-            connector ?? { [store] host in
-                guard let key = try? store.key(for: host), let hops = try? store.hops(for: host) else { return nil }
-                let connection = SSHConnection(
-                    host: host, key: key, knownHosts: store.knownHosts, hops: hops)
-                do {
-                    try await connection.connect()
-                } catch {
-                    return nil
-                }
-                return connection
-            }
+        connections = MonitorConnections(
+            connector:
+                connector ?? { [store] host in
+                    guard let key = try? store.key(for: host), let hops = try? store.hops(for: host) else { return nil }
+                    let connection = SSHConnection(
+                        host: host, key: key, knownHosts: store.knownHosts, hops: hops)
+                    do {
+                        try await connection.connect()
+                    } catch {
+                        return nil
+                    }
+                    return connection
+                })
         snapshot = SnapshotStore.shared.load()
     }
 
@@ -218,21 +231,14 @@ final class SessionMonitor: ObservableObject {
     func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
-        for connection in connections.values {
-            Task { await connection.disconnect() }
-        }
-        connections = [:]
+        connections.disconnect()
     }
 
     func pollOnce() async {
         let hosts = store.hosts
         let activeHostIDs = Set(hosts.map(\.id))
-        for staleID in connections.keys where !activeHostIDs.contains(staleID) {
-            if let stale = connections.removeValue(forKey: staleID) {
-                Task { await stale.disconnect() }
-            }
-            workspaceCache.removeValue(forKey: staleID)
-        }
+        connections.disconnect(except: activeHostIDs)
+        workspaceCache = workspaceCache.filter { activeHostIDs.contains($0.key) }
         let tasks = hosts.map { host in Task { await self.pollHost(host) } }
         let results = await withTaskCancellationHandler {
             var polls: [HostPoll?] = []
@@ -363,33 +369,14 @@ final class SessionMonitor: ObservableObject {
                 }
             }
         }
-        let shouldQueryHerdr = herdrProbe.isInstalled(host.id) || herdrProbe.needsRefresh(host.id)
-        let herdrOutput: String?
-        if shouldQueryHerdr {
-            do {
-                let output = try await execBounded(connection, Herdr.listSessionsCommand())
-                herdrOutput = output
-                herdrProbe.record(!Herdr.parseSessions(output).isEmpty, for: host.id)
-            } catch let error as SSHError {
-                if case .commandFailed = error {
-                    herdrProbe.record(false, for: host.id)
-                    herdrOutput = ""
-                } else {
-                    herdrOutput = nil
-                }
-            } catch {
-                herdrOutput = nil
-            }
-        } else {
-            herdrOutput = ""
-        }
+        let listed = try? await herdrSessions.sessions(for: host, using: connection, policy: .poll)
         if Task.isCancelled { return nil }
-        let herdrSessions = herdrOutput.map { Herdr.parseSessions($0).filter(\.running) } ?? []
-        if herdrOutput == nil { result.unobservedPrefixes = [herdrPrefix] }
-        if !requestedSessions.isEmpty || !herdrSessions.isEmpty {
+        let running = listed?.filter(\.running) ?? []
+        if listed == nil { result.unobservedPrefixes = [herdrPrefix] }
+        if !requestedSessions.isEmpty || !running.isEmpty {
             await syncWorkspace(for: host, using: connection)
         }
-        for session in herdrSessions {
+        for session in running {
             let snapKey = "\(host.id):\(session.name)"
             let cached = herdrSnapshotCache[snapKey]
             let command = Herdr.deltaSnapshotCommand(session: .local(session.name), lastHash: cached?.hash)
@@ -451,25 +438,13 @@ final class SessionMonitor: ObservableObject {
     }
 
     func syncWorkspaceNow(for host: HostConfig) async {
+        guard ProcessInfo.processInfo.environment["PS_UI_TEST"] != "1" else { return }
         guard let connection = await connection(for: host) else { return }
         await syncWorkspace(for: host, using: connection)
     }
 
-    func herdrSessions(for host: HostConfig) async -> [HerdrSession] {
-        if let fixture = ProcessInfo.processInfo.environment["PS_UI_TEST_HERDR_SESSIONS"] {
-            return Herdr.parseSessions(fixture)
-        }
-        guard let connection = await connection(for: host),
-            let output = try? await execBounded(connection, Herdr.listSessionsCommand())
-        else { return [] }
-        let sessions = Herdr.parseSessions(output)
-        herdrProbe.record(!sessions.isEmpty, for: host.id)
-        return sessions
-    }
-
     func existingConnection(for hostID: UUID) async -> (any MonitorConnection)? {
-        guard let existing = connections[hostID], await existing.isConnected else { return nil }
-        return existing
+        await connections.existing(for: hostID)
     }
 
     private func execBounded(_ connection: any MonitorConnection, _ command: String, timeout: Double = 12) async throws
@@ -577,16 +552,7 @@ final class SessionMonitor: ObservableObject {
     }
 
     func connection(for host: HostConfig) async -> (any MonitorConnection)? {
-        if let existing = connections[host.id], await existing.isConnected {
-            return existing
-        }
-        guard let connection = await connector(host) else { return nil }
-        if Task.isCancelled {
-            await connection.disconnect()
-            return nil
-        }
-        connections[host.id] = connection
-        return connection
+        await connections.connection(for: host)
     }
 
     private func notify(_ transition: AgentActivityTracker.Transition, userInfo: [String: Any]?) {

@@ -3,6 +3,16 @@ import Testing
 @testable import MonitorKit
 
 struct PollPolicyTests {
+    @Test(arguments: [true, false])
+    func workspaceSyncStartsOnEveryActivationBeforeTabPolling(monitorEnabled: Bool) {
+        let ticks = [0, 1, 2, 0, 1, 29, 30, 31]
+        let syncs = ticks.filter {
+            WorkspacePoll.isDue(tick: $0, herdrOnly: false, monitorEnabled: monitorEnabled)
+        }
+        #expect(syncs == (monitorEnabled ? [0, 0] : [0, 0, 30]))
+        #expect(!ticks.contains { WorkspacePoll.isDue(tick: $0, herdrOnly: true, monitorEnabled: monitorEnabled) })
+    }
+
     @Test func skipsGrowExponentiallyAndCap() {
         var backoff = HostBackoff<String>(maxSkips: 4)
         let first = backoff.shouldAttempt("a")

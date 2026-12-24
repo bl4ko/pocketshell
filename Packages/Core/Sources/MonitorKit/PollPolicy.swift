@@ -1,3 +1,9 @@
+public enum WorkspacePoll {
+    public static func isDue(tick: Int, herdrOnly: Bool, monitorEnabled: Bool) -> Bool {
+        !herdrOnly && (tick == 0 || (!monitorEnabled && tick.isMultiple(of: 30)))
+    }
+}
+
 public struct HostBackoff<Key: Hashable & Sendable>: Sendable {
     public let maxSkips: Int
     private var failures: [Key: Int] = [:]

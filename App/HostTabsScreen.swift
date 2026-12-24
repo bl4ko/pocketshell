@@ -73,8 +73,7 @@ struct HostTabsScreen: View {
     @StateObject private var voiceBrain = VoiceBrainSession()
 
     let host: HostConfig
-    var herdrSession: String? = nil
-    var herdrWorkspaceID: String? = nil
+    var herdrDestination: HerdrHostDestination?
     var onSwitchHost: ((HostConfig) -> Void)?
 
     var body: some View {
@@ -98,6 +97,11 @@ struct HostTabsScreen: View {
                 )
             }
             ZStack {
+                if tabs.isEmpty, !herdrOnly {
+                    ProgressView("Checking saved tabs…")
+                        .font(PocketshellTheme.mono(13))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 ForEach(tabs) { tab in
                     TerminalScreen(
                         connection: tab.controller,
@@ -119,6 +123,23 @@ struct HostTabsScreen: View {
                     state: activeController.herdr,
                     onSwitcher: { showHerdrSwitcher = true },
                     onExit: { setHerdrFocus(false) })
+            } else if herdrOnly {
+                ObservingController(controller: activeController) { controller in
+                    if let controller, case .herdrUnavailable(let message) = controller.phase {
+                        ContentUnavailableView {
+                            Label("Herdr unavailable", systemImage: "square.stack.3d.up")
+                        } description: {
+                            Text(message)
+                        } actions: {
+                            Button("Retry") { Task { await controller.retryHerdrDiscovery() } }
+                                .accessibilityIdentifier("herdr-retry")
+                            Button("Open Shells & tmux") { onSwitchHost?(host) }
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("herdr-open-shells")
+                        }
+                        .background(PocketshellTheme.paper)
+                    }
+                }
             }
         }
         .background(tabShortcuts)
@@ -238,23 +259,19 @@ struct HostTabsScreen: View {
         .onAppear {
             loadCollapsedTabGroups()
             if tabs.isEmpty {
-                if let herdrSession {
+                if let herdrDestination {
                     consumePendingTarget()
                     if tabs.isEmpty {
-                        openHerdrSessionInNewTab(session: .local(herdrSession), workspaceID: herdrWorkspaceID)
+                        if let session = herdrDestination.session {
+                            openHerdrSessionInNewTab(
+                                session: .local(session), workspaceID: herdrDestination.workspaceID)
+                        } else {
+                            addTab()
+                        }
                     }
                 } else if !(store.savedTabs[host.id.uuidString] ?? []).isEmpty {
                     restoreTabs()
                     consumePendingTarget()
-                }
-                if !herdrOnly {
-                    Task {
-                        await monitor.syncWorkspaceNow(for: host)
-                        if tabs.isEmpty {
-                            restoreTabs()
-                        }
-                        consumePendingTarget()
-                    }
                 }
             } else {
                 consumePendingTarget()
@@ -307,7 +324,7 @@ struct HostTabsScreen: View {
                 }
                 await pool.disconnectAll()
             }
-            if !herdrOnly {
+            if !herdrOnly, !closingTabs.isEmpty {
                 Task { await monitor.syncWorkspaceNow(for: host) }
             }
         }
@@ -318,16 +335,25 @@ struct HostTabsScreen: View {
             }
             monitor.visibleWindowKey = tabs.first { $0.id == selectedTab }.flatMap(tmuxKey)
             activeController?.nudgeTmuxSizing()
-            try? await Task.sleep(for: .seconds(1))
             var tick = 0
             while !Task.isCancelled {
+                if WorkspacePoll.isDue(tick: tick, herdrOnly: herdrOnly, monitorEnabled: monitor.enabled) {
+                    // A tab poll can persist names and advance the local workspace timestamp.
+                    await monitor.syncWorkspaceNow(for: host)
+                    guard !Task.isCancelled else { return }
+                    if tick == 0 {
+                        if tabs.isEmpty { restoreTabs() }
+                        consumePendingTarget()
+                    }
+                }
+                if tick == 0 {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled else { return }
+                }
                 if tick % 3 == 0 {
                     await pollTabs(refreshMetadata: tick % 6 == 0)
                 } else {
                     await pollSelectedTab()
-                }
-                if !herdrOnly, !monitor.enabled, tick % 30 == 0 {
-                    await monitor.syncWorkspaceNow(for: host)
                 }
                 tick += 1
                 try? await Task.sleep(for: .seconds(2))
@@ -428,12 +454,12 @@ struct HostTabsScreen: View {
         tabs.first { $0.id == selectedTab }?.controller
     }
 
-    private var herdrOnly: Bool { herdrSession != nil }
+    private var herdrOnly: Bool { herdrDestination != nil }
 
     private var localHerdrServer: HerdrServer {
         if let session = activeController?.herdrTarget?.session.localSession { return .local(session) }
         let open = tabs.lazy.compactMap { $0.controller.herdrTarget?.session.localSession }.first
-        return .local(open ?? herdrSession ?? "default")
+        return .local(open ?? herdrDestination?.session ?? "default")
     }
 
     private func debugReport() async -> String {
@@ -795,6 +821,8 @@ struct HostTabsScreen: View {
             knownHosts: store.knownHosts,
             hops: resolvedHops,
             pool: connectionPool,
+            herdrSessions: monitor.herdrSessions,
+            herdrOnly: herdrOnly,
             setupError: setupError
         )
         controller.bridge.skipPermissions = { [weak controller] in
@@ -1333,7 +1361,7 @@ struct HostTabsScreen: View {
         switch controller.phase {
         case .attached: return PocketshellTheme.idle
         case .connecting, .reconnecting: return PocketshellTheme.busy
-        case .failed, .exited: return .red
+        case .failed, .herdrUnavailable, .exited: return .red
         default: return PocketshellTheme.faint
         }
     }

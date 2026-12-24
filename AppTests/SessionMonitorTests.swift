@@ -250,6 +250,86 @@ struct SessionMonitorTests {
         #expect(monitor.snapshot == published)
     }
 
+    @Test(arguments: [true, false])
+    func simultaneousWorkspaceAndMonitorRequestsShareOneConnection(cancelFirst: Bool) async {
+        let host = makeHost()
+        let gate = Gate()
+        let connection = FakeConnection { _ in "" }
+        let calls = CallCounter()
+        let monitor = makeMonitor(hosts: [host]) { host in
+            calls.record(host.id)
+            if calls.count(host.id) > 1 { return FakeConnection { _ in "" } }
+            await gate.wait()
+            return connection
+        }
+
+        let first = Task { await monitor.connection(for: host) }
+        #expect(await waitUntil { calls.count(host.id) == 1 })
+        var joined = false
+        let second = Task {
+            joined = true
+            return await monitor.connection(for: host)
+        }
+        #expect(await waitUntil { joined })
+        if cancelFirst { first.cancel() }
+        await gate.open()
+        let firstResult = await first.value
+        let secondResult = await second.value
+        #expect(calls.count(host.id) == 1)
+        if cancelFirst {
+            #expect(firstResult == nil)
+        } else {
+            #expect(firstResult as? FakeConnection === connection)
+        }
+        #expect(secondResult as? FakeConnection === connection)
+        #expect(await monitor.existingConnection(for: host.id) as? FakeConnection === connection)
+        #expect(connection.disconnects == 0)
+        monitor.stopPolling()
+        #expect(await waitUntil { connection.disconnects == 1 })
+    }
+
+    @Test func stoppingDuringAConnectDiscardsTheOldResultAfterResume() async {
+        let host = makeHost()
+        let gate = Gate()
+        let old = FakeConnection { _ in "" }
+        let fresh = FakeConnection { _ in "" }
+        let calls = CallCounter()
+        let monitor = makeMonitor(hosts: [host]) { host in
+            calls.record(host.id)
+            if calls.count(host.id) > 1 { return fresh }
+            await gate.wait()
+            return old
+        }
+
+        let pending = Task { await monitor.connection(for: host) }
+        #expect(await waitUntil { calls.count(host.id) == 1 })
+        monitor.stopPolling()
+        let resumed = Task { await monitor.connection(for: host) }
+        let dialedAgain = await waitUntil { calls.count(host.id) == 2 }
+        await gate.open()
+        #expect(dialedAgain)
+        #expect(await pending.value == nil)
+        #expect(await resumed.value as? FakeConnection === fresh)
+        #expect(await monitor.existingConnection(for: host.id) as? FakeConnection === fresh)
+        #expect(old.disconnects == 1)
+        #expect(fresh.disconnects == 0)
+        monitor.stopPolling()
+    }
+
+    @Test func editedHostDoesNotReuseAConnectionToThePreviousAddress() async {
+        var host = makeHost("original")
+        let old = FakeConnection { _ in "" }
+        let fresh = FakeConnection { _ in "" }
+        let monitor = makeMonitor(hosts: [host]) { $0.hostname == "original" ? old : fresh }
+
+        #expect(await monitor.connection(for: host) as? FakeConnection === old)
+        host.hostname = "changed"
+        #expect(await monitor.connection(for: host) as? FakeConnection === fresh)
+        #expect(await waitUntil { old.disconnects == 1 })
+        #expect(fresh.disconnects == 0)
+        monitor.stopPolling()
+    }
+
     @Test func connectionFinishingAfterCancellationIsDisconnectedNotStored() async {
         let host = makeHost()
         let gate = Gate()
@@ -361,9 +441,24 @@ struct SessionMonitorTests {
             return ""
         }
         let monitor = makeMonitor(hosts: [host]) { _ in connection }
+        #expect(monitor.herdrSessions.cached(for: host) == nil)
         await monitor.pollOnce()
+        #expect(monitor.herdrSessions.cached(for: host)?.isEmpty == true)
         await monitor.pollOnce()
         #expect(connection.commands.filter { $0.contains("session list --json") }.count == 1)
+    }
+
+    @Test func aFailedHerdrCommandDoesNotHideTheChoiceOrStopPolling() async {
+        let host = makeHost(tmux: nil)
+        let connection = FakeConnection { command in
+            if command.contains("session list --json") { throw SSHError.commandFailed(exitStatus: 1) }
+            return ""
+        }
+        let monitor = makeMonitor(hosts: [host]) { _ in connection }
+        await monitor.pollOnce()
+        #expect(monitor.herdrSessions.cached(for: host) == nil)
+        await monitor.pollOnce()
+        #expect(connection.commands.filter { $0.contains("session list --json") }.count == 2)
     }
 }
 

@@ -280,6 +280,35 @@
     }
 
     @Suite(.serialized, SharedSSHDTrait()) struct SSHConnectionIntegrationTests {
+        @MainActor
+        @Test(.timeLimit(.minutes(1))) func monitorReusesOneLiveConnectionAndReplacesAClosedOne() async throws {
+            let sshd = try #require(TestSSHD.current)
+            let host = sshd.hostConfig()
+            var attempts = 0
+            let connections = MonitorConnections { _ in
+                attempts += 1
+                let connection = makeConnection(sshd)
+                guard (try? await connection.connect()) != nil else { return nil }
+                return connection
+            }
+            defer { connections.disconnect() }
+
+            async let poll = connections.connection(for: host)
+            async let sync = connections.connection(for: host)
+            let (polled, synced) = await (poll, sync)
+            let first = try #require(polled)
+            #expect(first === synced)
+            #expect(attempts == 1)
+            #expect(try await first.exec("printf first") == "first")
+            await first.disconnect()
+            #expect(await connections.existing(for: host.id) == nil)
+
+            let second = try #require(await connections.connection(for: host))
+            #expect(attempts == 2)
+            #expect(second !== first)
+            #expect(try await second.exec("printf second") == "second")
+        }
+
         @Test func connectsAndExecsCommand() async throws {
             let sshd = try #require(TestSSHD.current)
             let connection = makeConnection(sshd)

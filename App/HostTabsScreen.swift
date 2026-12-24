@@ -39,6 +39,11 @@ struct TabJumpGroup: Identifiable {
 }
 
 struct HostTabsScreen: View {
+    private enum TabSheet: String, Identifiable {
+        case switcher, newTab
+        var id: String { rawValue }
+    }
+
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var monitor: SessionMonitor
     @ObservedObject private var router = NotificationRouter.shared
@@ -55,7 +60,7 @@ struct HostTabsScreen: View {
     @State private var tabResolver = TabStatusResolver()
     @StateObject private var connectionPool = HostConnectionPoolHolder()
     @State private var showSnippets = false
-    @State private var showTmuxJump = false
+    @State private var tabSheet: TabSheet?
     @State private var showHerdrSwitcher = false
     @State private var herdrFocus = false
     @State private var showFiles = false
@@ -189,7 +194,7 @@ struct HostTabsScreen: View {
                             herdrSwitcherButton
                         } else {
                             Button {
-                                showTmuxJump = true
+                                tabSheet = .switcher
                             } label: {
                                 Image(systemName: "rectangle.split.3x1")
                             }
@@ -209,12 +214,13 @@ struct HostTabsScreen: View {
             if !herdrOnly {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        addTab()
+                        tabSheet = .newTab
                     } label: {
                         Image(systemName: "plus.square.on.square")
                             .foregroundStyle(PocketshellTheme.accent)
                     }
                     .keyboardShortcut("t", modifiers: .command)
+                    .disabled(activeController == nil)
                     .accessibilityIdentifier("new-tab")
                 }.withoutGlass()
             }
@@ -234,20 +240,27 @@ struct HostTabsScreen: View {
         .sheet(isPresented: $showSnippets) {
             snippetPicker
         }
-        .sheet(isPresented: $showTmuxJump) {
-            TmuxJumpSheet(
-                controller: activeController,
-                tabItems: tabJumpItems,
-                hostName: host.name,
-                orderKey: host.id.uuidString,
-                onSelectTab: selectTab,
-                onAddTab: addTab,
-                onOpenWindowInNewTab: openWindowInNewTab,
-                onRenameSession: renameSessionReferences,
-                onRenameTab: { id, name in renameTab(id: id, name: name) },
-                onCloseTab: { id in closeTab(id: id) },
-                onMoveTab: moveTab
-            )
+        .sheet(item: $tabSheet) { sheet in
+            switch sheet {
+            case .switcher:
+                TmuxJumpSheet(
+                    controller: activeController,
+                    tabItems: tabJumpItems,
+                    hostName: host.name,
+                    orderKey: host.id.uuidString,
+                    onSelectTab: selectTab,
+                    onAddTab: { tabSheet = .newTab },
+                    onOpenWindowInNewTab: openWindowInNewTab,
+                    onRenameSession: renameSessionReferences,
+                    onRenameTab: { id, name in renameTab(id: id, name: name) },
+                    onCloseTab: { id in closeTab(id: id) },
+                    onMoveTab: moveTab
+                )
+            case .newTab:
+                if let activeController {
+                    WindowDashboardSheet(connection: activeController, host: host, onSelect: openNewTab)
+                }
+            }
         }
         .sheet(isPresented: $showFiles) {
             FileBrowserView(controller: activeController)
@@ -373,7 +386,7 @@ struct HostTabsScreen: View {
                 }
                 .accessibilityIdentifier("menu-herdr-focus")
                 Button {
-                    showTmuxJump = true
+                    tabSheet = .switcher
                 } label: {
                     Label("Tabs & tmux", systemImage: "rectangle.split.3x1")
                 }
@@ -836,6 +849,19 @@ struct HostTabsScreen: View {
         guard let tab = tabs.first(where: { $0.id == id }), tab.controller.herdrMachine == nil else { return }
         selectedTab = id
         skipPermissions.request(tab.controller) { tabStatuses[id] }
+    }
+
+    private func openNewTab(_ target: WindowDashboardSheet.Target) {
+        tabSheet = nil
+        switch target {
+        case .shell:
+            _ = openShellTab(directory: nil, name: nil)
+        case .herdr(let session):
+            openHerdrSessionInNewTab(session: .local(session.name), workspaceID: nil)
+        case .tmux(let session, let window):
+            openWindowInNewTab(
+                session: session, windowIndex: window?.index, windowID: window?.windowID, name: window?.name)
+        }
     }
 
     private func addTab() {
@@ -1443,14 +1469,12 @@ struct HostTabsScreen: View {
 
 struct TmuxJumpSheet: View {
     private enum Prompt: Identifiable {
-        case newSession
         case renameSession(String)
         case renameWindow(session: String, index: Int)
         case renameTab(UUID)
 
         var id: String {
             switch self {
-            case .newSession: "new"
             case .renameSession(let name): "rs-\(name)"
             case .renameWindow(let session, let index): "rw-\(session)-\(index)"
             case .renameTab(let id): "rt-\(id.uuidString)"
@@ -1459,7 +1483,6 @@ struct TmuxJumpSheet: View {
 
         var title: String {
             switch self {
-            case .newSession: "New tmux session"
             case .renameSession: "Rename session"
             case .renameWindow: "Rename window"
             case .renameTab: "Rename tab"
@@ -1487,6 +1510,9 @@ struct TmuxJumpSheet: View {
     @State private var windowsBySession: [String: [WindowDashboardItem]] = [:]
     @State private var expandedSessions: Set<String> = []
     @State private var loaded = false
+    @State private var creatingSession = false
+    @State private var creatingWindow: String?
+    @State private var windowFailure: String?
     @State private var prompt: Prompt?
     @State private var promptText = ""
     @State private var killTarget: KillTarget?
@@ -1520,12 +1546,19 @@ struct TmuxJumpSheet: View {
     }
 
     var body: some View {
+        ObservingController(controller: controller) { connection in
+            switcher(phase: connection?.phase ?? .idle)
+        }
+    }
+
+    private func switcher(phase: ConnectionController.Phase) -> some View {
         NavigationStack {
             VStack(spacing: 0) {
                 tabsPanel
                 List {
                     Section {
-                        if filteredSessions.isEmpty, loaded {
+                        SessionConnectionNotice(phase: phase)
+                        if phase.canListSessions, filteredSessions.isEmpty, loaded {
                             Text(query.isEmpty ? "No tmux sessions found" : "No matches")
                                 .font(PocketshellTheme.mono(11))
                                 .foregroundStyle(PocketshellTheme.muted)
@@ -1615,18 +1648,7 @@ struct TmuxJumpSheet: View {
                             .accessibilityIdentifier("tmux-session-\(session.name)")
                             .listRowBackground(PocketshellTheme.secondarySurface)
                             if query.isEmpty, expandedSessions.contains(session.name) {
-                                Button {
-                                    Task {
-                                        await controller?.createTmuxWindow(in: session.name)
-                                        await load()
-                                    }
-                                } label: {
-                                    Label("new window in \(session.name)", systemImage: "plus")
-                                        .font(PocketshellTheme.mono(10, weight: .semibold))
-                                        .foregroundStyle(PocketshellTheme.muted)
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.leading, 20)
+                                newWindowButton(session.name)
                             }
                         }
                         .onMove { from, to in
@@ -1638,8 +1660,7 @@ struct TmuxJumpSheet: View {
                         }
                     } header: {
                         actionHeader("Tmux · on \(hostLabel)", action: "+ Session") {
-                            promptText = ""
-                            prompt = .newSession
+                            creatingSession = true
                         }
                     }
                 }
@@ -1655,13 +1676,38 @@ struct TmuxJumpSheet: View {
             )
             .presentationDetents([.medium, .large], selection: $detent)
             .presentationDragIndicator(.visible)
-            .task {
-                await load()
+            .task(id: phase.canListSessions) {
+                if phase.canListSessions {
+                    await load()
+                } else {
+                    sessions = []
+                    windowsBySession = [:]
+                    loaded = false
+                }
             }
             .onAppear {
                 #if targetEnvironment(macCatalyst)
                     searchPresented = true
                 #endif
+            }
+            .sheet(isPresented: $creatingSession) {
+                if let controller {
+                    TmuxCreateSheet(controller: controller, hostName: hostName, sessions: sessions) { name in
+                        creatingSession = false
+                        onOpenWindowInNewTab?(name, nil, nil, name)
+                        dismiss()
+                    }
+                }
+            }
+            .alert(
+                "Could not create window",
+                isPresented: Binding(
+                    get: { windowFailure != nil }, set: { if !$0 { windowFailure = nil } }
+                )
+            ) {
+                Button("OK") {}
+            } message: {
+                Text(windowFailure ?? "")
             }
             .alert(prompt?.title ?? "", isPresented: promptShown) {
                 TextField("name", text: $promptText)
@@ -1676,11 +1722,41 @@ struct TmuxJumpSheet: View {
         }
     }
 
+    private func newWindowButton(_ session: String) -> some View {
+        Button {
+            guard let controller, creatingWindow == nil else { return }
+            creatingWindow = session
+            Task {
+                defer { creatingWindow = nil }
+                do {
+                    try await controller.createTmuxWindow(in: session)
+                } catch {
+                    windowFailure = "Check \(session) and the connection before trying again."
+                }
+                await load()
+            }
+        } label: {
+            HStack {
+                Label("New window in \(session)", systemImage: "plus")
+                    .font(PocketshellTheme.mono(12, weight: .semibold))
+                    .foregroundStyle(PocketshellTheme.accent)
+                Spacer()
+                if creatingWindow == session { ProgressView() }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("new window in \(session)")
+        .accessibilityIdentifier("tmux-new-window-\(session)")
+        .buttonStyle(.plain)
+        .disabled(creatingWindow != nil)
+        .padding(.leading, 20)
+    }
+
     private var tabsPanel: some View {
         VStack(spacing: 4) {
             sectionHeader("Tabs", expanded: $tabsExpanded, action: "+ Tab") {
                 onAddTab?()
-                dismiss()
             }
             if tabsExpanded {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1794,9 +1870,11 @@ struct TmuxJumpSheet: View {
             .buttonStyle(.borderless)
             .accessibilityIdentifier("toggle-tabs")
             Button(action, action: perform)
-                .font(PocketshellTheme.mono(10, weight: .bold))
+                .font(PocketshellTheme.mono(12, weight: .bold))
                 .foregroundStyle(PocketshellTheme.accent)
                 .buttonStyle(.borderless)
+                .disabled(controller == nil)
+                .accessibilityIdentifier("switcher-new-tab")
         }
         .textCase(nil)
     }
@@ -1809,8 +1887,10 @@ struct TmuxJumpSheet: View {
                 .foregroundStyle(PocketshellTheme.muted)
             Rectangle().fill(PocketshellTheme.divider).frame(height: 1)
             Button(action, action: perform)
-                .font(PocketshellTheme.mono(10, weight: .bold))
+                .font(PocketshellTheme.mono(12, weight: .bold))
                 .foregroundStyle(PocketshellTheme.accent)
+                .disabled(controller?.phase.canListSessions != true)
+                .accessibilityIdentifier("tmux-new-session")
         }
         .textCase(nil)
         .background(PocketshellTheme.paper)
@@ -1949,13 +2029,8 @@ struct TmuxJumpSheet: View {
         guard !name.isEmpty else { return }
         let controller = controller
         switch prompt {
-        case .newSession:
-            Task {
-                guard await controller?.createTmuxSession(named: name) == true else { return }
-                onOpenWindowInNewTab?(name, nil, nil, name)
-                dismiss()
-            }
         case .renameSession(let old):
+            let name = Tmux.normalizedSessionName(name)
             Task {
                 guard await controller?.renameTmuxSession(from: old, to: name) == true else { return }
                 if let orderKey, var saved = store.sessionOrder[orderKey], let index = saved.firstIndex(of: old) {
@@ -2053,20 +2128,8 @@ struct TmuxJumpSheet: View {
         if let orderKey, let saved = store.sessionOrder[orderKey] {
             list = Tmux.orderSessions(list, by: saved)
         }
+        guard !Task.isCancelled else { return }
         sessions = list
-        var map: [String: [WindowDashboardItem]] = [:]
-        await withTaskGroup(of: (String, [WindowDashboardItem]).self) { group in
-            for session in sessions {
-                let name = session.name
-                group.addTask {
-                    (name, await controller.dashboardItems(session: name))
-                }
-            }
-            for await (name, items) in group {
-                map[name] = items
-            }
-        }
-        windowsBySession = map
         if let expandedSessionsKey,
             let saved = UserDefaults.standard.stringArray(forKey: expandedSessionsKey)
         {
@@ -2077,6 +2140,9 @@ struct TmuxJumpSheet: View {
                 expandedSessions = [initial]
             }
         }
+        let names = list.map(\.name)
+        let order = names.filter(expandedSessions.contains) + names.filter { !expandedSessions.contains($0) }
+        await WindowDashboardItem.load(order, using: controller.dashboardItems) { windowsBySession[$0] = $1 }
         loaded = true
     }
 }

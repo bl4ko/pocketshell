@@ -18,12 +18,20 @@ final class HerdrState: ObservableObject {
     var othersMachines: [HerdrMachine]?
     var othersMachinesAt: Date?
     var othersHashes: [String: String] = [:]
+    var startingAgents: Set<String> = []
 
     init(hostID: UUID) {
         zoom = HerdrZoomKeeper(ledgerKey: "pocketshell.herdrZoomed.\(hostID.uuidString)")
     }
 
     var focusMode: Bool { zoom.focusMode }
+
+    func reserveAgentName(kind: String) -> String {
+        let taken = snapshot?.agents.compactMap(\.name) ?? []
+        let name = Herdr.agentName(kind: kind, taken: taken + startingAgents)
+        startingAgents.insert(name)
+        return name
+    }
 }
 
 extension ConnectionController {
@@ -64,38 +72,6 @@ extension ConnectionController {
             }
         }
         _ = await currentHerdrSnapshot()
-    }
-
-    func createInHerdr(
-        _ item: HerdrNewItem, label: String, cwd: String?, branch: String, agentKind: String?
-    ) async -> String? {
-        guard
-            let output = await herdrExec({
-                Herdr.createCommand(session: $0, item: item, label: label, cwd: cwd, branch: branch)
-            })
-        else { return "PocketShell is not connected to Herdr." }
-        let paneID: String?
-        switch Herdr.parseActionResult(output) {
-        case .failed(_, let message): return message
-        case .done(let created): paneID = created
-        }
-        let trimmed = label.trimmingCharacters(in: .whitespaces)
-        if item.isSplit, !trimmed.isEmpty, let paneID {
-            _ = await herdrExec { Herdr.renameCommand(session: $0, target: .pane(paneID), label: trimmed) }
-        }
-        if let agentKind, let paneID {
-            let taken = await currentHerdrSnapshot()?.agents.compactMap(\.name) ?? []
-            let name = Herdr.agentName(kind: agentKind, taken: taken)
-            guard
-                let output = await herdrExec({
-                    Herdr.startAgentCommand(session: $0, name: name, kind: agentKind, paneID: paneID)
-                })
-            else { return "PocketShell lost the connection before \(agentKind) started." }
-            let result = Herdr.parseActionResult(output)
-            if !Herdr.agentStarted(result), case .failed(_, let message) = result { return message }
-        }
-        await settleHerdrZoom()
-        return nil
     }
 
     func herdrAction(_ command: (HerdrServer) -> String) async -> String? {

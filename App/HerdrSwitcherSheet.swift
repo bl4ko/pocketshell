@@ -176,7 +176,7 @@ struct HerdrSwitcherSheet: View {
                 }
             }
             .sheet(item: $creating) { request in
-                HerdrCreateSheet(controller: controller, request: request) {
+                HerdrCreateSheet(controller: controller, request: request, outline: outline) {
                     creating = nil
                     dismiss()
                 }
@@ -331,7 +331,7 @@ struct HerdrSwitcherSheet: View {
             if member.isCurrent {
                 Button("Split") {
                     creating = HerdrCreateRequest(
-                        item: .split(paneID: pane.paneID, direction: .right), place: "next to \(title)",
+                        item: .split(paneID: pane.paneID, direction: .right), place: title,
                         cwd: pane.cwd)
                 }
                 .tint(.blue)
@@ -344,14 +344,14 @@ struct HerdrSwitcherSheet: View {
         if member.isCurrent {
             Button {
                 creating = HerdrCreateRequest(
-                    item: .split(paneID: pane.paneID, direction: .right), place: "right of \(pane.title)",
+                    item: .split(paneID: pane.paneID, direction: .right), place: pane.title,
                     cwd: pane.cwd)
             } label: {
                 Label("Split Right", systemImage: "rectangle.split.2x1")
             }
             Button {
                 creating = HerdrCreateRequest(
-                    item: .split(paneID: pane.paneID, direction: .down), place: "below \(pane.title)", cwd: pane.cwd)
+                    item: .split(paneID: pane.paneID, direction: .down), place: pane.title, cwd: pane.cwd)
             } label: {
                 Label("Split Down", systemImage: "rectangle.split.1x2")
             }
@@ -423,8 +423,8 @@ struct HerdrSwitcherSheet: View {
                 if member.isCurrent {
                     Button {
                         creating = HerdrCreateRequest(
-                            item: .tab(workspaceID: workspace.workspaceID), place: "in \(workspace.label)",
-                            cwd: workspaceFolder(workspace))
+                            item: .tab(workspaceID: workspace.workspaceID), place: workspace.label,
+                            cwd: workspace.workingDirectory)
                     } label: {
                         Label("New Tab", systemImage: "plus.rectangle")
                     }
@@ -432,7 +432,7 @@ struct HerdrSwitcherSheet: View {
                 if member.isCurrent, workspace.isGitRepository {
                     Button {
                         creating = HerdrCreateRequest(
-                            item: .worktree(workspaceID: workspace.workspaceID), place: "from \(workspace.label)",
+                            item: .worktree(workspaceID: workspace.workspaceID), place: workspace.label,
                             cwd: nil)
                     } label: {
                         Label("New Worktree", systemImage: "arrow.triangle.branch")
@@ -470,8 +470,8 @@ struct HerdrSwitcherSheet: View {
             if let workspace {
                 Button {
                     creating = HerdrCreateRequest(
-                        item: .tab(workspaceID: workspace.workspaceID), place: "in \(workspace.label)",
-                        cwd: focused?.cwd ?? workspaceFolder(workspace))
+                        item: .tab(workspaceID: workspace.workspaceID), place: workspace.label,
+                        cwd: workspace.workingDirectory)
                 } label: {
                     Label("New Tab", systemImage: "plus.rectangle")
                 }
@@ -480,7 +480,7 @@ struct HerdrSwitcherSheet: View {
             if let focused {
                 Button {
                     creating = HerdrCreateRequest(
-                        item: .split(paneID: focused.paneID, direction: .right), place: "right of \(focused.title)",
+                        item: .split(paneID: focused.paneID, direction: .right), place: focused.title,
                         cwd: focused.cwd)
                 } label: {
                     Label("Split Right", systemImage: "rectangle.split.2x1")
@@ -488,7 +488,7 @@ struct HerdrSwitcherSheet: View {
                 .accessibilityIdentifier("herdr-split-right")
                 Button {
                     creating = HerdrCreateRequest(
-                        item: .split(paneID: focused.paneID, direction: .down), place: "below \(focused.title)",
+                        item: .split(paneID: focused.paneID, direction: .down), place: focused.title,
                         cwd: focused.cwd)
                 } label: {
                     Label("Split Down", systemImage: "rectangle.split.1x2")
@@ -496,7 +496,8 @@ struct HerdrSwitcherSheet: View {
                 .accessibilityIdentifier("herdr-split-down")
             }
             Button {
-                creating = HerdrCreateRequest(item: .workspace, place: "", cwd: focused?.cwd)
+                creating = HerdrCreateRequest(
+                    item: .workspace, place: controller.herdrMachine?.label ?? hostName, cwd: focused?.cwd)
             } label: {
                 Label("New Workspace", systemImage: "square.stack.3d.up")
             }
@@ -504,7 +505,7 @@ struct HerdrSwitcherSheet: View {
             if let workspace, workspace.isGitRepository {
                 Button {
                     creating = HerdrCreateRequest(
-                        item: .worktree(workspaceID: workspace.workspaceID), place: "from \(workspace.label)", cwd: nil)
+                        item: .worktree(workspaceID: workspace.workspaceID), place: workspace.label, cwd: nil)
                 } label: {
                     Label("New Worktree", systemImage: "arrow.triangle.branch")
                 }
@@ -577,10 +578,6 @@ struct HerdrSwitcherSheet: View {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    private func workspaceFolder(_ workspace: HerdrOutline.Workspace) -> String? {
-        workspace.tabs.first(where: \.focused)?.panes.first?.cwd ?? workspace.tabs.first?.panes.first?.cwd
-    }
-
     private func jump(_ action: @escaping () async -> Bool) {
         Task {
             if await action() {
@@ -640,130 +637,6 @@ struct HerdrStatusIcon: View {
         case .idle: "circle.fill"
         case .unknown: "questionmark.circle"
         case nil: "terminal"
-        }
-    }
-}
-
-struct HerdrCreateSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage(AppSettings.herdrAgentKindKey) private var agentKind = ""
-    @State private var label = ""
-    @State private var folder = ""
-    @State private var branch = ""
-    @State private var working = false
-    @State private var failure: String?
-
-    let controller: ConnectionController
-    let request: HerdrCreateRequest
-    let onCreated: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    if request.item.isWorktree {
-                        TextField("branch", text: $branch)
-                            .accessibilityIdentifier("herdr-create-branch")
-                    }
-                    TextField(request.item.isSplit ? "pane name (optional)" : "name (optional)", text: $label)
-                        .accessibilityIdentifier("herdr-create-name")
-                    if showsFolder {
-                        TextField("folder", text: $folder)
-                            .accessibilityIdentifier("herdr-create-folder")
-                    }
-                } footer: {
-                    if !request.place.isEmpty {
-                        Text(request.place)
-                    }
-                }
-                .font(PocketshellTheme.mono(14))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                Section {
-                    Picker("Start agent", selection: $agentKind) {
-                        Text("None").tag("")
-                        ForEach(Herdr.agentKinds, id: \.self) { kind in
-                            Text(kind).tag(kind)
-                        }
-                    }
-                    .accessibilityIdentifier("herdr-create-agent")
-                } footer: {
-                    Text("The agent starts in the new pane. Herdr shows it as soon as it is ready or asks for input.")
-                }
-                if let failure {
-                    Section {
-                        Text(failure)
-                            .font(PocketshellTheme.mono(12))
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("herdr-create-error")
-                    }
-                }
-                Section {
-                    Button {
-                        create()
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if working {
-                                ProgressView()
-                            } else {
-                                Text("Create")
-                                    .font(PocketshellTheme.mono(15, weight: .bold))
-                            }
-                            Spacer()
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .disabled(
-                        working || (request.item.isWorktree && branch.trimmingCharacters(in: .whitespaces).isEmpty)
-                    )
-                    .accessibilityIdentifier("herdr-create-confirm")
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-            .onAppear { folder = request.cwd ?? "" }
-        }
-        .presentationDetents([.medium, .large])
-        .paperScreen()
-    }
-
-    private var title: String {
-        switch request.item {
-        case .tab: "New Tab"
-        case .split(_, .right): "Split Right"
-        case .split(_, .down): "Split Down"
-        case .workspace: "New Workspace"
-        case .worktree: "New Worktree"
-        }
-    }
-
-    private var showsFolder: Bool {
-        switch request.item {
-        case .tab, .workspace: true
-        case .split, .worktree: false
-        }
-    }
-
-    private func create() {
-        working = true
-        failure = nil
-        Task {
-            let message = await controller.createInHerdr(
-                request.item, label: label, cwd: showsFolder ? folder : request.cwd, branch: branch,
-                agentKind: agentKind.isEmpty ? nil : agentKind)
-            working = false
-            if let message {
-                failure = message
-            } else {
-                onCreated()
-            }
         }
     }
 }

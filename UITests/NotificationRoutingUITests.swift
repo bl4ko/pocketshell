@@ -44,6 +44,17 @@ final class NotificationRoutingUITests: XCTestCase {
         waitForExpectations(timeout: 10)
         XCTAssertTrue(app.buttons["tmux-sessions"].exists)
         XCTAssertTrue(app.buttons["new-tab"].exists)
+        app.buttons["new-tab"].tap()
+        let notice = app.descendants(matching: .any)["session-connection-status"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["session-new-tmux"].isEnabled)
+        XCTAssertTrue(app.buttons["session-plain-shell"].isEnabled)
+        app.buttons["new-tab-cancel"].tap()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+        app.buttons["tmux-sessions"].tap()
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["tmux-new-session"].isEnabled)
+        XCTAssertTrue(app.buttons["switcher-new-tab"].isEnabled)
     }
 
     private func launchNotification(

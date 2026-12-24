@@ -388,10 +388,11 @@ public enum Herdr {
     }
 
     public static func parseSessions(_ output: String) -> [HerdrSession] {
-        guard let data = output.data(using: .utf8),
-            let envelope = try? JSONDecoder().decode(SessionEnvelope.self, from: data)
-        else { return [] }
-        return envelope.sessions
+        (try? decodeSessions(output)) ?? []
+    }
+
+    public static func decodeSessions(_ output: String) throws -> [HerdrSession] {
+        try JSONDecoder().decode(SessionEnvelope.self, from: Data(output.utf8)).sessions
     }
 
     public static func parseSnapshot(_ output: String) -> HerdrSnapshot? {

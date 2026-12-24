@@ -773,16 +773,16 @@ struct WindowDashboardSheet: View {
                 await refresh()
             }
             .refreshable {
-                await refresh()
+                await refresh(force: true)
             }
         }
     }
 
-    private func refresh() async {
-        if case .pickingSession(_, let initialHerdrSessions) = connection.phase {
+    private func refresh(force: Bool = false) async {
+        if !force, case .pickingSession(_, let initialHerdrSessions) = connection.phase {
             herdrSessions = initialHerdrSessions
         } else {
-            herdrSessions = await connection.herdrSessions()
+            herdrSessions = await connection.herdrSessions(refresh: force)
         }
         var list = await connection.tmuxSessions()
         if let saved = store.sessionOrder[host.id.uuidString] {

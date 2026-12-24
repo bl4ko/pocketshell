@@ -55,6 +55,9 @@ final class SmokeUITests: XCTestCase {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
                 #"{"sessions":[{"name":"psh-uitest-default","default":true,"running":true}]}"#
         }
+        if name.contains("testHerdrUnavailable") {
+            app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] = #"{"sessions":[]}"#
+        }
         if name.contains("testHerdrSessionSwitch") {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
                 #"{"sessions":[{"name":"psh-uitest-kbd","default":false,"running":true}]}"#
@@ -154,6 +157,29 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["host-switcher"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["new-tab"].exists)
         XCTAssertFalse(app.buttons["tmux-sessions"].exists)
+    }
+
+    func testHerdrUnavailableOffersShellsAndRemembersAbsence() throws {
+        guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
+            throw XCTSkip("PS_TEST_PORT not set; Herdr fallback skipped")
+        }
+        let host = app.staticTexts["localbox"].firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        host.tap()
+        app.buttons["Herdr"].tap()
+        let retry = app.buttons["herdr-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        retry.tap()
+        let shells = app.buttons["herdr-open-shells"]
+        XCTAssertTrue(shells.waitForExistence(timeout: 10))
+        shells.tap()
+        let tabs = app.buttons["new-tab"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 5))
+        app.buttons["Back"].tap()
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        host.tap()
+        XCTAssertTrue(tabs.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Herdr"].exists)
     }
 
     func testHerdrSessionSwitchKeepsKeyboardHidden() throws {

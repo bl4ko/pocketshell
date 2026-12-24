@@ -2,6 +2,27 @@ import XCTest
 
 @MainActor
 final class NotificationRoutingUITests: XCTestCase {
+    func testHostChoiceDoesNotRequireAReachableServer() {
+        let app = launchHost()
+        let host = app.staticTexts["notification-host"].firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        host.tap()
+        let herdr = app.buttons["Herdr"]
+        XCTAssertTrue(herdr.waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["Shells & tmux"].isEnabled)
+        if app.buttons["Cancel"].exists {
+            app.buttons["Cancel"].tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        }
+        XCTAssertTrue(herdr.waitForNonExistence(timeout: 2))
+        host.tap()
+        XCTAssertTrue(herdr.waitForExistence(timeout: 2))
+        herdr.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["host-switcher"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["new-tab"].exists)
+    }
+
     func testHerdrNotificationOpensHerdrOnlyWithWorkspacePreset() {
         let app = launchNotification(backend: "herdr", session: "work", workspaceID: "workspace-7")
         let switcher = app.descendants(matching: .any)["host-switcher"].firstMatch
@@ -28,6 +49,14 @@ final class NotificationRoutingUITests: XCTestCase {
     private func launchNotification(
         backend: String?, session: String, workspaceID: String? = nil, windowIndex: Int? = nil
     ) -> XCUIApplication {
+        var target: [String: Any] = ["session": session]
+        target["backend"] = backend
+        target["workspaceID"] = workspaceID
+        target["windowIndex"] = windowIndex
+        return launchHost(notification: target)
+    }
+
+    private func launchHost(notification: [String: Any]? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let hostID = "00000000-0000-0000-0000-000000000007"
         let toolbarKeysJSON =
@@ -43,16 +72,15 @@ final class NotificationRoutingUITests: XCTestCase {
             }.joined(separator: ",") + "]"
         let config =
             #"{"version":1,"hosts":[{"id":"\#(hostID)","name":"notification-host","hostname":"127.0.0.1","port":1,"username":"test","keyTag":"pocketshell-device-key"}],"vncHosts":[],"snippets":[],"toolbarKeys":\#(toolbarKeysJSON),"knownHosts":{}}"#
-        var target: [String: Any] = ["hostID": hostID, "session": session]
-        target["backend"] = backend
-        target["workspaceID"] = workspaceID
-        target["windowIndex"] = windowIndex
         let app = XCUIApplication()
         app.launchEnvironment["PS_UI_TEST"] = "1"
         app.launchEnvironment["PS_UI_TEST_LOCAL_CONFIG"] = Data(config.utf8).base64EncodedString()
         app.launchEnvironment["PS_UI_TEST_CLOUD_CONFIG"] = Data(config.utf8).base64EncodedString()
-        app.launchEnvironment["PS_UI_TEST_NOTIFICATION_TARGET"] = String(
-            data: try! JSONSerialization.data(withJSONObject: target), encoding: .utf8)
+        if var target = notification {
+            target["hostID"] = hostID
+            app.launchEnvironment["PS_UI_TEST_NOTIFICATION_TARGET"] = String(
+                data: try! JSONSerialization.data(withJSONObject: target), encoding: .utf8)
+        }
         app.launch()
         return app
     }

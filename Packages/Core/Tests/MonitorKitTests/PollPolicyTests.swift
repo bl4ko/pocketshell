@@ -3,6 +3,24 @@ import Testing
 @testable import MonitorKit
 
 struct PollPolicyTests {
+    @Test func closingTheLastTabSyncsButLeavingBeforeTheWorkspaceLoadsDoesNot() {
+        #expect(WorkspacePoll.shouldSyncOnExit(herdrOnly: false, savedTabCount: 0))
+        #expect(WorkspacePoll.shouldSyncOnExit(herdrOnly: false, savedTabCount: 2))
+        #expect(!WorkspacePoll.shouldSyncOnExit(herdrOnly: false, savedTabCount: nil))
+        #expect(!WorkspacePoll.shouldSyncOnExit(herdrOnly: true, savedTabCount: 0))
+        #expect(!WorkspacePoll.shouldSyncOnExit(herdrOnly: true, savedTabCount: 2))
+    }
+
+    @Test(arguments: [true, false])
+    func workspaceSyncStartsOnEveryActivationBeforeTabPolling(monitorEnabled: Bool) {
+        let ticks = [0, 1, 2, 0, 1, 29, 30, 31]
+        let syncs = ticks.filter {
+            WorkspacePoll.isDue(tick: $0, herdrOnly: false, monitorEnabled: monitorEnabled)
+        }
+        #expect(syncs == (monitorEnabled ? [0, 0] : [0, 0, 30]))
+        #expect(!ticks.contains { WorkspacePoll.isDue(tick: $0, herdrOnly: true, monitorEnabled: monitorEnabled) })
+    }
+
     @Test func skipsGrowExponentiallyAndCap() {
         var backoff = HostBackoff<String>(maxSkips: 4)
         let first = backoff.shouldAttempt("a")

@@ -667,7 +667,7 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText("printf '%s' ")
+        terminal.typeText("printf '%s' '")
         attach.tap()
         let takePhoto = app.buttons["terminal.camera"]
         XCTAssertTrue(takePhoto.waitForExistence(timeout: 5), app.debugDescription)
@@ -682,7 +682,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: uploaded, object: nil)], timeout: 15), .completed)
         terminal.tap()
-        terminal.typeText("> '\(capture)'\n")
+        terminal.typeText("' > '\(capture)'\n")
         let captured = NSPredicate { _, _ in
             FileManager.default.contents(atPath: capture)?.isEmpty == false
         }
@@ -690,7 +690,7 @@ final class SmokeUITests: XCTestCase {
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: captured, object: nil)], timeout: 10), .completed)
         let path = try XCTUnwrap(
             FileManager.default.contents(atPath: capture).flatMap { String(data: $0, encoding: .utf8) }
-        ).trimmingCharacters(in: .whitespaces)
+        )
         defer { try? FileManager.default.removeItem(atPath: path) }
         XCTAssertTrue(path.hasPrefix("/tmp/psh-") && path.hasSuffix(".jpg"), path)
         let jpeg = try Data(contentsOf: URL(fileURLWithPath: path))
@@ -709,7 +709,7 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText("printf '%s ' ")
+        terminal.typeText("printf '%s' '")
         attach.tap()
         let library = app.buttons["terminal.photoLibrary"]
         XCTAssertTrue(library.waitForExistence(timeout: 5), app.debugDescription)
@@ -733,7 +733,7 @@ final class SmokeUITests: XCTestCase {
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: uploaded, object: nil)], timeout: 20), .completed)
         defer { for name in uploads { try? FileManager.default.removeItem(atPath: "/tmp/" + name) } }
         terminal.tap()
-        terminal.typeText("> '\(capture)'\n")
+        terminal.typeText("' > '\(capture)'\n")
         let captured = NSPredicate { _, _ in
             FileManager.default.contents(atPath: capture)?.isEmpty == false
         }
@@ -741,7 +741,8 @@ final class SmokeUITests: XCTestCase {
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: captured, object: nil)], timeout: 10), .completed)
         let paths = try XCTUnwrap(
             FileManager.default.contents(atPath: capture).flatMap { String(data: $0, encoding: .utf8) }
-        ).split(separator: " ").map(String.init)
+        ).components(separatedBy: " ")
+        XCTAssertEqual(paths.count, uploads.count)
         XCTAssertEqual(Set(paths), Set(uploads.map { "/tmp/" + $0 }))
         for path in paths {
             XCTAssertTrue(try Data(contentsOf: URL(fileURLWithPath: path)).starts(with: [0xFF, 0xD8, 0xFF]), path)
@@ -2566,7 +2567,7 @@ final class SmokeUITests: XCTestCase {
             UIColor.orange.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
         }
-        terminal.typeText("printf '%s' ")
+        terminal.typeText("printf '%s' '")
         let before = Set((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? [])
         clipboard.press(forDuration: 0.25)
         assertNoPastePrompt()
@@ -2577,8 +2578,7 @@ final class SmokeUITests: XCTestCase {
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: uploaded, object: nil)], timeout: 15), .completed)
-        sleep(1)
-        terminal.typeText("> '\(capture)'\n")
+        terminal.typeText("' > '\(capture)'\n")
         let captured = NSPredicate { _, _ in
             FileManager.default.contents(atPath: capture)?.isEmpty == false
         }
@@ -2586,7 +2586,7 @@ final class SmokeUITests: XCTestCase {
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: captured, object: nil)], timeout: 10), .completed)
         let path = try XCTUnwrap(
             FileManager.default.contents(atPath: capture).flatMap { String(data: $0, encoding: .utf8) }
-        ).trimmingCharacters(in: .whitespaces)
+        )
         defer { try? FileManager.default.removeItem(atPath: path) }
         XCTAssertTrue(path.hasPrefix("/tmp/psh-") && path.hasSuffix(".jpg"), path)
 

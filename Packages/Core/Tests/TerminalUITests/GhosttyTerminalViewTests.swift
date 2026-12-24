@@ -448,19 +448,53 @@
             #expect(bridge.currentSize.cols == view.terminalCols)
         }
 
+        @Test func textPastePreservesSpacesAndLineEndings() {
+            let bridge = TerminalBridge()
+            let view = makeGhostty()
+            bridge.view = view
+            var sent: [Data] = []
+            bridge.sendToHost = { sent.append($0) }
+            let text = " a\r\nb\rc "
+            bridge.sendPasted(text)
+            bridge.feed(Data("\u{1b}[?2004h".utf8))
+            bridge.sendPasted(text)
+            #expect(sent == [Data(text.utf8), Data("\u{1b}[200~\(text)\u{1b}[201~".utf8)])
+        }
+
+        @Test func imagePathsHaveSpacesOnlyBetweenPhotosInTheSamePaste() {
+            let bridge = TerminalBridge()
+            let view = makeGhostty()
+            bridge.view = view
+            var sent: [Data] = []
+            bridge.sendToHost = { sent.append($0) }
+            bridge.sendPastedImagePaths([])
+            bridge.sendPastedImagePaths(["a.jpg"])
+            bridge.sendPastedImagePaths(["a.jpg", "b.jpg"])
+            #expect(sent == [Data("a.jpg".utf8), Data("a.jpg b.jpg".utf8)])
+
+            sent.removeAll()
+            bridge.feed(Data("\u{1b}[?2004h".utf8))
+            bridge.sendPastedImagePaths(["a.jpg"])
+            bridge.sendPastedImagePaths(["a.jpg", "b.jpg"])
+            let first = "\u{1b}[200~a.jpg\u{1b}[201~"
+            let second = "\u{1b}[200~b.jpg\u{1b}[201~"
+            #expect(sent == [Data(first.utf8), Data("\(first) \(second)".utf8)])
+        }
+
         @Test func toolbarPasteUploadsAnImageBeforeText() async {
             let bridge = TerminalBridge()
             let view = makeGhostty()
             bridge.view = view
             var sent: [Data] = []
             view.onSend = { sent.append($0) }
-            let uploaded = AsyncStream.makeStream(of: Data.self)
+            let uploaded = AsyncStream.makeStream(of: [Data].self)
             bridge.imagePaste = { uploaded.continuation.yield($0) }
             let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
             bridge.paste([NSItemProvider(object: "text" as NSString), NSItemProvider(object: image)])
             var iterator = uploaded.stream.makeAsyncIterator()
-            let jpeg = await iterator.next()
-            #expect(jpeg?.starts(with: [0xFF, 0xD8]) == true)
+            let images = await iterator.next()
+            #expect(images?.count == 1)
+            #expect(images?.first?.starts(with: [0xFF, 0xD8]) == true)
             #expect(sent.isEmpty)
         }
 

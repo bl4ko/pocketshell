@@ -22,7 +22,7 @@
         public private(set) var lastInputAt: Date?
         public var sendToHost: ((Data) -> Void)?
         public var resizeHost: ((_ cols: Int, _ rows: Int) -> Void)?
-        public var imagePaste: ((Data) -> Void)?
+        public var imagePaste: (([Data]) -> Void)?
         public var userInteracted: (() -> Void)?
         public var userSentInput: (() -> Void)?
         public var skipPermissions: (() -> Void)?
@@ -164,12 +164,19 @@
         }
 
         public func sendPasted(_ text: String) {
-            guard view?.bracketedPasteMode == true else {
-                sendToHost?(Data(text.utf8))
-                return
-            }
+            sendToHost?(Data(pastePayload(text).utf8))
+        }
+
+        public func sendPastedImagePaths(_ paths: [String]) {
+            guard !paths.isEmpty else { return }
+            let payload = paths.map { pastePayload($0) }.joined(separator: " ")
+            sendToHost?(Data(payload.utf8))
+        }
+
+        private func pastePayload(_ text: String) -> String {
+            guard view?.bracketedPasteMode == true else { return text }
             let safe = ComposerMessage.sanitizeBracketedPaste(text)
-            sendToHost?(Data("\u{1b}[200~\(safe)\u{1b}[201~".utf8))
+            return "\u{1b}[200~\(safe)\u{1b}[201~"
         }
 
         func pasteImage() -> Bool {
@@ -182,7 +189,7 @@
                     item.values.lazy.compactMap(self.image(from:)).first
                 }.first
             if let data = image.flatMap(Self.uploadableJPEG) {
-                imagePaste(data)
+                imagePaste([data])
                 return true
             }
             guard
@@ -199,17 +206,17 @@
                         continuation.resume(returning: (object as? UIImage).flatMap(Self.uploadableJPEG))
                     }
                 }
-                if let data { imagePaste(data) }
+                if let data { imagePaste([data]) }
             }
             return true
         }
 
         public func pastePhoto(_ image: UIImage) {
             guard let imagePaste, let data = Self.uploadableJPEG(image) else { return }
-            imagePaste(data)
+            imagePaste([data])
         }
 
-        nonisolated static func uploadableJPEG(_ image: UIImage) -> Data? {
+        public nonisolated static func uploadableJPEG(_ image: UIImage) -> Data? {
             let longest = max(image.size.width, image.size.height)
             guard longest > 1568, longest.isFinite else {
                 return image.jpegData(compressionQuality: 0.85)

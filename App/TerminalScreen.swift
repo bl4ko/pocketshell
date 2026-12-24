@@ -396,12 +396,17 @@ struct TerminalScreen: View {
         .onChange(of: pickedPhotos) { _, items in
             guard !items.isEmpty else { return }
             pickedPhotos = []
+            guard let paste = bridge.imagePaste else { return }
             Task {
+                var images: [Data] = []
                 for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                        connection.bridge.pastePhoto(image)
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                        let image = UIImage(data: data), let jpeg = TerminalBridge.uploadableJPEG(image)
+                    {
+                        images.append(jpeg)
                     }
                 }
+                if !images.isEmpty { paste(images) }
             }
         }
         .fileImporter(isPresented: $attachingFile, allowedContentTypes: [.item]) { result in

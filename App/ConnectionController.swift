@@ -796,8 +796,8 @@ final class ConnectionController: ObservableObject {
             bridge.resizeHost = { cols, rows in
                 Task { try? await shell.resize(cols, rows) }
             }
-            bridge.imagePaste = { [weak self] data in
-                Task { await self?.uploadPastedImage(data, connection: connection, generation: generation) }
+            bridge.imagePaste = { [weak self] images in
+                Task { await self?.uploadPastedImages(images, connection: connection, generation: generation) }
             }
             bridge.userInteracted = { [weak self] in
                 self?.nudgeTmuxSizing()
@@ -873,18 +873,19 @@ final class ConnectionController: ObservableObject {
         !stopped && generation == shellGeneration && self.connection === connection && phase == .attached
     }
 
-    private func uploadPastedImage(_ data: Data, connection: SSHConnection, generation: Int) async {
-        let bridge = bridge
-        await PastedImageUpload.run(
-            data,
-            exec: { _ = try await connection.exec($0) },
-            isCurrent: { [weak self] in self?.isCurrentShell(connection, generation: generation) == true },
-            paste: { path in
-                bridge.sendPasted(path)
-                bridge.sendToHost?(Data(" ".utf8))
-            },
-            fail: { error in bridge.feed(Data("\r\n[image paste failed: \(error)]\r\n".utf8)) }
-        )
+    private func uploadPastedImages(_ images: [Data], connection: SSHConnection, generation: Int) async {
+        let current = { [weak self] in self?.isCurrentShell(connection, generation: generation) == true }
+        var paths: [String] = []
+        for image in images {
+            await PastedImageUpload.run(
+                image,
+                exec: { _ = try await connection.exec($0) },
+                isCurrent: current,
+                paste: { paths.append($0) },
+                fail: { error in bridge.feed(Data("\r\n[image paste failed: \(error)]\r\n".utf8)) }
+            )
+        }
+        if current() { bridge.sendPastedImagePaths(paths) }
     }
 
     func attachFile(_ url: URL) async throws {

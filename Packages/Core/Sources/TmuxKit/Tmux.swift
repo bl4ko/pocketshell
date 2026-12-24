@@ -242,9 +242,12 @@ public enum Tmux {
                 "set-option -gu @psh-command",
             ].joined(separator: " ; "))
 
-    // tmux expands formats in new names and working directories. Targets use the stored value verbatim.
+    // tmux expands formats in names and paths, but passes a run of hashes before a style bracket through.
     private static func formatLiteral(_ value: String) -> String {
-        value.replacingOccurrences(of: "#", with: "##")
+        value.replacing(/#+\[?/) { match in
+            let run = String(match.0)
+            return run.hasSuffix("[") ? run : run + run
+        }
     }
 
     static func formatEscape(_ value: String) -> String {

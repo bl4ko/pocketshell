@@ -8,10 +8,11 @@ struct KeyboardViewport {
         let slide: Int
     }
 
-    let header: Int
-    private let scale: CGFloat
+    let metrics: CellMetrics
+    let caretRow: Int?
     var bodySlide: CGFloat
-    var slide: Int { Int((bodySlide * scale).rounded()) }
+    var header: Int { KeyboardSlide.headerRows * metrics.height }
+    var slide: Int { Int((bodySlide * metrics.scale).rounded()) }
     private var gap: (x: Range<Int>, y: Range<Int>)?
 
     var output: Output? {
@@ -22,8 +23,8 @@ struct KeyboardViewport {
     }
 
     init(screen: VTScreen, metrics: CellMetrics, bodySlide: CGFloat, caretRow: Int?) {
-        header = KeyboardSlide.headerRows * metrics.height
-        scale = metrics.scale
+        self.metrics = metrics
+        self.caretRow = caretRow
         self.bodySlide = bodySlide
         guard let caretRow, caretRow < screen.rows, screen.cols > 0 else { return }
 

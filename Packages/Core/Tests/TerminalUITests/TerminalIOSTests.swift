@@ -408,6 +408,29 @@
         }
 
         @MainActor
+        @Test func aHiddenPromptThatSettlesWithoutNewOutputUpdatesTheViewport() {
+            let (view, window) = windowedTerminal()
+            view.multiplexerMode = true
+            var now = 100.0
+            view.caretClock = { now }
+            view.feed(Data("\u{1b}[?1049h\u{1b}[?25l\u{1b}[4;1HFirst message\u{1b}[4;4H".utf8))
+            now += CaretSettleGate().settleDelay + 0.05
+            view.tick()
+            view.bodySlide = 5 * view.lineHeight
+            let first = cellPoint(view, col: 3, row: 3)
+            view.feed(Data("\u{1b}[\(view.terminalRows - 3);1H> ".utf8))
+            view.tick()
+            #expect(view.committedCaret == nil)
+            #expect(view.cell(at: first).row == 8)
+            now += CaretSettleGate().settleDelay + 0.05
+            view.caretTimer?.fire()
+            view.tick()
+            #expect(view.committedCaret == nil)
+            #expect(view.cell(at: first).row == 3)
+            withExtendedLifetime(window) {}
+        }
+
+        @MainActor
         @Test func unaddressedPromptAfterOutputParksOnceTheStreamGoesQuiet() {
             let (view, window) = windowedTerminal()
             view.multiplexerMode = true

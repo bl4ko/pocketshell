@@ -459,12 +459,17 @@
             let dirty = terminal.screen.takeDirtyRows()
             updateCaret()
             let handles = handlePaint()
-            if !forceFullRender && !changed && dirty.isEmpty && caretPaint == lastRenderedCaret
+            let viewportChanged =
+                bodySlide > 0
+                && (keyboardViewport?.caretRow != caret.parkedRow || keyboardViewport?.metrics != renderer.metrics)
+            if !forceFullRender && !viewportChanged && !changed && dirty.isEmpty && caretPaint == lastRenderedCaret
                 && handles == lastRenderedHandles
             {
                 return
             }
-            if changed || !dirty.isEmpty || caretPaint != lastRenderedCaret { updateKeyboardViewport() }
+            if viewportChanged || changed || !dirty.isEmpty || caretPaint != lastRenderedCaret {
+                updateKeyboardViewport()
+            }
             renderer.update(screen: terminal.screen, dirty: dirty)
             guard let drawable = metalLayer.nextDrawable() else {
                 forceFullRender = true

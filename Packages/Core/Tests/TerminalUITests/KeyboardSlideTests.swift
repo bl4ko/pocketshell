@@ -75,6 +75,46 @@ struct KeyboardSlideTests {
         #expect(slide.offset(keyboard: 0) == 0)
     }
 
+    @Test func aPinnedHeaderRevealsWholeRowsWithoutSteppingDuringTheKeyboardMotion() {
+        let placement = CaretPlacement(top: 34 * 17, lineHeight: 17, viewHeight: 650)
+        var slide = KeyboardSlide()
+        slide.follow(placement, keyboard: 255)
+        #expect(slide.offset(keyboard: 255) == 251)
+        slide.follow(placement, keyboard: 255, pinHeader: true)
+        #expect(slide.offset(keyboard: 255) == 15 * placement.lineHeight)
+        let offsets = (0...255).map { slide.offset(keyboard: CGFloat($0)) }
+        #expect(zip(offsets, offsets.dropFirst()).allSatisfy { $0 <= $1 && $1 - $0 < 2 })
+        slide.follow(placement, keyboard: 0, pinHeader: true)
+        #expect((0...255).map { slide.offset(keyboard: CGFloat($0)) } == offsets)
+    }
+
+    @Test func aFractionalViewportFitsThePromptAndItsFooterWithoutDroppingAWholeRow() {
+        let line: CGFloat = 50 / 3
+        let height = 38.75 * line
+        let visible = 23.5 * line
+        let keyboard = height - visible
+        var slide = KeyboardSlide()
+        for row in [3, 21, 33, 34, 37, 20, 7, 2] {
+            let top = CGFloat(row) * line
+            let placement = CaretPlacement(top: top, lineHeight: line, viewHeight: height)
+            slide.follow(placement, keyboard: keyboard, pinHeader: true)
+            let shift = slide.offset(keyboard: keyboard)
+            #expect(abs(shift / line - (shift / line).rounded()) < 0.001)
+            #expect(top - shift >= 2 * line - 0.001)
+            #expect(min(top + 4 * line, 38 * line) - shift <= visible)
+            #expect(shift <= 15 * line + 0.001)
+        }
+    }
+
+    @Test func changingToAShorterKeyboardNeverAddsAWholeRowDuringTheTransition() {
+        var slide = opened(at: 39)
+        slide.follow(caret(row: 39), keyboard: 45, pinHeader: true)
+        for shown: CGFloat in [300, 180, 90, 45] {
+            #expect(slide.offset(keyboard: shown) < shown + line)
+        }
+        #expect(slide.offset(keyboard: 45) == 60)
+    }
+
     @Test func shortViewportGivesTheCaretPriorityOverTheHeaderAndFooter() {
         var slide = KeyboardSlide()
         for rows in [7, 5, 2, 1, 6, 12] {

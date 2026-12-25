@@ -18,9 +18,10 @@ public struct KeyboardSlide: Equatable {
     static let headerRows = 2
 
     public private(set) var reach: CGFloat?
-    public private(set) var pinsHeader = false
+    public var pinsHeader: Bool { pinnedInset > 0 }
     private var caret: CaretPlacement?
     private var keyboard: CGFloat = 0
+    private var pinnedInset: CGFloat = 0
 
     public init() {}
 
@@ -29,12 +30,12 @@ public struct KeyboardSlide: Equatable {
         self.keyboard = keyboard
         if let caret { self.caret = caret }
         guard keyboard > 0 else { return }
-        pinsHeader = pinHeader
+        pinnedInset = pinHeader ? keyboard : 0
         guard let caret = self.caret else { return }
         let visible = max(0, caret.viewHeight - keyboard)
         let footer = min(visible, caret.lineHeight * (1 + Self.rowsBelow))
         let header = caret.lineHeight * CGFloat(Self.headerRows)
-        pinsHeader = pinHeader && visible >= header + footer
+        if visible < header + footer { pinnedInset = 0 }
         let low = caret.top + footer
         guard !opening, let reach else {
             reach = low
@@ -47,6 +48,17 @@ public struct KeyboardSlide: Equatable {
     public func offset(keyboard shown: CGFloat) -> CGFloat {
         guard shown > 0 else { return 0 }
         guard let reach, let caret else { return shown }
-        return min(max(reach - (caret.viewHeight - shown), 0), shown)
+        let bottom = min(reach, caret.viewHeight)
+        let overlap = bottom - (caret.viewHeight - shown)
+        let visible = caret.viewHeight - pinnedInset
+        guard pinsHeader, bottom > visible, caret.lineHeight > 0 else { return max(0, overlap) }
+
+        // Keep the first row below the header whole while allowing smooth motion between rows.
+        func rows(_ height: CGFloat) -> CGFloat {
+            ((height + 2 * caret.viewHeight.ulp) / caret.lineHeight).rounded(.down)
+        }
+        let travel = (rows(bottom) - rows(visible)) * caret.lineHeight
+        let correction = travel - (bottom - visible)
+        return max(0, overlap + correction * min(1, shown / pinnedInset))
     }
 }

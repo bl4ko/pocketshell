@@ -2643,6 +2643,14 @@ final class SmokeUITests: XCTestCase {
         }
         XCTAssertTrue(endpoint.waitForExistence(timeout: 5))
         XCTAssertEqual(endpoint.value as? String, cloudEndpoint)
+        let list = app.staticTexts["settings.brain.model.list"]
+        for _ in 0..<4 where !list.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForLabel(list, containing: "Loading", present: false))
+        XCTAssertFalse(list.label.contains("<"), list.label)
+        XCTAssertLessThan(list.frame.height, 40, "the model list error takes more than two lines")
         let mouth = app.descendants(matching: .any)["settings.speech.mouth"]
         for _ in 0..<4 where !mouth.exists {
             app.swipeUp()

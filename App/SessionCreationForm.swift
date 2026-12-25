@@ -66,6 +66,18 @@ struct SessionCreationForm<Fields: View>: View {
     }
 }
 
+private struct FormNote: View {
+    let text: String
+    var isError = false
+
+    var body: some View {
+        Text(text)
+            .foregroundStyle(isError ? AnyShapeStyle(.red) : AnyShapeStyle(.foreground))
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct TmuxCreateSheet: View {
     @State private var name = ""
     @State private var folder = ""
@@ -99,16 +111,16 @@ struct TmuxCreateSheet: View {
                 }
             } footer: {
                 if duplicate {
-                    Text("A session named “\(sessionName)” already exists.")
-                        .foregroundStyle(.red)
+                    FormNote(text: "A session named “\(sessionName)” already exists.", isError: true)
                         .accessibilityIdentifier("tmux-create-duplicate")
                 } else if sessionName != trimmed {
-                    Text("tmux will use “\(sessionName)”.")
+                    FormNote(text: "tmux will use “\(sessionName)”.")
                         .accessibilityIdentifier("tmux-create-normalized")
                 }
             }
             .listRowBackground(PocketshellTheme.surface)
             SessionConnectionNotice(phase: controller.phase)
+                .multilineTextAlignment(.leading)
         }
         .onAppear { naming = true }
     }

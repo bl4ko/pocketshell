@@ -26,27 +26,32 @@ struct VNCHostFormView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Name", text: $name)
-                    TextField("Hostname / IP", text: $hostname)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    TextField("Port", text: $port)
-                        .keyboardType(.numberPad)
+                    FormRow("Name") {
+                        TextField("Required", text: $name)
+                    }
+                    HostnameField(hostname: $hostname)
+                    FormRow("Port") {
+                        TextField("5900", text: $port)
+                            .keyboardType(.numberPad)
+                    }
                     GroupField(group: $group, groups: groups)
                 }
                 Section {
-                    TextField("Username", text: $username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField(existing == nil ? "Password" : "Password (unchanged if empty)", text: $password)
+                    FormRow("Username") {
+                        TextField("Optional", text: $username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    FormRow("Password") {
+                        SecureField(existing == nil ? "Optional" : "Unchanged if empty", text: $password)
+                    }
                 } footer: {
                     Text(
                         "For macOS Screen Sharing use your macOS login. Leave username empty for plain VNC password auth."
                     )
                 }
             }
-            .navigationTitle(existing == nil ? "Add Desktop" : "Edit Desktop")
+            .navigationTitle(existing == nil ? "New VNC Desktop" : "Edit VNC Desktop")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

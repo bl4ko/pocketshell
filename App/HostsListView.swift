@@ -283,7 +283,8 @@ struct HostsListView: View {
                     }
                     Spacer()
                     if !records.isEmpty {
-                        Text("\(records.count) TABS OPEN")
+                        Text(CountLabel.openTabs(records.count).uppercased())
+                            .accessibilityLabel(CountLabel.openTabs(records.count))
                             .font(PocketshellTheme.mono(10, weight: .bold))
                             .foregroundStyle(PocketshellTheme.accentDark)
                             .padding(.horizontal, 8)

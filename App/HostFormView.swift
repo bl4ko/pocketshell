@@ -23,19 +23,24 @@ struct HostFormView: View {
         NavigationStack {
             Form {
                 Section("Connection") {
-                    TextField("Name", text: $name)
-                    TextField("Hostname or IP", text: $hostname)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Alternate hostnames or IPs", text: $alternateHostnames, axis: .vertical)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Port", value: $port, format: .number.grouping(.never))
-                        .keyboardType(.numberPad)
-                    TextField("Username", text: $username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    FormRow("Name") {
+                        TextField("Required", text: $name)
+                    }
+                    HostnameField(hostname: $hostname)
+                    FormRow("Alternate hostnames", stacked: true) {
+                        TextField("Optional hostnames or IPs", text: $alternateHostnames, axis: .vertical)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    FormRow("Port") {
+                        TextField("Required", value: $port, format: .number.grouping(.never))
+                            .keyboardType(.numberPad)
+                    }
+                    FormRow("Username") {
+                        TextField("Required", text: $username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                     GroupField(group: $group, groups: groups)
                     Picker("Key", selection: $keyTag) {
                         Text(credentialsSync ? "Shared PocketShell key" : "Device key").tag(AppStore.deviceKeyTag)
@@ -52,12 +57,16 @@ struct HostFormView: View {
                     .accessibilityIdentifier("jump-host-picker")
                 }
                 Section {
-                    TextField("tmux session (optional)", text: $tmuxSession)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("On-connect command (optional)", text: $onConnectCommand)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    FormRow("tmux session") {
+                        TextField("Optional", text: $tmuxSession)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    FormRow("On-connect command", stacked: true) {
+                        TextField("Optional", text: $onConnectCommand)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                 } footer: {
                     Text(
                         "Running Herdr sessions are discovered automatically. With a tmux session set, connecting also lists its windows."
@@ -77,7 +86,8 @@ struct HostFormView: View {
                     }
                 }
             }
-            .navigationTitle(host == nil ? "Add Host" : "Edit Host")
+            .navigationTitle(host == nil ? "New SSH Host" : "Edit SSH Host")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -152,8 +162,10 @@ struct GroupField: View {
 
     var body: some View {
         HStack {
-            TextField("Group (optional)", text: $group)
-                .autocorrectionDisabled()
+            FormRow("Group") {
+                TextField("Optional", text: $group)
+                    .autocorrectionDisabled()
+            }
             Menu {
                 Button("No group") { group = "" }
                 ForEach(groups, id: \.self) { name in

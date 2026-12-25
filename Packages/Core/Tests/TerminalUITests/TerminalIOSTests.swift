@@ -376,6 +376,38 @@
         }
 
         @MainActor
+        @Test func freshChatKeepsTapsSelectionAndCaretOnTheirDrawnRows() throws {
+            let view = makeTerminal()
+            let bridge = TerminalBridge()
+            let coordinator = gestures(view, bridge)
+            view.multiplexerMode = true
+            let rows = view.terminalRows
+            let prompt = rows - 4
+            let url = "https://example.org/report"
+            view.feed(
+                Data(
+                    ("\u{1b}[?1049h\u{1b}[?1002h\u{1b}[?1006hTabs\r\nTitle"
+                        + "\u{1b}[4;3HFirst message\u{1b}[5;3H(\(url))"
+                        + "\u{1b}[\(prompt - 2);3HWorking\u{1b}[\(prompt + 1);3H> \u{1b}[\(prompt + 1);5H").utf8))
+            let line = view.lineHeight
+            view.bodySlide = 5 * line
+            let first = cellPoint(view, col: 3, row: 3)
+            let last = cellPoint(view, col: 4, row: prompt - 5)
+            #expect(view.accessibilityLineNumber(for: first) == 3)
+            #expect(coordinator.link(at: cellPoint(view, col: 12, row: 4))?.absoluteString == url)
+            #expect(view.cell(at: last).row == prompt)
+            #expect(abs(view.caretFrame.midY - last.y) < 0.01)
+            let word = try #require(view.beginWordSelection(at: first))
+            #expect(view.selectedText() == "First")
+            view.extendWordSelection(word, to: .zero)
+            #expect(view.selectedText()?.contains("First") == true)
+            view.clearSelection()
+            view.bodySlide = 0
+            #expect(view.terminalRows == rows)
+            #expect(abs(view.caretFrame.minY - CGFloat(prompt) * line) < 0.01)
+        }
+
+        @MainActor
         @Test func unaddressedPromptAfterOutputParksOnceTheStreamGoesQuiet() {
             let (view, window) = windowedTerminal()
             view.multiplexerMode = true

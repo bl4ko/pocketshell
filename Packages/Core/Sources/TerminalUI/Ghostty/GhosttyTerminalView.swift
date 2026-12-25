@@ -18,9 +18,16 @@
         var onCaretPlacement: ((CaretPlacement) -> Void)?
         private(set) var caretPlacement: CaretPlacement?
         var markedTextObserver: ((String, NSRange) -> Void)?
+        private var keyboardViewport: KeyboardViewport?
         var bodySlide: CGFloat = 0 {
             didSet {
                 guard oldValue != bodySlide else { return }
+                if bodySlide > 0, keyboardViewport != nil {
+                    keyboardViewport?.bodySlide = bodySlide
+                } else {
+                    if bodySlide > 0 { terminal.updateScreen() }
+                    updateKeyboardViewport()
+                }
                 if document.markedRange != nil { notifyMarked() }
                 forceFullRender = true
                 setNeedsRender()
@@ -346,13 +353,24 @@
             }
         }
 
+        private func updateKeyboardViewport() {
+            guard bodySlide > 0, let metrics else {
+                keyboardViewport = nil
+                return
+            }
+            keyboardViewport = KeyboardViewport(
+                screen: terminal.screen, metrics: metrics, bodySlide: bodySlide, caretRow: caret.parkedRow)
+        }
+
         private func terminalPoint(_ point: CGPoint) -> CGPoint {
-            guard point.y >= CGFloat(KeyboardSlide.headerRows) * lineHeight else { return point }
-            return CGPoint(x: point.x, y: point.y + bodySlide)
+            guard let keyboardViewport, let metrics else { return point }
+            let shift = keyboardViewport.offset(x: Int(point.x * metrics.scale), y: Int(point.y * metrics.scale))
+            return CGPoint(x: point.x, y: point.y + CGFloat(shift) / metrics.scale)
         }
 
         private func rowTop(_ row: Int) -> CGFloat {
-            CGFloat(row) * lineHeight - (row >= KeyboardSlide.headerRows ? bodySlide : 0)
+            guard let keyboardViewport, let metrics else { return CGFloat(row) * lineHeight }
+            return CGFloat(keyboardViewport.displayedY(row * metrics.height)) / metrics.scale
         }
 
         func cell(at point: CGPoint) -> (row: Int, col: Int) {
@@ -446,6 +464,7 @@
             {
                 return
             }
+            if changed || !dirty.isEmpty || caretPaint != lastRenderedCaret { updateKeyboardViewport() }
             renderer.update(screen: terminal.screen, dirty: dirty)
             guard let drawable = metalLayer.nextDrawable() else {
                 forceFullRender = true
@@ -456,7 +475,7 @@
             guard
                 let buffer = renderer.encode(
                     screen: terminal.screen, caret: caretPaint, handles: handles, into: drawable.texture,
-                    background: palette.background, bodySlide: bodySlide)
+                    background: palette.background, viewport: keyboardViewport)
             else {
                 forceFullRender = true
                 renderPending = true
@@ -541,9 +560,10 @@
         private func screenPoint(_ point: CGPoint, extending anchor: VTPoint? = nil, rowOffset: Int = 0) -> VTPoint {
             let hit = cell(at: point)
             var row = terminal.screenRow(forViewportRow: hit.row) + rowOffset
-            if let anchor, bodySlide > 0, let metrics {
+            if let anchor, let keyboardViewport, let metrics {
                 let body = terminal.screenRow(forViewportRow: KeyboardSlide.headerRows)
-                let hiddenRows = Int((bodySlide * metrics.scale).rounded()) / metrics.height
+                let shift = keyboardViewport.offset(x: hit.col * metrics.width, y: keyboardViewport.header)
+                let hiddenRows = shift / metrics.height
                 row = anchor.row < body ? min(row, body - 1) : max(row, body + hiddenRows)
             }
             return VTPoint(col: hit.col, row: max(0, row))

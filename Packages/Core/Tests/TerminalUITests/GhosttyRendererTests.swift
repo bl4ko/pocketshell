@@ -39,7 +39,9 @@ struct GhosttyRendererTests {
         let buffer = try #require(
             renderer.encode(
                 screen: terminal.screen, caret: caret, handles: nil, into: target, background: palette.background,
-                bodySlide: CGFloat(slideRows) * metrics.pointHeight))
+                viewport: KeyboardViewport(
+                    screen: terminal.screen, metrics: metrics, bodySlide: CGFloat(slideRows) * metrics.pointHeight,
+                    caretRow: caret?.row)))
         buffer.commit()
         buffer.waitUntilCompleted()
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -108,6 +110,56 @@ struct GhosttyRendererTests {
         }
         #expect(cellMax(result, col: 2, row: 2).r > 200)
         #expect(cellMax(result, col: 3, row: 3).g == 255)
+    }
+
+    @Test func aShortChatStaysAboveThePromptWhenTheKeyboardOpens() throws {
+        let sidebar = (1...24).map { "\u{1b}[\($0);4H│" }.joined()
+        let text =
+            sidebar + "\u{1b}[1;6Htabs\u{1b}[2;6Htitle\u{1b}[4;6Hfirst message"
+            + "\u{1b}[6;6Hanswer\u{1b}[13;1H───\u{1b}[18;6Hworking\u{1b}[21;5H> "
+        let result = try render(
+            text, cols: 24, rows: 24, caret: CaretPaint(col: 6, row: 20, style: .block), slideRows: 9)
+        #expect(cellMax(result, col: 5, row: 0).r > 200)
+        #expect(cellMax(result, col: 5, row: 3).r > 200)
+        #expect(cellMax(result, col: 5, row: 5).r > 200)
+        #expect(cellMax(result, col: 5, row: 8).r > 200)
+        #expect(cellMax(result, col: 6, row: 11).g == 255)
+        #expect(cellMax(result, col: 1, row: 3).r > 200)
+    }
+
+    @Test func growingChatUsesTheBlankSpaceBeforeScrollingTheLatestReply() throws {
+        let terminal = VTTerminal(cols: 24, rows: 24)
+        let metrics = CellMetrics(font: font, scale: 3)
+        let line = metrics.height
+        terminal.feed("Tabs\r\nTitle\u{1b}[4;1HFirst message\u{1b}[18;1HWorking\u{1b}[21;1H> ")
+        for last in 3...15 {
+            terminal.feed("\u{1b}[\(last + 1);1HReply\u{1b}[21;3H")
+            terminal.updateScreen()
+            let viewport = KeyboardViewport(
+                screen: terminal.screen, metrics: metrics, bodySlide: 9 * metrics.pointHeight, caretRow: 20)
+            let shown = min(last, 6) * line
+            #expect(viewport.displayedY(last * line) == shown)
+            #expect(shown + viewport.offset(x: 0, y: shown) == last * line)
+            #expect(viewport.displayedY(20 * line) == 11 * line)
+            #expect(viewport.offset(x: 0, y: line) == 0)
+        }
+    }
+
+    @Test func keyboardAnimationKeepsThePaneAndSidebarHitTargetsSeparate() {
+        let terminal = VTTerminal(cols: 24, rows: 24)
+        let metrics = CellMetrics(font: font, scale: 3)
+        let sidebar = (1...24).map { "\u{1b}[\($0);4H│" }.joined()
+        terminal.feed(sidebar + "\u{1b}[4;8HAnswer\u{1b}[21;7H")
+        terminal.updateScreen()
+        var viewport = KeyboardViewport(screen: terminal.screen, metrics: metrics, bodySlide: 0.01, caretRow: 20)
+        for rows: CGFloat in [0.5, 5, 9.25, 4, 0] {
+            viewport.bodySlide = rows * metrics.pointHeight
+            let shift = Int((rows * CGFloat(metrics.height)).rounded())
+            let y = 3 * metrics.height
+            #expect(viewport.offset(x: 0, y: y) == shift)
+            #expect(viewport.offset(x: 7 * metrics.width, y: y) == 0)
+            #expect(viewport.displayedY(20 * metrics.height) == 20 * metrics.height - shift)
+        }
     }
 
     @Test func boxDrawingFillsTheWholeCellHeight() throws {

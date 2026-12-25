@@ -31,7 +31,8 @@ public enum TerminalURL {
                 let base = (next - 1) * screen.cols
                 let end = screen.cells[(base + pane.lowerBound)...(base + pane.upperBound)]
                 let text = end.filter { !$0.flags.contains(.spacer) }.map(\.text).joined()
-                if text.hasSuffix(raw) || text.hasSuffix(raw + " ") { return nil }
+                let edge = text.last == " " ? text.dropLast() : text[...]
+                if trimmingPunctuation(edge).hasSuffix(raw) { return nil }
             }
         }
         return webURL(raw)
@@ -53,7 +54,7 @@ public enum TerminalURL {
             let padding = current.last?.isBlank == true && current.last?.flags.contains(.underline) != true ? 1 : 0
             guard let last = current.dropLast(padding).last, let first = cells(row + 1).first,
                 !last.isBlank, !first.isBlank, last.flags.contains(.underline),
-                first.flags.contains(.underline), last.fg == first.fg
+                first.text == ")" || (first.flags.contains(.underline) && last.fg == first.fg)
             else { return nil }
             return padding
         }
@@ -76,15 +77,17 @@ public enum TerminalURL {
         let (text, tap, nextRow) = line(from: first)
         var start = tap
         while start > 0, text[start - 1].flags.contains(.underline) { start -= 1 }
-        var tail: ArraySlice<VTCell>
-        if start > 0, text[start - 1].text == "(" {
-            tail = text[(start - 1)...]
-        } else {
-            tail = text[tap...].drop(while: { $0.flags.contains(.underline) }).drop(while: \.isBlank)
-            if tail.isEmpty, nextRow < screen.rows {
-                tail = line(from: nextRow).cells.dropFirst(start % pane.count)
-            }
+        if start > 0, let url = parenthesizedAddress(text[(start - 1)...]) {
+            return url
         }
+        var tail = text[tap...].drop(while: { $0.flags.contains(.underline) }).drop(while: \.isBlank)
+        if tail.isEmpty, nextRow < screen.rows {
+            tail = line(from: nextRow).cells.dropFirst(start % pane.count)
+        }
+        return parenthesizedAddress(tail)
+    }
+
+    private static func parenthesizedAddress(_ tail: ArraySlice<VTCell>) -> URL? {
         guard tail.first?.text == "(" else { return nil }
         let address = tail.dropFirst().prefix {
             $0.flags.contains(.underline) && !$0.flags.contains(.invisible)
@@ -122,16 +125,24 @@ public enum TerminalURL {
         let pattern = #/(?:^|[\s(\[<{"'`])((?i:https?)://[^\s<>"`│]+)/#
         for match in line.matches(of: pattern) where match.1.startIndex <= tap && tap < match.1.endIndex {
             var depth = 0
-            var token = match.1.prefix { character in
+            let candidate = match.1.prefix { character in
                 if character == "(" { depth += 1 }
                 if character == ")" { depth -= 1 }
                 return depth >= 0
             }
-            while let last = token.last, ".,;:!?]}'".contains(last) { token.removeLast() }
-            if line[..<token.startIndex].last == "(", line[token.endIndex...].allSatisfy(\.isWhitespace) { return nil }
+            if line[..<candidate.startIndex].last == "(", line[candidate.endIndex...].allSatisfy(\.isWhitespace) {
+                return nil
+            }
+            let token = trimmingPunctuation(candidate)
             guard tap < token.endIndex, webURL(String(token)) != nil else { return nil }
             return String(token)
         }
         return nil
+    }
+
+    private static func trimmingPunctuation(_ text: Substring) -> Substring {
+        var token = text
+        while let last = token.last, ".,;:!?]}'".contains(last) { token.removeLast() }
+        return token
     }
 }

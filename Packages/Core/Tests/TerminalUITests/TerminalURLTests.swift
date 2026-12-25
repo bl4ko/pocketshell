@@ -116,4 +116,32 @@ struct TerminalURLTests {
             TerminalURL.find(screen: terminal.screen, wrapped: [], row: 2, column: 4)?.absoluteString
                 == "https://example.org/a")
     }
+
+    @Test(arguments: [".", "?", ":", ",", ";", "!"])
+    func punctuationAtTheEdgeCanBelongToAnAddress(_ punctuation: String) {
+        let terminal = VTTerminal(cols: 25, rows: 4)
+        terminal.feed("https://example.org/page\(punctuation)\u{1b}[2;1Hhtml")
+        terminal.updateScreen()
+        #expect(TerminalURL.find(screen: terminal.screen, wrapped: [], row: 0, column: 8) == nil)
+    }
+
+    @Test(arguments: [" ", "\r\n       "])
+    func aTitleCanItselfBeInParentheses(_ separator: String) {
+        let terminal = VTTerminal(cols: 50, rows: 4)
+        let address = "https://example.org/report"
+        terminal.feed("Fixed (\u{1b}[4m#12\u{1b}[0m\(separator)(\u{1b}[4m\(address)\u{1b}[0m))")
+        terminal.updateScreen()
+        #expect(TerminalURL.find(screen: terminal.screen, wrapped: [], row: 0, column: 8)?.absoluteString == address)
+    }
+
+    @Test func theClosingParenthesisCanWrapAlone() {
+        let terminal = VTTerminal(cols: 25, rows: 4)
+        let address = "https://example.org/page"
+        terminal.feed("\u{1b}[4mReport\u{1b}[0m\r\n(\u{1b}[4m\(address)\u{1b}[0m\u{1b}[3;1H)")
+        terminal.updateScreen()
+        for row in 0...1 {
+            #expect(
+                TerminalURL.find(screen: terminal.screen, wrapped: [], row: row, column: 3)?.absoluteString == address)
+        }
+    }
 }

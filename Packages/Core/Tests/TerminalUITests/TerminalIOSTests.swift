@@ -431,6 +431,27 @@
         }
 
         @MainActor
+        @Test func aFontChangeWithTheSameGridRefreshesThePinnedRows() throws {
+            let (view, window) = windowedTerminal()
+            let cols = view.terminalCols
+            let rows = view.terminalRows
+            view.multiplexerMode = true
+            view.feed(Data("\u{1b}[?1049hTabs\r\nTitle\u{1b}[\(rows - 2);4H".utf8))
+            view.bodySlide = 5 * view.lineHeight
+            view.tick()
+            view.setFont(.monospacedSystemFont(ofSize: 22, weight: .regular))
+            let metrics = try #require(view.metrics)
+            view.frame.size = CGSize(
+                width: (CGFloat(cols) + 0.1) * metrics.pointWidth, height: (CGFloat(rows) + 0.1) * metrics.pointHeight)
+            view.layoutIfNeeded()
+            view.tick()
+            #expect(view.terminalCols == cols)
+            #expect(view.terminalRows == rows)
+            #expect(view.cell(at: cellPoint(view, col: 3, row: 1)).row == 1)
+            withExtendedLifetime(window) {}
+        }
+
+        @MainActor
         @Test func unaddressedPromptAfterOutputParksOnceTheStreamGoesQuiet() {
             let (view, window) = windowedTerminal()
             view.multiplexerMode = true

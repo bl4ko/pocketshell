@@ -1,6 +1,8 @@
 #if os(iOS)
     import Foundation
+    import Metal
     import Models
+    import QuartzCore
     import Testing
     import UIKit
     import VTKit
@@ -640,6 +642,114 @@
                 view.feed(Data("done\u{1b}[?2026l".utf8))
                 view.tick()
                 #expect(view.renderCount == before + 1)
+            }
+        #endif
+
+        @Test func oldFrameStaysAnchoredToThePromptUntilItIsReplaced() {
+            func anchor(_ output: String) -> UIView.ContentMode {
+                let view = makeGhostty()
+                view.feed(Data(output.utf8))
+                view.render()
+                view.frame.size.height = 150
+                view.layoutIfNeeded()
+                #expect(view.renderCount == 1)
+                #expect(view.clipsToBounds)
+                return view.contentMode
+            }
+            #expect(anchor("\u{1b}[3;1H$ ") == .topLeft)
+            #expect(anchor("\u{1b}[19;1H$ ") == .bottomLeft)
+            #expect(anchor("\u{1b}[?1049h\u{1b}[19;1H$ ") == .topLeft)
+        }
+
+        #if !targetEnvironment(macCatalyst)
+            @Test(arguments: [(300.0, 150.0), (150.0, 300.0)])
+            func shownTabReplacesItsOldFrameInTheLayoutPassThatResizesIt(old: CGFloat, new: CGFloat) {
+                let bridge = TerminalBridge()
+                let view = makeGhostty(height: old)
+                let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+                window.addSubview(view)
+                bridge.view = view
+                view.tick()
+                bridge.setLive(false)
+                let before = view.renderCount
+                var resizes = 0
+                view.onResize = { _, _ in resizes += 1 }
+                bridge.setLive(true)
+                view.frame.size.height = new
+                view.layoutIfNeeded()
+                #expect(resizes == 1)
+                #expect(view.renderCount == before + 1)
+                #expect(view.frameSize.height == new * view.metrics!.scale)
+                view.tick()
+                #expect(view.renderCount == before + 1)
+            }
+
+            @Test func tabResizedWhileHiddenReplacesItsOldFrameWhenShown() {
+                let bridge = TerminalBridge()
+                let view = makeGhostty()
+                let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+                window.addSubview(view)
+                bridge.view = view
+                view.tick()
+                bridge.setLive(false)
+                let before = view.renderCount
+                view.frame.size.height = 150
+                view.layoutIfNeeded()
+                #expect(view.renderCount == before)
+                bridge.setLive(true)
+                view.layoutIfNeeded()
+                #expect(view.renderCount == before + 1)
+                #expect(view.frameSize.height == 150 * view.metrics!.scale)
+            }
+        #else
+            @Test func resizedTerminalNeverShowsScaledCells() throws {
+                let view = makeGhostty()
+                view.feed(Data("\u{1b}[48;2;255;0;0m\u{1b}[2K\u{1b}[0m\u{1b}[3;1H".utf8))
+                view.render()
+                let cell = view.metrics!.height
+                #expect(try redRows(of: view) == cell)
+                for height in [150.0, 300.0] {
+                    view.frame.size.height = height
+                    let held = try redRows(of: view)
+                    view.render()
+                    let drawn = try redRows(of: view)
+                    #expect(held == cell, "old frame at height \(height)")
+                    #expect(drawn == cell, "new frame at height \(height)")
+                }
+            }
+
+            private func redRows(of view: GhosttyTerminalView) throws -> Int {
+                view.layoutIfNeeded()
+                let scale = view.metrics!.scale
+                let device = try #require(MTLCreateSystemDefaultDevice())
+                let queue = try #require(device.makeCommandQueue())
+                let size = (width: Int(400 * scale), height: Int(300 * scale))
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .bgra8Unorm, width: size.width, height: size.height, mipmapped: false)
+                descriptor.usage = [.renderTarget, .shaderRead]
+                descriptor.storageMode = .shared
+                let texture = try #require(device.makeTexture(descriptor: descriptor))
+                let renderer = CARenderer(mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
+                let root = CALayer()
+                root.frame = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+                root.sublayerTransform = CATransform3DMakeScale(scale, scale, 1)
+                root.isGeometryFlipped = true
+                root.addSublayer(view.layer)
+                renderer.layer = root
+                renderer.bounds = root.bounds
+                CATransaction.flush()
+                renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+                renderer.addUpdate(renderer.bounds)
+                renderer.render()
+                renderer.endFrame()
+                let fence = try #require(queue.makeCommandBuffer())
+                fence.commit()
+                fence.waitUntilCompleted()
+                var pixels = [UInt32](repeating: 0, count: size.width * size.height)
+                texture.getBytes(
+                    &pixels, bytesPerRow: size.width * 4,
+                    from: MTLRegionMake2D(0, 0, size.width, size.height), mipmapLevel: 0)
+                return (0..<size.height).count { pixels[$0 * size.width + size.width / 2] == 0xFFFF_0000 }
             }
         #endif
 

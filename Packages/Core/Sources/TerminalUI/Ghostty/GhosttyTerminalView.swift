@@ -62,6 +62,9 @@
         private(set) var caretTimer: Timer?
         var caretClock: () -> Double = { CACurrentMediaTime() }
         private var previousSize = CGSize.zero
+        private(set) var frameSize = CGSize.zero
+        private var frameCursorRow = 0
+        private var renderingInLayout = false
         private var resizeCount = 0
         private var keyRepeat: Timer?
         private var findMatch: VTSelection?
@@ -92,6 +95,8 @@
             accessibilityTraits.formUnion([.staticText, .causesPageTurn])
             accessibilityTextualContext = .sourceCode
             isMultipleTouchEnabled = true
+            contentMode = .topLeft
+            clipsToBounds = true
             metalLayer.pixelFormat = .bgra8Unorm
             metalLayer.framebufferOnly = true
             metalLayer.isOpaque = true
@@ -224,6 +229,18 @@
             previousSize = bounds.size
             progressBar.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 2)
             updateScrollAccessibility()
+            setNeedsRender()
+            if !drawablesReleased, frameSize != metalLayer.drawableSize { replaceOutdatedFrame() }
+        }
+
+        private func replaceOutdatedFrame() {
+            contentMode = terminal.isAlternateScreen || frameCursorRow < terminal.rows ? .topLeft : .bottomLeft
+            guard let window, window.windowScene?.activationState != .background, bounds.width > 0, bounds.height > 0
+            else { return }
+            metalLayer.presentsWithTransaction = true
+            renderingInLayout = true
+            render()
+            renderingInLayout = false
             setNeedsRender()
         }
 
@@ -390,6 +407,7 @@
                 displayLink?.isPaused = true
             } else {
                 setNeedsDisplay()
+                setNeedsLayout()
             }
         }
 
@@ -412,6 +430,8 @@
             }
             renderPending = false
             render()
+            // A frame presented before the layout transaction commits would be covered by the older layout frame.
+            metalLayer.presentsWithTransaction = false
         }
 
         func render() {
@@ -443,8 +463,16 @@
                 displayLink?.isPaused = false
                 return
             }
-            buffer.present(drawable)
-            buffer.commit()
+            if metalLayer.presentsWithTransaction {
+                buffer.commit()
+                buffer.waitUntilScheduled()
+                drawable.present()
+            } else {
+                buffer.present(drawable)
+                buffer.commit()
+            }
+            frameSize = metalLayer.drawableSize
+            frameCursorRow = terminal.screen.cursor.inViewport ? terminal.screen.cursor.row : 0
             forceFullRender = false
             lastRenderedCaret = caretPaint
             lastRenderedHandles = handles
@@ -490,7 +518,7 @@
         }
 
         private func publishCaretPlacement() {
-            guard let metrics, let row = caret.parkedRow else { return }
+            guard !renderingInLayout, let metrics, let row = caret.parkedRow else { return }
             let placement = CaretPlacement(
                 top: CGFloat(row) * metrics.pointHeight, lineHeight: metrics.pointHeight, viewHeight: bounds.height)
             guard placement != caretPlacement else { return }

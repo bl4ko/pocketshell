@@ -1484,9 +1484,18 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Copy"].exists)
         let copyCommand = app.buttons["Copy Command"]
         XCTAssertTrue(copyCommand.exists)
+        let command = installSection.label
         copyCommand.tap()
         XCTAssertTrue(app.buttons["Command Copied"].waitForExistence(timeout: 5))
-        XCTAssertEqual(readPasteboardAllowingPaste(), installSection.label)
+        // iOS denies the background UI test runner access to the clipboard.
+        app.buttons["Import Private Key"].tap()
+        let paste = app.buttons["Paste from clipboard"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        paste.tap()
+        let editor = app.textViews.firstMatch
+        let pasted = NSPredicate(format: "value == %@", command)
+        wait(for: [expectation(for: pasted, evaluatedWith: editor)], timeout: 5)
+        app.buttons["Cancel"].tap()
     }
 
     func testKeyboardToggleWithLongScrollback() throws {

@@ -66,10 +66,12 @@ final class NotificationRoutingUITests: XCTestCase {
 
     func testRetryDelayCountsDownBetweenAttempts() throws {
         let app = launchNotification(backend: nil, session: "work", windowIndex: 7)
-        let status = app.descendants(matching: .any)["connection-status"].firstMatch
+        let status = app.descendants(matching: .any)["connection-status"]
         let retry = app.buttons["reconnect-now"]
         XCTAssertTrue(status.waitForExistence(timeout: 10))
         XCTAssertTrue(waitUntil(timeout: 30) { (self.retrySeconds(status) ?? 0) >= 8 })
+        XCTAssertEqual(app.buttons.matching(identifier: "reconnect-now").count, 1)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "connection-status").count, 1)
         let first = try XCTUnwrap(retrySeconds(status))
         let statusFrame = status.frame
         let retryFrame = retry.frame

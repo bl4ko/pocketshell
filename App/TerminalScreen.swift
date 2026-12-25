@@ -308,7 +308,7 @@ struct TerminalScreen: View {
                 ? testKeyboardHeight : measured > 1 ? measured : held ?? measured
             let target = KeyboardTarget(inset: keyboardHeight, active: isActive, pinHeader: connection.isHerdrAttached)
             VStack(spacing: 0) {
-                statusBanner
+                if isActive { statusBanner }
                 if connection.findVisible {
                     findBar
                 }
@@ -673,7 +673,7 @@ struct TerminalScreen: View {
                 Text(text)
                     .lineLimit(countdown == nil ? 4 : 3)
                 if let countdown {
-                    RetryCountdownLabel(countdown: countdown, running: isActive && scenePhase != .background)
+                    RetryCountdownLabel(countdown: countdown, running: scenePhase != .background)
                 }
             }
             .font(.caption.monospaced())

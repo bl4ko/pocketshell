@@ -41,7 +41,7 @@ final class ConnectionController: ObservableObject {
         case pickingSession(tmuxWindows: [TmuxWindow], herdrSessions: [HerdrSession])
         case herdrUnavailable(String)
         case attached
-        case reconnecting(String)
+        case reconnecting(String, retry: RetryCountdown? = nil)
         case failed(String)
         case exited
     }
@@ -84,7 +84,7 @@ final class ConnectionController: ObservableObject {
     private var connection: SSHConnection?
     private var shell: ShellStream?
     private var machine = ReconnectMachine(baseDelay: .seconds(3), jitterFraction: 0.25)
-    private var lastErrorMessage: String?
+    private(set) var lastErrorMessage: String?
     private var pathObserverID: UUID?
     private var probeTask: Task<Void, Never>?
     private enum PendingShell {
@@ -985,11 +985,11 @@ final class ConnectionController: ObservableObject {
         switch action {
         case .scheduleRetry(let delay):
             lastErrorMessage = message
-            let seconds = Int(delay.components.seconds)
-            phase = .reconnecting("\(message)\nretrying in \(seconds)s")
+            let deadline = ContinuousClock.now + delay
+            phase = .reconnecting(message, retry: RetryCountdown(deadline: deadline))
             retryTask?.cancel()
             retryTask = Task { [weak self] in
-                try? await Task.sleep(for: delay)
+                try? await Task.sleep(until: deadline, tolerance: .zero, clock: .continuous)
                 guard !Task.isCancelled else { return }
                 self?.retryNow()
             }

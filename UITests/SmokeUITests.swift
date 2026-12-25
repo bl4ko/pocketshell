@@ -336,6 +336,56 @@ final class SmokeUITests: XCTestCase {
             .completed, "the slid terminal took the tab strip tap")
     }
 
+    func testKeyboardKeepsHerdrToShellSwitchUnscaled() throws {
+        _ = try openHerdrSelectionFixture()
+        app.buttons["new-tab"].tap()
+        dismissSessionPicker()
+        let herdr = app.descendants(matching: .any)["terminal-tab-1"]
+        let shell = app.descendants(matching: .any)["terminal-tab-2"]
+        XCTAssertTrue(shell.waitForExistence(timeout: 10))
+        sleep(3)
+        let keyboard = app.keyboards.element
+        setKeyboard(shown: true)
+        app.typeText("clear; printf '\\033[48;2;255;0;0m\\033[K\\n\\033[K\\n\\033[K\\n\\033[0m'\n")
+        sleep(1)
+        let header = redHeight()
+        XCTAssertGreaterThan(header, 0, "the shell drew no header rows")
+        setKeyboard(shown: false)
+        XCTAssertEqual(redHeight(), header, accuracy: 2)
+        for shown in [true, false, true] {
+            herdr.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            sleep(1)
+            setKeyboard(shown: shown)
+            shell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let heights = (0..<12).map { _ in redHeight() }
+            XCTAssertEqual(keyboard.exists, shown)
+            XCTAssertEqual(heights.last ?? 0, header, accuracy: 2, "keyboard \(shown): \(heights)")
+            for height in heights where height > 0 {
+                XCTAssertEqual(height, header, accuracy: 2, "keyboard \(shown), scaled header rows: \(heights)")
+            }
+        }
+    }
+
+    private func setKeyboard(shown: Bool) {
+        let keyboard = app.keyboards.element
+        if keyboard.exists != shown {
+            app.buttons.matching(identifier: "terminal.keyboard").allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        }
+        XCTAssertTrue(shown ? keyboard.waitForExistence(timeout: 5) : keyboard.waitForNonExistence(timeout: 5))
+        sleep(1)
+    }
+
+    private func redHeight() -> Int {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return -1 }
+        let height = image.height
+        var column = [UInt8](repeating: 0, count: height * 4)
+        let context = CGContext(
+            data: &column, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(image, in: CGRect(x: -image.width / 2, y: 0, width: image.width, height: height))
+        return (0..<height).count { column[$0 * 4] > 200 && column[$0 * 4 + 1] < 80 && column[$0 * 4 + 2] < 80 }
+    }
+
     func testKeyboardSlidesTmuxOnlyAsFarAsTheCaret() throws {
         let env = ProcessInfo.processInfo.environment
         guard let port = env["PS_TEST_PORT"], let user = env["PS_TEST_USER"], env["PS_TEST_KBSLIDE"] != nil else {

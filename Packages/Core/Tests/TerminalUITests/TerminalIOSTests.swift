@@ -376,6 +376,38 @@
         }
 
         @MainActor
+        @Test func freshChatKeepsTapsSelectionAndCaretOnTheirDrawnRows() throws {
+            let view = makeTerminal()
+            let bridge = TerminalBridge()
+            let coordinator = gestures(view, bridge)
+            view.multiplexerMode = true
+            let rows = view.terminalRows
+            let prompt = rows - 4
+            let url = "https://example.org/report"
+            view.feed(
+                Data(
+                    ("\u{1b}[?1049h\u{1b}[?1002h\u{1b}[?1006hTabs\r\nTitle"
+                        + "\u{1b}[4;3HFirst message\u{1b}[5;3H(\(url))"
+                        + "\u{1b}[\(prompt - 2);3HWorking\u{1b}[\(prompt + 1);3H> \u{1b}[\(prompt + 1);5H").utf8))
+            let line = view.lineHeight
+            view.bodySlide = 5 * line
+            let first = cellPoint(view, col: 3, row: 3)
+            let last = cellPoint(view, col: 4, row: prompt - 5)
+            #expect(view.accessibilityLineNumber(for: first) == 3)
+            #expect(coordinator.link(at: cellPoint(view, col: 12, row: 4))?.absoluteString == url)
+            #expect(view.cell(at: last).row == prompt)
+            #expect(abs(view.caretFrame.midY - last.y) < 0.01)
+            let word = try #require(view.beginWordSelection(at: first))
+            #expect(view.selectedText() == "First")
+            view.extendWordSelection(word, to: .zero)
+            #expect(view.selectedText()?.contains("First") == true)
+            view.clearSelection()
+            view.bodySlide = 0
+            #expect(view.terminalRows == rows)
+            #expect(abs(view.caretFrame.minY - CGFloat(prompt) * line) < 0.01)
+        }
+
+        @MainActor
         @Test func unaddressedPromptAfterOutputParksOnceTheStreamGoesQuiet() {
             let (view, window) = windowedTerminal()
             view.multiplexerMode = true
@@ -638,7 +670,7 @@
         }
 
         @MainActor
-        @Test func pointerClickOnALinkOpensIt() {
+        @Test func tappingAnAddressOrHyperlinkOpensItWithoutRaisingTheKeyboard() {
             let (view, window) = windowedTerminal()
             let coordinator = gestures(view, TerminalBridge())
             var opened: [URL] = []
@@ -649,15 +681,83 @@
             view.addGestureRecognizer(tap)
             tap.point = cellPoint(view, col: 8, row: 0)
             coordinator.handleTap(tap)
-            #expect(opened.isEmpty)
-            coordinator.pointerHovering = true
-            coordinator.handleTap(tap)
             tap.point = cellPoint(view, col: 30, row: 0)
             coordinator.handleTap(tap)
+            #expect(!view.isFirstResponder)
             tap.point = cellPoint(view, col: 1, row: 0)
             coordinator.handleTap(tap)
+            #expect(view.isFirstResponder)
             #expect(opened.map(\.absoluteString) == ["https://example.com/a", "https://example.com/b"])
             withExtendedLifetime(window) {}
+        }
+
+        @MainActor
+        @Test func ignoresConcealedAndNonWebHyperlinks() {
+            let view = makeTerminal()
+            let coordinator = gestures(view, TerminalBridge())
+            view.feed(Data("\u{1b}]8;;file:///test\u{1b}\\https://example.org\u{1b}]8;;\u{1b}\\".utf8))
+            view.feed(Data("\r\n\u{1b}[8m\u{1b}]8;;https://example.org\u{1b}\\hidden\u{1b}]8;;\u{1b}\\".utf8))
+            #expect(coordinator.link(at: cellPoint(view, col: 10, row: 0)) == nil)
+            #expect(coordinator.link(at: cellPoint(view, col: 2, row: 1)) == nil)
+        }
+
+        @MainActor
+        @Test func tappingHerdrLinksAfterKeyboardSlideDoesNotClickThePane() {
+            let bridge = TerminalBridge()
+            var sent: [Data] = []
+            bridge.sendToHost = { sent.append($0) }
+            let (view, window) = windowedTerminal()
+            view.multiplexerMode = true
+            let coordinator = gestures(view, bridge)
+            var opened: [URL] = []
+            coordinator.openURL = { opened.append($0) }
+            let address = "https://example.org/v/benchmark.html"
+            view.feed(
+                Data(
+                    ("\u{1b}[?1049h\u{1b}[?1002h\u{1b}[?1006h"
+                        + "\u{1b}[8;7H\u{1b}[4mView the full benchmark with screenshots\u{1b}[0m"
+                        + "\u{1b}[9;7H(\u{1b}[4;34m\(address)\u{1b}[0m)").utf8))
+            view.bodySlide = 5 * view.lineHeight
+            let tap = EndedTap()
+            view.addGestureRecognizer(tap)
+            for row in [2, 3] {
+                tap.point = cellPoint(view, col: 17, row: row)
+                coordinator.handleTap(tap)
+            }
+            #expect(opened.map(\.absoluteString) == [address, address])
+            #expect(!view.isFirstResponder)
+            #expect(sent.isEmpty)
+            tap.point = cellPoint(view, col: 2, row: 2)
+            coordinator.handleTap(tap)
+            #expect(opened.count == 2)
+            #expect(!sent.isEmpty)
+            withExtendedLifetime(window) {}
+        }
+
+        @MainActor
+        @Test func selectionAndStoppingScrollDoNotFollowLinks() {
+            let bridge = TerminalBridge()
+            let view = makeTerminal()
+            let coordinator = gestures(view, bridge)
+            coordinator.openURL = { _ in Issue.record("Unexpected navigation") }
+            view.feed(Data(Array(repeating: "https://example.org", count: 40).joined(separator: "\r\n").utf8))
+            let tap = EndedTap()
+            tap.point = cellPoint(view, col: 4, row: 1)
+            view.addGestureRecognizer(tap)
+            bridge.selectMode = true
+            coordinator.handleTap(tap)
+            bridge.selectMode = false
+            view.writePasteboard = { _ in }
+            coordinator.handleDoubleTap(tap)
+            #expect(view.selectionActive)
+            coordinator.handleTap(tap)
+            #expect(!view.selectionActive)
+            let pan = FlickPan()
+            view.addGestureRecognizer(pan)
+            pan.forced = .ended
+            pan.speed = CGPoint(x: 0, y: 3000)
+            coordinator.handleScrollPan(pan)
+            coordinator.handleTap(tap)
         }
 
         @MainActor

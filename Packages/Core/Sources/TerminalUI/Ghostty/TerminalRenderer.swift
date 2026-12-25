@@ -256,14 +256,14 @@ final class TerminalRenderer {
 
     func encode(
         screen: VTScreen, caret: CaretPaint?, handles: HandlePaint?, into texture: MTLTexture, background: VTColor,
-        bodySlide: CGFloat = 0
+        viewport: KeyboardViewport? = nil
     ) -> MTLCommandBuffer? {
         var overlay: [RenderInstance] = []
         overlay.reserveCapacity(8)
         appendOverlay(screen: screen, caret: caret, handles: handles, into: &overlay)
         let totalCount =
             backgrounds.reduce(0) { $0 + $1.count } + glyphs.reduce(0) { $0 + $1.count } + overlay.count
-        return encodePass(count: totalCount, into: texture, background: background, bodySlide: bodySlide) { dst in
+        return encodePass(count: totalCount, into: texture, background: background, viewport: viewport) { dst in
             var offset = 0
             let stride = MemoryLayout<RenderInstance>.stride
             for row in backgrounds where !row.isEmpty {
@@ -286,7 +286,7 @@ final class TerminalRenderer {
     }
 
     func encode(instances: [RenderInstance], into texture: MTLTexture, background: VTColor) -> MTLCommandBuffer? {
-        encodePass(count: instances.count, into: texture, background: background, bodySlide: 0) { dst in
+        encodePass(count: instances.count, into: texture, background: background, viewport: nil) { dst in
             let length = instances.count * MemoryLayout<RenderInstance>.stride
             instances.withUnsafeBytes { bytes in
                 dst.copyMemory(from: bytes.baseAddress!, byteCount: length)
@@ -295,7 +295,7 @@ final class TerminalRenderer {
     }
 
     private func encodePass(
-        count: Int, into texture: MTLTexture, background: VTColor, bodySlide: CGFloat,
+        count: Int, into texture: MTLTexture, background: VTColor, viewport: KeyboardViewport?,
         write: (UnsafeMutableRawPointer) -> Void
     ) -> MTLCommandBuffer? {
         guard let commandBuffer = queue.makeCommandBuffer() else { return nil }
@@ -323,18 +323,30 @@ final class TerminalRenderer {
                 encoder.setVertexBuffer(instanceBuffer, offset: 0, index: 0)
                 encoder.setFragmentTexture(atlas.texture, index: 0)
                 encoder.setFragmentTexture(atlas.colorTexture, index: 1)
-                let header = metrics.height * KeyboardSlide.headerRows
-                if bodySlide > 0, header < texture.height {
-                    encoder.setScissorRect(MTLScissorRect(x: 0, y: 0, width: texture.width, height: header))
+                func draw(_ x: Range<Int>, _ y: Range<Int>, slide: Int) {
+                    guard !x.isEmpty, !y.isEmpty else { return }
+                    encoder.setScissorRect(
+                        MTLScissorRect(x: x.lowerBound, y: y.lowerBound, width: x.count, height: y.count))
+                    uniforms.yOffset = -Float(slide)
                     encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 1)
                     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
-                    encoder.setScissorRect(
-                        MTLScissorRect(x: 0, y: header, width: texture.width, height: texture.height - header))
-                    uniforms.yOffset = -Float((bodySlide * metrics.scale).rounded())
                 }
-                encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 1)
-                encoder.drawPrimitives(
-                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+                let width = 0..<texture.width
+                if let viewport, viewport.slide > 0, viewport.header < texture.height {
+                    draw(width, 0..<viewport.header, slide: 0)
+                    var top = viewport.header
+                    if let output = viewport.output {
+                        let x = output.x.clamped(to: width)
+                        let y = top..<min(output.bottom, texture.height)
+                        draw(0..<x.lowerBound, y, slide: viewport.slide)
+                        draw(x, y, slide: output.slide)
+                        draw(x.upperBound..<texture.width, y, slide: viewport.slide)
+                        top = y.upperBound
+                    }
+                    draw(width, top..<texture.height, slide: viewport.slide)
+                } else {
+                    draw(width, 0..<texture.height, slide: 0)
+                }
             }
         }
         encoder.endEncoding()

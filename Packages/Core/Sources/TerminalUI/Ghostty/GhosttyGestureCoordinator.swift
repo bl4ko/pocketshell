@@ -12,9 +12,10 @@
         private var lastPresenceNudge = Date.distantPast
         private(set) var selectionStart: CGPoint?
         private(set) var tap: UITapGestureRecognizer?
-        var pointerHovering = false
         var openURL: (URL) -> Void = { UIApplication.shared.open($0) }
-        #if !targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst)
+            private var pointerHovering = false
+        #else
             var cursorGesture: CursorGestureController?
         #endif
 
@@ -69,9 +70,9 @@
                 linkPress.delegate = self
                 linkPress.cancelsTouchesInView = false
                 view.addGestureRecognizer(linkPress)
+                let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
+                view.addGestureRecognizer(hover)
             #endif
-            let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
-            view.addGestureRecognizer(hover)
             let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
             view.addGestureRecognizer(pinch)
             for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
@@ -95,6 +96,7 @@
                 }
                 self.cursorGesture = cursorGesture
                 pan.require(toFail: cursorGesture.press)
+                tap.require(toFail: pan)
                 tap.require(toFail: cursorGesture.press)
                 for gesture in view.gestureRecognizers ?? [] where gesture is UISwipeGestureRecognizer {
                     gesture.require(toFail: cursorGesture.press)
@@ -110,9 +112,18 @@
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard gesture.state == .ended, let view else { return }
-            stopMomentum()
-            noteUserPresence()
             let point = gesture.location(in: view)
+            #if !targetEnvironment(macCatalyst)
+                if momentum != nil {
+                    stopMomentum()
+                    return
+                }
+                if !bridge.selectMode, !view.selectionActive, let url = link(at: point) {
+                    openURL(url)
+                    return
+                }
+            #endif
+            noteUserPresence()
             let focused = view.isFirstResponder
             if view.tapRaisesKeyboard(at: point) {
                 _ = view.becomeFirstResponder()
@@ -120,14 +131,15 @@
             if view.selectionActive, !bridge.selectMode {
                 view.clearSelection()
             }
-            #if !targetEnvironment(macCatalyst)
+            #if targetEnvironment(macCatalyst)
+                if pointerHovering, let url = link(at: point) {
+                    openURL(url)
+                }
+            #else
                 if focused, !bridge.selectMode, view.isNearCaret(point) {
                     view.showEditMenu(at: point)
                 }
             #endif
-            if pointerHovering, let url = link(at: point) {
-                openURL(url)
-            }
             sendMouseClick(at: point)
         }
 
@@ -165,25 +177,16 @@
             bridge.processOutgoing(Data("\u{02}\(gesture.direction == .left ? "n" : "p")".utf8))
         }
 
-        static func allowedLinkURL(from raw: String) -> URL? {
-            guard let url = URL(string: raw),
-                let scheme = url.scheme?.lowercased(),
-                scheme == "http" || scheme == "https",
-                let host = url.host, !host.isEmpty
-            else { return nil }
-            return url
-        }
-
         func link(at location: CGPoint) -> URL? {
             guard let view else { return nil }
             let (row, col) = view.cell(at: location)
+            view.terminal.updateScreen()
+            let screen = view.terminal.screen
+            guard !screen.cell(col: col, row: row).flags.contains(.invisible) else { return nil }
             if let target = view.terminal.hyperlink(at: VTPoint(col: col, row: row), tag: .viewport) {
-                return Self.allowedLinkURL(from: target)
+                return TerminalURL.webURL(target)
             }
-            let lines = view.terminal.lines(tag: .viewport, trimRight: false)
-            let offset = view.terminal.lineCells(row: row, tag: .viewport).lastIndex { $0.col <= col } ?? col
-            return TerminalURL.find(lines: lines, wrapped: view.wrappedRows(), row: row, column: offset)
-                .flatMap(Self.allowedLinkURL(from:))
+            return TerminalURL.find(screen: screen, wrapped: view.wrappedRows(), row: row, column: col)
         }
 
         func openLink(at location: CGPoint) -> Bool {
@@ -197,7 +200,7 @@
             let sheet = UIAlertController(title: url.absoluteString, message: nil, preferredStyle: .actionSheet)
             sheet.addAction(
                 UIAlertAction(title: "Open Link", style: .default) { _ in
-                    guard Self.allowedLinkURL(from: url.absoluteString) != nil else { return }
+                    guard TerminalURL.webURL(url.absoluteString) != nil else { return }
                     UIApplication.shared.open(url)
                 })
             sheet.addAction(
@@ -256,15 +259,13 @@
                     break
                 }
             }
-        #endif
 
-        @objc func handleHover(_ gesture: UIHoverGestureRecognizer) {
-            pointerHovering = gesture.state == .began || gesture.state == .changed
-            #if targetEnvironment(macCatalyst)
+            @objc func handleHover(_ gesture: UIHoverGestureRecognizer) {
+                pointerHovering = gesture.state == .began || gesture.state == .changed
                 guard gesture.view?.window?.isKeyWindow == true else { return }
                 noteUserPresence()
-            #endif
-        }
+            }
+        #endif
 
         @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
             guard let view else { return }

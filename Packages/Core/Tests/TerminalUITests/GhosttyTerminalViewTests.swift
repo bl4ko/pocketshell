@@ -731,6 +731,7 @@
                 let texture = try #require(device.makeTexture(descriptor: descriptor))
                 let renderer = CARenderer(mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
                 let root = CALayer()
+                root.anchorPoint = .zero
                 root.frame = CGRect(x: 0, y: 0, width: size.width, height: size.height)
                 root.sublayerTransform = CATransform3DMakeScale(scale, scale, 1)
                 root.isGeometryFlipped = true

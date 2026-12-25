@@ -1214,12 +1214,22 @@ final class SmokeUITests: XCTestCase {
         XCTAssertFalse(create.isEnabled)
         name.tap()
         name.typeText(session)
-        XCTAssertTrue(app.staticTexts["tmux-create-duplicate"].waitForExistence(timeout: 10))
+        let duplicate = app.staticTexts["tmux-create-duplicate"]
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 10))
         XCTAssertFalse(create.isEnabled)
+        let errorFrame = duplicate.frame
+        XCTAssertGreaterThan(errorFrame.height, 28, "the error wraps to two lines")
+        XCTAssertLessThanOrEqual(errorFrame.maxX, app.frame.maxX - errorFrame.minX + 1)
+        let error = duplicate.screenshot().image
+        XCTAssertEqual(
+            textLeadingEdge(error, rows: 0..<0.5), textLeadingEdge(error, rows: 0.5..<1), accuracy: 3,
+            "both error lines share one leading edge")
+        keepScreenshot("tmux-create-duplicate")
         name.typeText(".created")
         let normalized = app.staticTexts["tmux-create-normalized"]
         XCTAssertTrue(normalized.waitForExistence(timeout: 5))
         XCTAssertTrue(normalized.label.contains("\(session)_created"))
+        XCTAssertEqual(normalized.frame.minX, errorFrame.minX, accuracy: 1)
         XCTAssertTrue(create.isEnabled)
         XCTAssertTrue(create.isHittable)
         keepScreenshot("tmux-create")
@@ -1233,6 +1243,35 @@ final class SmokeUITests: XCTestCase {
         search.tap()
         search.typeText("\(session)_created")
         XCTAssertTrue(created.waitForExistence(timeout: 10))
+        let rows = app.descendants(matching: .any).matching(identifier: "tmux-session-\(session)_created")
+        XCTAssertTrue(
+            rows.matching(NSPredicate(format: "label CONTAINS '1 window'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(rows.matching(NSPredicate(format: "label CONTAINS '1 windows'")).firstMatch.exists)
+    }
+
+    private func textLeadingEdge(_ image: UIImage, rows: Range<CGFloat>) -> CGFloat {
+        guard let source = image.cgImage else {
+            XCTFail("could not read the text screenshot")
+            return -1
+        }
+        let width = source.width
+        let height = source.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(
+            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let lines = Int(CGFloat(height) * rows.lowerBound)..<Int(CGFloat(height) * rows.upperBound)
+        let edge = (0..<width).first { x in
+            lines.contains { y in
+                (0..<3).contains { abs(Int(bytes[(y * width + x) * 4 + $0]) - Int(bytes[$0])) > 60 }
+            }
+        }
+        guard let edge else {
+            XCTFail("no text in the screenshot")
+            return -1
+        }
+        return CGFloat(edge) / image.scale
     }
 
     func testTmuxNewWindowButtonCreatesWindow() throws {
@@ -1258,7 +1297,7 @@ final class SmokeUITests: XCTestCase {
         let newWindow = app.buttons["new window in \(session)"]
         if !newWindow.waitForExistence(timeout: 2) {
             app.buttons.matching(
-                NSPredicate(format: "identifier == %@ AND label CONTAINS ' windows'", "tmux-session-\(session)")
+                NSPredicate(format: "identifier == %@ AND label CONTAINS ' window'", "tmux-session-\(session)")
             ).firstMatch.tap()
         }
         for _ in 0..<4 where !newWindow.exists {

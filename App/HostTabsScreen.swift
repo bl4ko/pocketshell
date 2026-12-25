@@ -1616,7 +1616,7 @@ struct TmuxJumpSheet: View {
                                 HStack(spacing: 7) {
                                     Text(session.name)
                                         .font(PocketshellTheme.mono(12.5, weight: .bold))
-                                    Text("\(session.windows) windows")
+                                    Text(CountLabel.windows(session.windows))
                                         .font(PocketshellTheme.mono(9))
                                         .foregroundStyle(PocketshellTheme.muted)
                                 }

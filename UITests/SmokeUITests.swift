@@ -433,9 +433,14 @@ final class SmokeUITests: XCTestCase {
     private func setKeyboard(shown: Bool) {
         let keyboard = app.keyboards.element
         if keyboard.exists != shown {
-            app.buttons.matching(identifier: "terminal.keyboard").allElementsBoundByIndex.first { $0.isHittable }?.tap()
+            // isHittable is false here: XCUITest still sees the hidden tab's terminal over the active toolbar.
+            app.buttons.matching(identifier: "terminal.keyboard").allElementsBoundByIndex
+                .min { $0.frame.minY < $1.frame.minY }?
+                .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
-        XCTAssertTrue(shown ? keyboard.waitForExistence(timeout: 5) : keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(
+            shown ? keyboard.waitForExistence(timeout: 5) : keyboard.waitForNonExistence(timeout: 5),
+            "the keyboard did not \(shown ? "open" : "close")")
         sleep(1)
     }
 

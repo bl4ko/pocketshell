@@ -1,6 +1,7 @@
 import Models
 import MonitorKit
 import PhotosUI
+import ReconnectKit
 import SwiftUI
 import TerminalUI
 import ToolbarUI
@@ -223,6 +224,28 @@ private struct KeyboardMotionProbe: UIViewRepresentable {
     }
 }
 
+private struct RetryCountdownLabel: View {
+    let countdown: RetryCountdown
+    let running: Bool
+    @State private var lastTick = ContinuousClock.now
+
+    var body: some View {
+        Text(RetryCountdown.widestText)
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                Text(countdown.text(at: max(lastTick, .now)))
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+            .task(id: running ? countdown : nil) {
+                while running, let next = countdown.nextChange(after: .now) {
+                    try? await Task.sleep(until: next, tolerance: .zero, clock: .continuous)
+                    guard !Task.isCancelled else { return }
+                    lastTick = .now
+                }
+            }
+    }
+}
+
 struct TerminalScreen: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.scenePhase) private var scenePhase
@@ -248,6 +271,7 @@ struct TerminalScreen: View {
     @State private var choosingPhotos = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var attachmentError: String?
+    @State private var announcedFailure: String?
     @FocusState private var findFocused: Bool
 
     let host: HostConfig
@@ -456,7 +480,9 @@ struct TerminalScreen: View {
                 connection.releaseHerdrZoomInBackground()
             }
         }
+        .onChange(of: connection.lastErrorMessage, initial: true) { _, failure in announceFailure(failure) }
         .onChange(of: isActive) { _, active in
+            announceFailure(connection.lastErrorMessage)
             if !active { voice.stop() }
         }
         .onChange(of: connection.composerVisible) { _, visible in
@@ -610,13 +636,24 @@ struct TerminalScreen: View {
         connection.bridge.setTerminalFocused(true)
     }
 
+    private func announceFailure(_ failure: String?) {
+        guard isActive || failure == nil, failure != announcedFailure else { return }
+        announcedFailure = failure
+        guard let failure else { return }
+        var announcement = AttributedString(failure)
+        announcement.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(announcement).post()
+    }
+
     private var statusBanner: some View {
         Group {
             switch connection.phase {
             case .connecting:
                 banner("connecting…", color: .blue, icon: "bolt.horizontal")
-            case .reconnecting(let message):
-                banner(message, color: .orange, icon: "arrow.clockwise", retry: connection.canRetryNow)
+            case .reconnecting(let message, let countdown):
+                banner(
+                    message, color: .orange, icon: "arrow.clockwise", retry: connection.canRetryNow,
+                    countdown: countdown)
             case .failed(let message):
                 banner(message, color: .red, icon: "exclamationmark.triangle.fill")
             default:
@@ -625,16 +662,25 @@ struct TerminalScreen: View {
         }
     }
 
-    private func banner(_ text: String, color: Color, icon: String, retry: Bool = false) -> some View {
+    private func banner(
+        _ text: String, color: Color, icon: String, retry: Bool = false, countdown: RetryCountdown? = nil
+    ) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: icon)
                 .font(.caption)
                 .padding(.top, 1)
-            Text(text)
-                .font(.caption.monospaced())
-                .multilineTextAlignment(.leading)
-                .lineLimit(4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(text)
+                    .lineLimit(countdown == nil ? 4 : 3)
+                if let countdown {
+                    RetryCountdownLabel(countdown: countdown, running: isActive && scenePhase != .background)
+                }
+            }
+            .font(.caption.monospaced())
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("connection-status")
             if retry {
                 Button("Retry now") { connection.retryNow() }
                     .font(.caption)

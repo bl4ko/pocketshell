@@ -83,6 +83,7 @@ struct BrainModelRows: View {
                 }
             }
             .font(.footnote)
+            .lineLimit(2)
             Spacer()
             Button("Test") { checkRun += 1 }
                 .buttonStyle(.borderless)

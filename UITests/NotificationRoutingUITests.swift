@@ -55,6 +55,45 @@ final class NotificationRoutingUITests: XCTestCase {
         XCTAssertTrue(notice.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["tmux-new-session"].isEnabled)
         XCTAssertTrue(app.buttons["switcher-new-tab"].isEnabled)
+        let card = app.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'switcher-tab-' AND label ENDSWITH 'tmux session work, window 7'")
+        ).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(card.label.localizedCaseInsensitiveContains("plain shell"))
+        XCTAssertEqual(card.value as? String, "No preview yet")
+    }
+
+    func testRetryDelayCountsDownBetweenAttempts() throws {
+        let app = launchNotification(backend: nil, session: "work", windowIndex: 7)
+        let status = app.descendants(matching: .any)["connection-status"].firstMatch
+        let retry = app.buttons["reconnect-now"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 30) { (self.retrySeconds(status) ?? 0) >= 8 })
+        let first = try XCTUnwrap(retrySeconds(status))
+        let statusFrame = status.frame
+        let retryFrame = retry.frame
+
+        XCTAssertTrue(waitUntil(timeout: 5) { (self.retrySeconds(status) ?? first) <= first - 2 })
+        XCTAssertEqual(status.frame, statusFrame)
+        XCTAssertEqual(retry.frame, retryFrame)
+
+        retry.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { (self.retrySeconds(status) ?? 0) > first })
+    }
+
+    private func retrySeconds(_ status: XCUIElement) -> Int? {
+        guard status.exists, let match = status.label.firstMatch(of: /retrying in (\d+)s/) else { return nil }
+        return Int(match.1)
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date.now + timeout
+        while Date.now < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: .now + 0.2)
+        }
+        return condition()
     }
 
     func testSwitcherHeadersShareTheTrailingMargin() {

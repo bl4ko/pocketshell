@@ -7,26 +7,25 @@ struct KeysView: View {
     @State private var publicKeyLine: String?
     @State private var keyKind = ""
     @State private var error: String?
-    @State private var copied = false
+    @State private var copied: String?
     @State private var importing = false
 
     var body: some View {
         List {
             if let publicKeyLine {
+                let installCommand = OpenSSHPublicKey.installCommand(for: publicKeyLine)
                 Section("\(credentialsSync ? "Shared PocketShell" : "Device") public key (\(keyKind))") {
                     Text(publicKeyLine)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
-                    Button(copied ? "Copied" : "Copy") {
-                        UIPasteboard.general.string = publicKeyLine
-                        copied = true
-                    }
+                    Button(copied == publicKeyLine ? "Copied" : "Copy") { copy(publicKeyLine) }
                     ShareLink(item: publicKeyLine)
                 }
                 Section("Install on host") {
-                    Text("echo '\(publicKeyLine)' >> ~/.ssh/authorized_keys")
+                    Text(installCommand)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
+                    Button(copied == installCommand ? "Command Copied" : "Copy Command") { copy(installCommand) }
                 }
             }
             Section("Imported keys") {
@@ -58,6 +57,11 @@ struct KeysView: View {
             ImportKeyView()
         }
         .paperScreen()
+    }
+
+    private func copy(_ text: String) {
+        UIPasteboard.general.string = text
+        copied = text
     }
 
     private func loadKey() {

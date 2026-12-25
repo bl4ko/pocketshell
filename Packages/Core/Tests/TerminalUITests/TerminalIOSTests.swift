@@ -408,6 +408,50 @@
         }
 
         @MainActor
+        @Test func aHiddenPromptThatSettlesWithoutNewOutputUpdatesTheViewport() {
+            let (view, window) = windowedTerminal()
+            view.multiplexerMode = true
+            var now = 100.0
+            view.caretClock = { now }
+            view.feed(Data("\u{1b}[?1049h\u{1b}[?25l\u{1b}[4;1HFirst message\u{1b}[4;4H".utf8))
+            now += CaretSettleGate().settleDelay + 0.05
+            view.tick()
+            view.bodySlide = 5 * view.lineHeight
+            let first = cellPoint(view, col: 3, row: 3)
+            view.feed(Data("\u{1b}[\(view.terminalRows - 3);1H> ".utf8))
+            view.tick()
+            #expect(view.committedCaret == nil)
+            #expect(view.cell(at: first).row == 8)
+            now += CaretSettleGate().settleDelay + 0.05
+            view.caretTimer?.fire()
+            view.tick()
+            #expect(view.committedCaret == nil)
+            #expect(view.cell(at: first).row == 3)
+            withExtendedLifetime(window) {}
+        }
+
+        @MainActor
+        @Test func aFontChangeWithTheSameGridRefreshesThePinnedRows() throws {
+            let (view, window) = windowedTerminal()
+            let cols = view.terminalCols
+            let rows = view.terminalRows
+            view.multiplexerMode = true
+            view.feed(Data("\u{1b}[?1049hTabs\r\nTitle\u{1b}[\(rows - 2);4H".utf8))
+            view.bodySlide = 5 * view.lineHeight
+            view.tick()
+            view.setFont(.monospacedSystemFont(ofSize: 22, weight: .regular))
+            let metrics = try #require(view.metrics)
+            view.frame.size = CGSize(
+                width: (CGFloat(cols) + 0.1) * metrics.pointWidth, height: (CGFloat(rows) + 0.1) * metrics.pointHeight)
+            view.layoutIfNeeded()
+            view.tick()
+            #expect(view.terminalCols == cols)
+            #expect(view.terminalRows == rows)
+            #expect(view.cell(at: cellPoint(view, col: 3, row: 1)).row == 1)
+            withExtendedLifetime(window) {}
+        }
+
+        @MainActor
         @Test func unaddressedPromptAfterOutputParksOnceTheStreamGoesQuiet() {
             let (view, window) = windowedTerminal()
             view.multiplexerMode = true

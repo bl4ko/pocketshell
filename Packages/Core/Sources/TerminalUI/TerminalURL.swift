@@ -26,8 +26,7 @@ public enum TerminalURL {
         let next = logicalRows(row, in: 0..<screen.rows, wrapped: wrapped).upperBound
         if next < screen.rows {
             let pane = SplitPanes.columns(screen, containing: column) ?? 0...(screen.cols - 1)
-            let start = screen.cell(col: pane.lowerBound, row: next)
-            if !start.isBlank {
+            if pane.contains(where: { !screen.cell(col: $0, row: next).isBlank }) {
                 let base = (next - 1) * screen.cols
                 let end = screen.cells[(base + pane.lowerBound)...(base + pane.upperBound)]
                 let text = end.filter { !$0.flags.contains(.spacer) }.map(\.text).joined()

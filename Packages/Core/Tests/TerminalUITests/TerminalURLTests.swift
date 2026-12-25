@@ -107,14 +107,24 @@ struct TerminalURLTests {
         #expect(TerminalURL.find(screen: terminal.screen, wrapped: [], row: 5, column: 10) == nil)
     }
 
-    @Test func doesNotLaunchTheFirstFragmentOfAnAmbiguousAddress() {
+    @Test(arguments: ["/more", "    /more"])
+    func doesNotLaunchTheFirstFragmentOfAnAmbiguousAddress(_ continuation: String) {
         let terminal = VTTerminal(cols: 24, rows: 4)
-        terminal.feed("https://example.org/page\u{1b}[2;1H/more\u{1b}[3;1Hhttps://example.org/a\u{1b}[4;1Hnext")
+        terminal.feed(
+            "https://example.org/page\u{1b}[2;1H\(continuation)\u{1b}[3;1Hhttps://example.org/a\u{1b}[4;1Hnext")
         terminal.updateScreen()
         #expect(TerminalURL.find(screen: terminal.screen, wrapped: [], row: 0, column: 4) == nil)
         #expect(
             TerminalURL.find(screen: terminal.screen, wrapped: [], row: 2, column: 4)?.absoluteString
                 == "https://example.org/a")
+    }
+
+    @Test func textInAnotherPaneDoesNotContinueTheAddress() {
+        let terminal = VTTerminal(cols: 40, rows: 4)
+        let address = "https://example.org/page"
+        terminal.feed(address + "│\r\n\u{1b}[25G│  other pane\r\n\u{1b}[25G│\r\n\u{1b}[25G│")
+        terminal.updateScreen()
+        #expect(TerminalURL.find(screen: terminal.screen, wrapped: [], row: 0, column: 8)?.absoluteString == address)
     }
 
     @Test(arguments: [".", "?", ":", ",", ";", "!"])

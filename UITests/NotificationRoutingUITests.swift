@@ -55,6 +55,13 @@ final class NotificationRoutingUITests: XCTestCase {
         XCTAssertTrue(notice.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["tmux-new-session"].isEnabled)
         XCTAssertTrue(app.buttons["switcher-new-tab"].isEnabled)
+        let card = app.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'switcher-tab-' AND label ENDSWITH 'tmux session work, window 7'")
+        ).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertFalse(card.label.localizedCaseInsensitiveContains("plain shell"))
+        XCTAssertEqual(card.value as? String, "No preview yet")
     }
 
     func testRetryDelayCountsDownBetweenAttempts() throws {

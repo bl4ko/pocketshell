@@ -40,6 +40,25 @@ public struct TabRecord: Codable, Equatable, Sendable {
         herdrSession == nil ? tabGroup ?? tmuxSession ?? "Shells" : "Shells"
     }
 
+    public static let noPreview = "No preview yet"
+
+    public var previewPlaceholder: String { "\(Self.noPreview)\n\(attachmentDescription)" }
+
+    public var attachmentDescription: String {
+        if let tmuxSession {
+            return "tmux session \(tmuxSession), \(windowIndex.map { "window \($0)" } ?? "current window")"
+        }
+        if let herdrMachine { return "Herdr machine \(herdrMachine.label)" }
+        if let herdrSession { return "Herdr session \(herdrSession)" }
+        return "plain shell"
+    }
+
+    public var attachmentLabel: String {
+        if let tmuxSession { return "⌗ \(tmuxSession) › \(windowIndex.map(String.init) ?? "current")" }
+        if let herdr = herdrMachine?.label ?? herdrSession { return "Herdr › \(herdr)" }
+        return "plain shell · no tmux"
+    }
+
     public func sameHerdrServer(as other: TabRecord) -> Bool {
         herdrSession != nil && herdrSession == other.herdrSession && herdrMachine?.id == other.herdrMachine?.id
     }

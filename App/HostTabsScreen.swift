@@ -24,11 +24,9 @@ struct TabJumpItem: Identifiable {
     let id: UUID
     let label: String
     let status: AgentStatus?
-    let preview: String
+    let preview: @MainActor () -> String
     let selected: Bool
-    let session: String?
-    let windowIndex: Int?
-    let windowID: String?
+    let record: TabRecord
     let group: String
 }
 
@@ -572,16 +570,13 @@ struct HostTabsScreen: View {
 
     private var tabJumpItems: [TabJumpItem] {
         tabs.map { tab in
-            let text = tab.controller.bridge.visibleText()
-            return TabJumpItem(
+            TabJumpItem(
                 id: tab.id,
                 label: tabLabel(tab),
                 status: tabStatuses[tab.id],
-                preview: Tmux.previewLines(text, count: 3),
+                preview: { Tmux.previewLines(tab.controller.bridge.visibleText(), count: 3) },
                 selected: tab.id == selectedTab,
-                session: tab.controller.tmuxTarget?.session,
-                windowIndex: tab.controller.tmuxTarget?.windowIndex,
-                windowID: tab.controller.tmuxTarget?.windowID,
+                record: record(for: tab),
                 group: tab.group
             )
         }
@@ -1018,22 +1013,24 @@ struct HostTabsScreen: View {
     }
 
     private var currentRecords: [TabRecord] {
-        tabs.map { tab in
-            let target = tab.controller.tmuxTarget
-            let herdr = tab.controller.herdrTarget
-            return TabRecord(
-                name: tab.name,
-                tmuxSession: target?.session,
-                windowIndex: target?.windowIndex,
-                number: tab.number,
-                windowName: tab.tmuxWindowName,
-                windowID: target?.windowID,
-                tabGroup: tab.group,
-                herdrSession: herdr.map { $0.session.machine?.session ?? $0.session.key },
-                herdrWorkspaceID: herdr?.workspaceID,
-                herdrMachine: herdr?.session.machine
-            )
-        }
+        tabs.map(record(for:))
+    }
+
+    private func record(for tab: TerminalTab) -> TabRecord {
+        let target = tab.controller.tmuxTarget
+        let herdr = tab.controller.herdrTarget
+        return TabRecord(
+            name: tab.name,
+            tmuxSession: target?.session,
+            windowIndex: target?.windowIndex,
+            number: tab.number,
+            windowName: tab.tmuxWindowName,
+            windowID: target?.windowID,
+            tabGroup: tab.group,
+            herdrSession: herdr.map { $0.session.machine?.session ?? $0.session.key },
+            herdrWorkspaceID: herdr?.workspaceID,
+            herdrMachine: herdr?.session.machine
+        )
     }
 
     private func persistTabs() {
@@ -1769,7 +1766,7 @@ struct TmuxJumpSheet: View {
                                     .accessibilityIdentifier("tab-group-\(group.name)")
                                 HStack(spacing: 10) {
                                     ForEach(group.items) { item in
-                                        tabCard(item)
+                                        TimelineView(.periodic(from: .now, by: 2)) { _ in tabCard(item) }
                                             .draggable(item.id.uuidString)
                                             .dropDestination(for: String.self) { identifiers, _ in
                                                 guard let source = identifiers.first.flatMap(UUID.init(uuidString:)),
@@ -1818,7 +1815,7 @@ struct TmuxJumpSheet: View {
     private var filteredTabItems: [TabJumpItem] {
         guard !query.isEmpty else { return tabItems }
         return tabItems.filter { item in
-            [item.label, item.preview, item.session ?? "", item.group]
+            [item.label, item.preview(), item.record.tmuxSession ?? "", item.group]
                 .contains { $0.localizedCaseInsensitiveContains(query) }
         }
     }
@@ -1897,12 +1894,13 @@ struct TmuxJumpSheet: View {
     }
 
     private func tabCard(_ item: TabJumpItem) -> some View {
-        Button {
+        let preview = item.preview()
+        return Button {
             onSelectTab?(item.id, nil)
             dismiss()
         } label: {
             VStack(spacing: 0) {
-                Text(item.preview.isEmpty ? "plain shell" : item.preview)
+                Text(preview.isEmpty ? item.record.previewPlaceholder : preview)
                     .font(PocketshellTheme.mono(7.5))
                     .foregroundStyle(Color(hexRGB: "D7DBDF"))
                     .lineLimit(3)
@@ -1919,7 +1917,7 @@ struct TmuxJumpSheet: View {
                             .foregroundStyle(PocketshellTheme.ink)
                             .lineLimit(1)
                     }
-                    Text(tabAttachment(item))
+                    Text(item.record.attachmentLabel)
                         .font(PocketshellTheme.mono(8))
                         .foregroundStyle(PocketshellTheme.muted)
                         .lineLimit(1)
@@ -1938,12 +1936,9 @@ struct TmuxJumpSheet: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(item.label), \(item.record.attachmentDescription)")
+        .accessibilityValue(preview.isEmpty ? TabRecord.noPreview : preview)
         .accessibilityIdentifier("switcher-tab-\(item.label)")
-    }
-
-    private func tabAttachment(_ item: TabJumpItem) -> String {
-        guard let session = item.session else { return "plain shell · no tmux" }
-        return "⌗ \(session) › \(item.windowIndex.map(String.init) ?? "current")"
     }
 
     private func windowRow(_ item: WindowDashboardItem, session: String) -> some View {
@@ -1991,9 +1986,9 @@ struct TmuxJumpSheet: View {
 
     private func attachedTab(session: String, windowIndex: Int, windowID: String?) -> TabJumpItem? {
         tabItems.first {
-            guard $0.session == session else { return false }
-            if let windowID, let tabWindowID = $0.windowID { return tabWindowID == windowID }
-            return $0.windowIndex == windowIndex
+            guard $0.record.tmuxSession == session else { return false }
+            if let windowID, let tabWindowID = $0.record.windowID { return tabWindowID == windowID }
+            return $0.record.windowIndex == windowIndex
         }
     }
 

@@ -80,3 +80,19 @@ import Testing
     #expect(merged[0].name == "homeops-3")
     #expect(merged[0].windowName == "claude-homeops-3")
 }
+
+@Test(arguments: [
+    (TabRecord(number: 1), "plain shell", "plain shell · no tmux"),
+    (TabRecord(tmuxSession: "work", windowIndex: 7), "tmux session work, window 7", "⌗ work › 7"),
+    (TabRecord(tmuxSession: "work"), "tmux session work, current window", "⌗ work › current"),
+    (TabRecord(herdrSession: "default"), "Herdr session default", "Herdr › default"),
+    (
+        TabRecord(herdrSession: "default", herdrMachine: HerdrMachine(id: "m1", label: "studio", target: "studio")),
+        "Herdr machine studio", "Herdr › studio"
+    ),
+])
+func cardTextFollowsTheTabType(record: TabRecord, description: String, label: String) {
+    #expect(record.previewPlaceholder == "No preview yet\n\(description)")
+    #expect(record.attachmentDescription == description)
+    #expect(record.attachmentLabel == label)
+}

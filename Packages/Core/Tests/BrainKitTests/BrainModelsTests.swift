@@ -85,8 +85,10 @@ func modelListReportsARejectedKey(status: Int) async {
     let client = StubProtocol.client("denied\(status).example.test") { _ in
         .success((status, #"{"error":{"message":"bad key"}}"#))
     }
-    await #expect(throws: BrainError.unauthorized) { try await client.models() }
-    #expect(BrainError.unauthorized.note == "The endpoint rejected the API key")
+    await #expect(throws: BrainError.http(status, "bad key")) { try await client.models() }
+    #expect(BrainError.http(401, "bad key").note == "API key missing or rejected (HTTP 401). Check the key.")
+    #expect(BrainError.http(403, "").note == "API key missing or rejected (HTTP 403). Check the key.")
+    #expect(BrainError.http(403, "no access").note == "HTTP 403: no access")
 }
 
 @Test func modelListReportsNetworkAndServerErrors() async {
@@ -99,16 +101,70 @@ func modelListReportsARejectedKey(status: Int) async {
             Issue.record("unexpected error \(error)")
             return
         }
-        #expect((error as? BrainError)?.note.hasPrefix("No connection: ") == true)
+        #expect((error as? BrainError)?.note == "No connection: this device is offline")
     }
     let slow = StubProtocol.client("slow.example.test") { _ in .failure(URLError(.timedOut)) }
     await #expect(throws: BrainError.timeout) { try await slow.models() }
-    let missing = StubProtocol.client("missing.example.test") { _ in .success((404, "Not Found\n")) }
-    await #expect(throws: BrainError.http(404, "Not Found")) { try await missing.models() }
-    #expect(BrainError.http(404, "Not Found").note == "HTTP 404: Not Found")
-    #expect(BrainError.http(502, "").note == "HTTP 502")
-    let page = StubProtocol.client("page.example.test") { _ in .success((200, "<html>")) }
-    await #expect(throws: BrainError.malformed) { try await page.models() }
+}
+
+private let errorPage = """
+    <!doctype html><html lang=en><head><meta charset=utf-8><title>Example Domain</title><style>body{color:#111}
+    """
+
+@Test(arguments: [
+    (404, errorPage, "Model list not found (HTTP 404). Check the endpoint address."),
+    (200, errorPage, "Unexpected answer (HTTP 200). Check the endpoint address."),
+    (404, "", "Model list not found (HTTP 404). Check the endpoint address."),
+    (404, "Not Found\n", "Model list not found (HTTP 404). Check the endpoint address."),
+    (400, "{\"error\":{\"message\":\"bad\\u0007\\n  request\"}}", "HTTP 400: bad request"),
+    (400, #"{"error":{"message":"needs 1 < 2"}}"#, "HTTP 400: needs 1 < 2"),
+    (418, errorPage, "Request failed (HTTP 418). Check the endpoint address."),
+    (429, "", "Rate limit reached (HTTP 429). Try again later."),
+    (429, #"{"error":{"message":"quota used up"}}"#, "HTTP 429: quota used up"),
+    (502, #"{"error":{"message":"<html>Bad Gateway</html>"}}"#, "Server error (HTTP 502). Try again later."),
+    (503, String(repeating: "x", count: 100_000), "Server error (HTTP 503). Try again later."),
+    (401, #"{"error":{"message":"bad key sk-test"}}"#, "API key missing or rejected (HTTP 401). Check the key."),
+    (403, #"{"error":{"message":"sk-test has no access"}}"#, "HTTP 403: … has no access"),
+])
+func modelListErrorsAreShortAndReadable(status: Int, body: String, note: String) async {
+    let client = StubProtocol.client("readable\(UUID().uuidString).example.test".lowercased()) { _ in
+        .success((status, body))
+    }
+    do {
+        _ = try await client.models()
+        Issue.record("a failed request returned a model list")
+    } catch {
+        #expect((error as? BrainError)?.note == note)
+    }
+}
+
+@Test func longServerMessagesAreClipped() {
+    let long = String(repeating: "word ", count: 20_000)
+    for error in [BrainError.http(400, long), .api(long), .unreachable(long)] {
+        #expect(error.note.count == 80)
+        #expect(error.note.hasSuffix("…"))
+    }
+}
+
+@Test(arguments: [
+    URLError.Code.cannotFindHost, .cannotConnectToHost, .notConnectedToInternet, .serverCertificateUntrusted,
+    .appTransportSecurityRequiresSecureConnection,
+])
+func connectionErrorsFitTwoLines(code: URLError.Code) throws {
+    let note = try #require(OpenAIChatClient.map(URLError(code)) as? BrainError).note
+    #expect(note.hasPrefix("No connection: "))
+    #expect(!note.hasSuffix("…"))
+}
+
+@Test func checkMapsErrorsLikeTheModelList() async {
+    let missing = StubProtocol.client("checkmissing.example.test") { _ in .success((404, errorPage)) }
+    #expect(await missing.check() == .failed("Chat address not found (HTTP 404). Check the endpoint address."))
+    let page = StubProtocol.client("checkpage.example.test") { _ in .success((200, errorPage)) }
+    #expect(await page.check() == .failed("Unexpected answer (HTTP 200). Check the endpoint address."))
+    let echo = StubProtocol.client("checkecho.example.test") { _ in
+        .success((200, "data: {\"error\":{\"message\":\"key sk-test is blocked\"}}\n\n"))
+    }
+    #expect(await echo.check() == .failed("key … is blocked"))
 }
 
 @Test func checkSendsTheVoiceRequestAndReportsTheResponseTime() async throws {
@@ -150,7 +206,7 @@ func modelListReportsARejectedKey(status: Int) async {
     let silent = StubProtocol.client("silent.example.test") { _ in
         .success((200, #"{"choices":[{"message":{"content":"OK"}}]}"#))
     }
-    #expect(await silent.check() == .failed(BrainError.malformed.note))
+    #expect(await silent.check() == .failed("Unexpected answer (HTTP 200). Check the endpoint address."))
     let broken = StubProtocol.client("broken.example.test") { _ in
         .success((200, "data: {\"error\":{\"message\":\"model overloaded\"}}\n\n"))
     }

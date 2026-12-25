@@ -291,7 +291,20 @@ public struct OpenAIChatClient: BrainModel {
         case .cancelled: return CancellationError()
         case .timedOut: return BrainError.timeout
         case .userAuthenticationRequired: return BrainError.unauthorized
-        default: return BrainError.unreachable(urlError.localizedDescription)
+        default: return BrainError.unreachable(reason(urlError))
+        }
+    }
+
+    private static func reason(_ error: URLError) -> String {
+        switch error.code {
+        case .notConnectedToInternet: "this device is offline"
+        case .cannotFindHost, .dnsLookupFailed: "server not found. Check the endpoint address."
+        case .cannotConnectToHost: "the server refused it. Check the endpoint address."
+        case .appTransportSecurityRequiresSecureConnection: "the endpoint address must start with https"
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+            .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
+            "the server certificate is not trusted"
+        default: error.localizedDescription
         }
     }
 }

@@ -53,60 +53,93 @@ public enum ModelCheck: Equatable, Sendable {
 }
 
 extension BrainError {
-    public var note: String {
+    public var note: String { note(resource: "Model list") }
+
+    func note(resource: String) -> String {
         switch self {
-        case .notConfigured: "Add the endpoint to load its models"
-        case .unauthorized: "The endpoint rejected the API key"
-        case .modelRefused(let detail): detail.isEmpty ? spoken : detail
-        case .unreachable(let reason): "No connection: \(reason)"
-        case .timeout: "The endpoint did not answer in time"
-        case .http(let code, let message): message.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(message)"
-        case .api(let message): message
-        case .malformed: "The endpoint sent an answer that is not readable"
+        case .notConfigured: return "Add the endpoint to load its models"
+        case .unauthorized: return "The endpoint rejected the API key"
+        case .modelRefused(let detail): return Self.readable(detail) ?? spoken
+        case .unreachable(let reason): return Self.clipped("No connection: \(reason)")
+        case .timeout: return "The endpoint did not answer in time"
+        case .http(401, _): return "API key missing or rejected (HTTP 401). Check the key."
+        case .http(let code, let message):
+            if let message = Self.readable(message) { return Self.clipped("HTTP \(code): \(message)") }
+            switch code {
+            case 200..<300: return "Unexpected answer (HTTP \(code)). Check the endpoint address."
+            case 403: return "API key missing or rejected (HTTP 403). Check the key."
+            case 404: return "\(resource) not found (HTTP 404). Check the endpoint address."
+            case 429: return "Rate limit reached (HTTP 429). Try again later."
+            case 500...: return "Server error (HTTP \(code)). Try again later."
+            default: return "Request failed (HTTP \(code)). Check the endpoint address."
+            }
+        case .api(let message): return Self.readable(message) ?? "The endpoint reported an error"
+        case .malformed: return "The endpoint sent an answer that is not readable"
         }
+    }
+
+    private static func readable(_ message: String) -> String? {
+        let text = message.components(separatedBy: .whitespacesAndNewlines.union(.controlCharacters))
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        guard !text.isEmpty, text.range(of: "<[/!?A-Za-z]", options: .regularExpression) == nil else { return nil }
+        return clipped(text)
+    }
+
+    private static func clipped(_ text: String) -> String {
+        text.count > 80 ? text.prefix(79) + "…" : text
     }
 }
 
 extension OpenAIChatClient {
     public func models() async throws -> [String] {
-        try BrainModelList.parse(try await send(warmUpRequest, keyErrors: true))
+        try await send(warmUpRequest, read: BrainModelList.parse)
     }
 
     public func check() async -> ModelCheck {
         let start = ContinuousClock.now
         do {
             let request = try request([.user("Reply with the word OK.")], tools: AgentToolbox.definitions)
-            var parser = SSEParser()
-            var assembler = ChatStreamAssembler()
-            var replied = false
-            for data in parser.feed(try await send(request, keyErrors: false)) + parser.finish() {
-                for event in try assembler.consume(data) {
-                    if case .finished = event { continue }
-                    replied = true
+            try await send(request) { body in
+                var parser = SSEParser()
+                var assembler = ChatStreamAssembler()
+                var replied = false
+                for data in parser.feed(body) + parser.finish() {
+                    for event in try assembler.consume(data) {
+                        if case .finished = event { continue }
+                        replied = true
+                    }
                 }
+                guard replied else { throw BrainError.malformed }
             }
-            guard replied else { throw BrainError.malformed }
             return .works((ContinuousClock.now - start) / .seconds(1))
         } catch {
-            return .failed((Self.map(error) as? BrainError)?.note ?? "Cancelled")
+            return .failed((Self.map(error) as? BrainError)?.note(resource: "Chat address") ?? "Cancelled")
         }
     }
 
     static func serverMessage(_ body: Data) -> String {
         let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-        let message =
-            (object?["error"] as? [String: Any])?["message"] as? String ?? object?["error"] as? String
-            ?? object?["message"] as? String ?? String(decoding: body.prefix(200), as: UTF8.self)
-        return message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (object?["error"] as? [String: Any])?["message"] as? String ?? object?["error"] as? String
+            ?? object?["message"] as? String ?? ""
     }
 
-    private func send(_ request: URLRequest, keyErrors: Bool) async throws -> Data {
+    private func withoutKey(_ message: String) -> String {
+        message.replacingOccurrences(of: apiKey, with: "…")
+    }
+
+    private func send<Answer>(_ request: URLRequest, read: (Data) throws -> Answer) async throws -> Answer {
         do {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 200
-            if (200..<300).contains(status) { return data }
-            throw keyErrors && (status == 401 || status == 403)
-                ? BrainError.unauthorized : BrainError.http(status, Self.serverMessage(data))
+            let failure = BrainError.http(status, withoutKey(Self.serverMessage(data)))
+            guard (200..<300).contains(status) else { throw failure }
+            do {
+                return try read(data)
+            } catch BrainError.malformed {
+                throw failure
+            }
+        } catch BrainError.api(let message) {
+            throw BrainError.api(withoutKey(message))
         } catch {
             throw Self.map(error)
         }

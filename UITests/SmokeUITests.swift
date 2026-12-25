@@ -99,22 +99,43 @@ final class SmokeUITests: XCTestCase {
         app.buttons["plus"].firstMatch.tap()
         app.buttons["Snippets"].tap()
         app.buttons["plus"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["New Snippet"].waitForExistence(timeout: 5))
         let snippetName = app.textFields["Name"]
         XCTAssertTrue(snippetName.waitForExistence(timeout: 5))
         snippetName.tap()
         snippetName.typeText("smoke")
         app.textFields["Command"].tap()
         app.textFields["Command"].typeText("echo pocketshell-ok")
+        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Save"].isHittable)
+        assertFieldNames(["Name", "Command"])
         let runModePicker = app.buttons.matching(
             NSPredicate(format: "label BEGINSWITH 'Run mode'")
         ).firstMatch
         runModePicker.tap()
         app.buttons["Exec, show output"].firstMatch.tap()
         app.buttons["Save"].tap()
+        let snippetRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'smoke'")).firstMatch
+        XCTAssertTrue(snippetRow.waitForExistence(timeout: 5))
+        snippetRow.tap()
+        let editSnippet = app.navigationBars["Edit Snippet"]
+        XCTAssertTrue(editSnippet.waitForExistence(timeout: 5))
+        assertFieldNames(["Name", "Command"])
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(editSnippet.waitForNonExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
 
         let hostRow = app.staticTexts["localbox"].firstMatch
         XCTAssertTrue(hostRow.waitForExistence(timeout: 5))
+        hostRow.press(forDuration: 1.5)
+        let editButton = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(editButton.waitForExistence(timeout: 5))
+        editButton.tap()
+        let editHost = app.navigationBars["Edit SSH Host"]
+        XCTAssertTrue(editHost.waitForExistence(timeout: 5))
+        assertFieldNames(hostFieldNames)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(editHost.waitForNonExistence(timeout: 5))
         hostRow.press(forDuration: 1.5)
         let runButton = app.buttons["smoke"].firstMatch
         XCTAssertTrue(runButton.waitForExistence(timeout: 5))
@@ -124,6 +145,49 @@ final class SmokeUITests: XCTestCase {
             NSPredicate(format: "label CONTAINS 'pocketshell-ok'")
         ).firstMatch
         XCTAssertTrue(output.waitForExistence(timeout: 45))
+    }
+
+    func testHostFormsKeepFieldNamesWhenFilled() {
+        app.buttons["plus"].firstMatch.tap()
+        app.buttons["SSH Host"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["New SSH Host"].waitForExistence(timeout: 5))
+        assertFieldNames(hostFieldNames)
+        let hostname = "build-agent-17.compute.eu-central-1.internal.example.com"
+        // Bottom to top, so the next field is never scrolled out of the lazy form.
+        for (field, value) in [
+            ("Group", "lab"), ("Username", "deploy"), ("Port", "22"), ("Alternate hostnames", "192.0.2.10, 192.0.2.11"),
+            ("Hostname", hostname), ("Name", "builder"),
+        ] {
+            app.textFields[field].tap()
+            app.textFields[field].typeText(value)
+        }
+        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Save"].isHittable)
+        XCTAssertTrue(app.buttons["Save"].isEnabled)
+        app.textFields["Name"].typeText("\n")
+        XCTAssertTrue(app.keyboards.element.waitForNonExistence(timeout: 5))
+        assertFieldNames(hostFieldNames)
+        XCTAssertEqual(app.textFields["Hostname"].value as? String, hostname)
+        app.buttons["Cancel"].tap()
+
+        app.buttons["plus"].firstMatch.tap()
+        app.buttons["VNC Desktop"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["New VNC Desktop"].waitForExistence(timeout: 5))
+        assertFieldNames(["Name", "Hostname", "Port", "Group", "Username"])
+        XCTAssertTrue(app.staticTexts["Password"].exists)
+        app.buttons["Cancel"].tap()
+    }
+
+    private let hostFieldNames = ["Name", "Hostname", "Alternate hostnames", "Port", "Username", "Group"]
+
+    private func assertFieldNames(_ names: [String]) {
+        for name in names {
+            let label = app.staticTexts[name].firstMatch
+            let field = app.textFields[name].firstMatch
+            XCTAssertTrue(label.waitForExistence(timeout: 5), "\(name) has no visible label")
+            XCTAssertTrue(field.exists, "\(name) has no field")
+            XCTAssertFalse(label.frame.intersects(field.frame), "\(name) overlaps its value")
+        }
     }
 
     func testGroupDropdownOffersExistingGroup() {
@@ -2889,8 +2953,8 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
         nameField.tap()
         nameField.typeText(name)
-        app.textFields["Hostname or IP"].tap()
-        app.textFields["Hostname or IP"].typeText("127.0.0.1")
+        app.textFields["Hostname"].tap()
+        app.textFields["Hostname"].typeText("127.0.0.1")
         let portField = app.textFields["Port"]
         portField.tap()
         portField.press(forDuration: 1.0)
@@ -2900,8 +2964,8 @@ final class SmokeUITests: XCTestCase {
         portField.typeText(port)
         app.textFields["Username"].tap()
         app.textFields["Username"].typeText(user)
-        app.textFields["Group (optional)"].tap()
-        app.textFields["Group (optional)"].typeText("lab")
+        app.textFields["Group"].tap()
+        app.textFields["Group"].typeText("lab")
         app.buttons["Save"].tap()
     }
 

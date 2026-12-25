@@ -13,30 +13,83 @@ public enum TerminalURL {
     static func find(screen: VTScreen, wrapped: [Bool], row: Int, column: Int) -> URL? {
         let cell = screen.cell(col: column, row: row)
         guard !cell.isBlank || cell.flags.contains(.underline) else { return nil }
+        if cell.flags.contains(.underline),
+            let address = printedLink(screen: screen, wrapped: wrapped, row: row, column: column)
+        {
+            return address
+        }
         let offset = (0..<column).count { !screen.cell(col: $0, row: row).flags.contains(.spacer) }
         let lines = (0..<screen.rows).lazy.map(screen.line)
-        if let raw = find(lines: lines, wrapped: wrapped, row: row, column: offset) {
-            return webURL(raw)
+        guard let raw = find(lines: lines, wrapped: wrapped, row: row, column: offset) else { return nil }
+
+        // A multiplexer can erase the wrap flag. Never launch just the prefix of a bare URL.
+        let next = logicalRows(row, in: 0..<screen.rows, wrapped: wrapped).upperBound
+        if next < screen.rows {
+            let pane = SplitPanes.columns(screen, containing: column) ?? 0...(screen.cols - 1)
+            let start = screen.cell(col: pane.lowerBound, row: next)
+            if !start.isBlank {
+                let base = (next - 1) * screen.cols
+                let end = screen.cells[(base + pane.lowerBound)...(base + pane.upperBound)]
+                let text = end.filter { !$0.flags.contains(.spacer) }.map(\.text).joined()
+                if text.hasSuffix(raw) || text.hasSuffix(raw + " ") { return nil }
+            }
+        }
+        return webURL(raw)
+    }
+
+    private static func printedLink(screen: VTScreen, wrapped: [Bool], row: Int, column: Int) -> URL? {
+        let pane = SplitPanes.columns(screen, containing: column) ?? 0...(screen.cols - 1)
+        func cells(_ row: Int) -> ArraySlice<VTCell> {
+            let base = row * screen.cols
+            return screen.cells[(base + pane.lowerBound)...(base + pane.upperBound)]
         }
 
-        // Herdr can drop OSC 8 but retain an underlined title and its parenthesized address.
-        guard cell.flags.contains(.underline) else { return nil }
-        func cells(_ row: Int) -> ArraySlice<VTCell> {
-            let rows = logicalRows(row, in: 0..<screen.rows, wrapped: wrapped)
-            return screen.cells[(rows.lowerBound * screen.cols)..<(rows.upperBound * screen.cols)]
+        // Herdr repaints the continuation at the pane edge and can leave one padding cell.
+        // Only reconstruct an unmarked wrap inside a fully delimited, underlined address.
+        func padding(after row: Int) -> Int? {
+            guard row + 1 < screen.rows else { return nil }
+            if wrapped.indices.contains(row + 1), wrapped[row + 1] { return 0 }
+            let current = cells(row)
+            let padding = current.last?.isBlank == true && current.last?.flags.contains(.underline) != true ? 1 : 0
+            guard let last = current.dropLast(padding).last, let first = cells(row + 1).first,
+                !last.isBlank, !first.isBlank, last.flags.contains(.underline),
+                first.flags.contains(.underline), last.fg == first.fg
+            else { return nil }
+            return padding
         }
-        let line = cells(row)
-        let tap = row * screen.cols + column
-        var tail = line[tap...].drop(while: { $0.flags.contains(.underline) }).drop(while: \.isBlank)
-        if tail.isEmpty {
-            let nextRow = line.endIndex / screen.cols
-            guard nextRow < screen.rows else { return nil }
-            var start = tap
-            while start > line.startIndex, line[start - 1].flags.contains(.underline) { start -= 1 }
-            tail = cells(nextRow).dropFirst(start % screen.cols)
+
+        func line(from first: Int) -> (cells: [VTCell], tap: Int, next: Int) {
+            var result: [VTCell] = []
+            var tap = column - pane.lowerBound
+            var current = first
+            while let skip = padding(after: current) {
+                result += cells(current).dropLast(skip)
+                if current < row { tap = result.count + column - pane.lowerBound }
+                current += 1
+            }
+            result += cells(current)
+            return (result, tap, current + 1)
+        }
+
+        var first = row
+        while first > 0, padding(after: first - 1) != nil { first -= 1 }
+        let (text, tap, nextRow) = line(from: first)
+        var start = tap
+        while start > 0, text[start - 1].flags.contains(.underline) { start -= 1 }
+        var tail: ArraySlice<VTCell>
+        if start > 0, text[start - 1].text == "(" {
+            tail = text[(start - 1)...]
+        } else {
+            tail = text[tap...].drop(while: { $0.flags.contains(.underline) }).drop(while: \.isBlank)
+            if tail.isEmpty, nextRow < screen.rows {
+                tail = line(from: nextRow).cells.dropFirst(start % pane.count)
+            }
         }
         guard tail.first?.text == "(" else { return nil }
-        let address = tail.dropFirst().prefix { $0.flags.contains(.underline) && !$0.flags.contains(.invisible) }
+        let address = tail.dropFirst().prefix {
+            $0.flags.contains(.underline) && !$0.flags.contains(.invisible)
+                && (!$0.isBlank || $0.flags.contains(.spacer))
+        }
         guard address.endIndex < tail.endIndex, tail[address.endIndex].text == ")" else { return nil }
         return webURL(address.filter { !$0.flags.contains(.spacer) }.map(\.text).joined())
     }
@@ -75,6 +128,7 @@ public enum TerminalURL {
                 return depth >= 0
             }
             while let last = token.last, ".,;:!?]}'".contains(last) { token.removeLast() }
+            if line[..<token.startIndex].last == "(", line[token.endIndex...].allSatisfy(\.isWhitespace) { return nil }
             guard tap < token.endIndex, webURL(String(token)) != nil else { return nil }
             return String(token)
         }

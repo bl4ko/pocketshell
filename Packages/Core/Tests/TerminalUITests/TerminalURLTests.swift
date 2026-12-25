@@ -87,4 +87,33 @@ struct TerminalURLTests {
         #expect(
             TerminalURL.find(screen: terminal.screen, wrapped: wrapped, row: 0, column: 3)?.absoluteString == address)
     }
+
+    @Test(arguments: [31, 32])
+    func aMultiplexerCanRepaintOneAddressAsSeparateRows(columns: Int) {
+        let terminal = VTTerminal(cols: columns, rows: 8)
+        let first = "https://example.org/page"
+        let last = "/report?q=abc#result"
+        let rail = (1...8).map { "\u{1b}[\($0);4H│" }.joined()
+        terminal.feed(
+            rail + "\u{1b}[2;7H\u{1b}[4mReport\u{1b}[0m"
+                + "\u{1b}[3;7H(\u{1b}[4;34m\(first)\u{1b}[4;5H\(last)\u{1b}[0m)"
+                + "\u{1b}[6;7H(\u{1b}[4m\(first)\u{1b}[0m")
+        terminal.updateScreen()
+        for row in 1...3 {
+            #expect(
+                TerminalURL.find(screen: terminal.screen, wrapped: [], row: row, column: 10)?.absoluteString == first
+                    + last)
+        }
+        #expect(TerminalURL.find(screen: terminal.screen, wrapped: [], row: 5, column: 10) == nil)
+    }
+
+    @Test func doesNotLaunchTheFirstFragmentOfAnAmbiguousAddress() {
+        let terminal = VTTerminal(cols: 24, rows: 4)
+        terminal.feed("https://example.org/page\u{1b}[2;1H/more\u{1b}[3;1Hhttps://example.org/a\u{1b}[4;1Hnext")
+        terminal.updateScreen()
+        #expect(TerminalURL.find(screen: terminal.screen, wrapped: [], row: 0, column: 4) == nil)
+        #expect(
+            TerminalURL.find(screen: terminal.screen, wrapped: [], row: 2, column: 4)?.absoluteString
+                == "https://example.org/a")
+    }
 }

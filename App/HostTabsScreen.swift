@@ -117,6 +117,7 @@ struct HostTabsScreen: View {
                     )
                     .opacity(tab.id == selectedTab ? 1 : 0)
                     .allowsHitTesting(tab.id == selectedTab)
+                    .accessibilityHidden(tab.id != selectedTab)
                 }
             }
         }

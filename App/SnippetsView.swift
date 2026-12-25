@@ -76,11 +76,15 @@ struct SnippetFormView: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Name", text: $name)
-                TextField("Command", text: $command, axis: .vertical)
-                    .font(.body.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                FormRow("Name") {
+                    TextField("Required", text: $name)
+                }
+                FormRow("Command", stacked: true) {
+                    TextField("Required", text: $command, axis: .vertical)
+                        .font(.body.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
                 Picker("Run mode", selection: $runMode) {
                     Text("Type into terminal").tag(Snippet.RunMode.typeIntoTerminal)
                     Text("Exec, show output").tag(Snippet.RunMode.execAndShowOutput)
@@ -92,7 +96,8 @@ struct SnippetFormView: View {
                     }
                 }
             }
-            .navigationTitle(snippet == nil ? "Add Snippet" : "Edit Snippet")
+            .navigationTitle(snippet == nil ? "New Snippet" : "Edit Snippet")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

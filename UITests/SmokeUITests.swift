@@ -1328,6 +1328,12 @@ final class SmokeUITests: XCTestCase {
             NSPredicate(format: "label BEGINSWITH 'ecdsa-sha2-nistp256'")
         ).firstMatch
         XCTAssertTrue(keyLine.exists)
+        XCTAssertTrue(app.buttons["Copy"].exists)
+        let copyCommand = app.buttons["Copy Command"]
+        XCTAssertTrue(copyCommand.exists)
+        copyCommand.tap()
+        XCTAssertTrue(app.buttons["Command Copied"].waitForExistence(timeout: 5))
+        XCTAssertEqual(readPasteboardAllowingPaste(), installSection.label)
     }
 
     func testKeyboardToggleWithLongScrollback() throws {

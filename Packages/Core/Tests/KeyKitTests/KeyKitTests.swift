@@ -55,4 +55,38 @@ private let fixedKey = try! P256.Signing.PrivateKey(rawRepresentation: Data(repe
         #expect(output.contains("ECDSA"))
         #expect(output.contains("pocketshell@test"))
     }
+
+    @Test(arguments: [nil, "", "ssh-ed25519 AAAA old\n", "ssh-rsa BBBB older\nssh-ed25519 AAAA old"])
+    func installCommandAppendsKeyOnItsOwnLine(existing: String?) throws {
+        let line = OpenSSHPublicKey.line(for: fixedKey.publicKey, comment: "pocketshell@test")
+        let command = OpenSSHPublicKey.installCommand(for: line)
+        #expect(!command.contains("\n"))
+
+        let files = FileManager.default
+        let home = files.temporaryDirectory.appendingPathComponent("pocketshell-\(UUID().uuidString)")
+        let folder = home.appendingPathComponent(".ssh")
+        let file = folder.appendingPathComponent("authorized_keys")
+        try files.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: home) }
+        if let existing {
+            try files.createDirectory(
+                at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
+            try Data(existing.utf8).write(to: file)
+            try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+        try process.run()
+        while process.isRunning { usleep(10_000) }
+
+        #expect(process.terminationStatus == 0)
+        let old = (existing ?? "").split(separator: "\n").map { $0 + "\n" }.joined()
+        #expect(try String(contentsOf: file, encoding: .utf8) == old + line + "\n")
+        let mode = { try files.attributesOfItem(atPath: $0)[.posixPermissions] as? Int }
+        #expect(try mode(file.path) == 0o600)
+        #expect(try mode(folder.path) == (existing == nil ? 0o700 : 0o755))
+    }
 #endif

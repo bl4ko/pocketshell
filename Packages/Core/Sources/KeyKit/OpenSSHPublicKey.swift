@@ -17,6 +17,13 @@ public enum OpenSSHPublicKey {
         return "ssh-ed25519 \(blob.base64EncodedString()) \(comment)"
     }
 
+    public static func installCommand(for line: String) -> String {
+        let file = "authorized_keys"
+        return "(umask 077; mkdir -p ~/.ssh && cd ~/.ssh && "
+            + "{ [ -z \"$(tail -c 1 \(file) 2>/dev/null)\" ] || echo >> \(file); } && "
+            + "echo '\(line)' >> \(file) && chmod 600 \(file))"
+    }
+
     private static func appendString(_ value: Data, to blob: inout Data) {
         var length = UInt32(value.count).bigEndian
         blob.append(Data(bytes: &length, count: 4))

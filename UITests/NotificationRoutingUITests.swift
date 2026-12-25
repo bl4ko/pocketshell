@@ -96,6 +96,90 @@ final class NotificationRoutingUITests: XCTestCase {
         return condition()
     }
 
+    func testSwitcherHeadersShareTheTrailingMargin() {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let app = launchHost(resetTabs: true)
+        openSwitcher(app)
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'switcher-tab-'"))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(cards.count, 1)
+        assertHeadersAligned(app)
+
+        app.buttons["toggle-tabs"].tap()
+        XCTAssertTrue(cards.firstMatch.waitForNonExistence(timeout: 5))
+        assertHeadersAligned(app)
+        app.buttons["toggle-tabs"].tap()
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 5))
+
+        app.buttons["switcher-new-tab"].tap()
+        let plainShell = app.buttons["session-plain-shell"]
+        XCTAssertTrue(plainShell.waitForExistence(timeout: 5))
+        plainShell.tap()
+        XCTAssertTrue(plainShell.waitForNonExistence(timeout: 5))
+        app.buttons["tmux-sessions"].tap()
+        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 5))
+        assertHeadersAligned(app)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        let landscape = NSPredicate { _, _ in window.frame.width > window.frame.height }
+        wait(for: [expectation(for: landscape, evaluatedWith: nil)], timeout: 10)
+        assertHeadersAligned(app)
+        XCUIDevice.shared.orientation = .portrait
+        let portrait = NSPredicate { _, _ in window.frame.width < window.frame.height }
+        wait(for: [expectation(for: portrait, evaluatedWith: nil)], timeout: 10)
+
+        let search = app.searchFields["Search tabs, sessions, windows"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("shell")
+        assertHeadersAligned(app)
+    }
+
+    func testSwitcherHeadersStayVisibleAtTheLargestText() {
+        let app = launchHost(
+            resetTabs: true,
+            arguments: [
+                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+                "-pocketshell.uiScale", "1.6",
+            ])
+        openSwitcher(app)
+        assertHeadersAligned(app)
+    }
+
+    private func openSwitcher(_ app: XCUIApplication) {
+        let host = app.staticTexts["notification-host"].firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        host.tap()
+        let shells = app.buttons["Shells & tmux"].firstMatch
+        XCTAssertTrue(shells.waitForExistence(timeout: 5))
+        shells.tap()
+        let switcher = app.buttons["tmux-sessions"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10))
+        switcher.tap()
+    }
+
+    private func assertHeadersAligned(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let addTab = app.buttons["switcher-new-tab"]
+        let addSession = app.buttons["tmux-new-session"]
+        XCTAssertTrue(addTab.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(addSession.waitForExistence(timeout: 5), file: file, line: line)
+        let window = app.windows.firstMatch.frame
+        let tab = addTab.frame
+        let session = addSession.frame
+        let toggle = app.buttons["toggle-tabs"].frame
+        XCTAssertTrue(window.contains(tab), "\(tab) in \(window)", file: file, line: line)
+        XCTAssertTrue(window.contains(session), "\(session) in \(window)", file: file, line: line)
+        XCTAssertTrue(window.contains(toggle), "\(toggle) in \(window)", file: file, line: line)
+        XCTAssertEqual(tab.maxX, session.maxX, accuracy: 1, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(window.maxX - tab.maxX, 15, file: file, line: line)
+        XCTAssertLessThanOrEqual(toggle.maxX, tab.minX, file: file, line: line)
+        for frame in [tab, toggle] {
+            XCTAssertGreaterThanOrEqual(frame.width, 43.5, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.height, 43.5, file: file, line: line)
+        }
+    }
+
     private func launchNotification(
         backend: String?, session: String, workspaceID: String? = nil, windowIndex: Int? = nil
     ) -> XCUIApplication {
@@ -106,7 +190,9 @@ final class NotificationRoutingUITests: XCTestCase {
         return launchHost(notification: target)
     }
 
-    private func launchHost(notification: [String: Any]? = nil) -> XCUIApplication {
+    private func launchHost(
+        notification: [String: Any]? = nil, resetTabs: Bool = false, arguments: [String] = []
+    ) -> XCUIApplication {
         continueAfterFailure = false
         let hostID = "00000000-0000-0000-0000-000000000007"
         let toolbarKeysJSON =
@@ -123,7 +209,9 @@ final class NotificationRoutingUITests: XCTestCase {
         let config =
             #"{"version":1,"hosts":[{"id":"\#(hostID)","name":"notification-host","hostname":"127.0.0.1","port":1,"username":"test","keyTag":"pocketshell-device-key"}],"vncHosts":[],"snippets":[],"toolbarKeys":\#(toolbarKeysJSON),"knownHosts":{}}"#
         let app = XCUIApplication()
+        app.launchArguments = arguments
         app.launchEnvironment["PS_UI_TEST"] = "1"
+        if resetTabs { app.launchEnvironment["PS_UI_TEST_RESET_TABS"] = "1" }
         app.launchEnvironment["PS_UI_TEST_LOCAL_CONFIG"] = Data(config.utf8).base64EncodedString()
         app.launchEnvironment["PS_UI_TEST_CLOUD_CONFIG"] = Data(config.utf8).base64EncodedString()
         if var target = notification {

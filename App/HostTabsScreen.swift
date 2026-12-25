@@ -1552,6 +1552,12 @@ struct TmuxJumpSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 tabsPanel
+                sectionHeader(
+                    "Tmux · on \(hostLabel)", action: "+ Session", identifier: "tmux-new-session",
+                    enabled: phase.canListSessions
+                ) {
+                    creatingSession = true
+                }
                 List {
                     Section {
                         SessionConnectionNotice(phase: phase)
@@ -1655,10 +1661,6 @@ struct TmuxJumpSheet: View {
                                 store.sessionOrder[orderKey] = sessions.map(\.name)
                             }
                         }
-                    } header: {
-                        actionHeader("Tmux · on \(hostLabel)", action: "+ Session") {
-                            creatingSession = true
-                        }
                     }
                 }
                 .listStyle(.plain)
@@ -1751,8 +1753,11 @@ struct TmuxJumpSheet: View {
     }
 
     private var tabsPanel: some View {
-        VStack(spacing: 4) {
-            sectionHeader("Tabs", expanded: $tabsExpanded, action: "+ Tab") {
+        VStack(spacing: 0) {
+            sectionHeader(
+                "Tabs", expanded: $tabsExpanded, action: "+ Tab", identifier: "switcher-new-tab",
+                enabled: controller != nil
+            ) {
                 onAddTab?()
             }
             if tabsExpanded {
@@ -1801,11 +1806,10 @@ struct TmuxJumpSheet: View {
                     }
                     .padding(.vertical, 3)
                 }
+                .padding(.leading, 16)
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, tabsExpanded ? 0 : 16)
-        .padding(.vertical, 8)
+        .padding(.bottom, 8)
     }
 
     private var hostLabel: String {
@@ -1848,49 +1852,42 @@ struct TmuxJumpSheet: View {
         }
     }
 
-    private func sectionHeader(_ title: String, expanded: Binding<Bool>, action: String, perform: @escaping () -> Void)
-        -> some View
-    {
+    private func sectionHeader(
+        _ title: String, expanded: Binding<Bool>? = nil, action: String, identifier: String, enabled: Bool,
+        perform: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: 8) {
             Text(title.uppercased())
                 .font(PocketshellTheme.mono(9, weight: .bold))
                 .tracking(1.4)
                 .foregroundStyle(PocketshellTheme.muted)
             Rectangle().fill(PocketshellTheme.divider).frame(height: 1)
-            Button {
-                expanded.wrappedValue.toggle()
-            } label: {
-                Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(PocketshellTheme.muted)
+                .layoutPriority(-1)
+            if let expanded {
+                Button {
+                    expanded.wrappedValue.toggle()
+                } label: {
+                    Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(PocketshellTheme.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("toggle-tabs")
             }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("toggle-tabs")
-            Button(action, action: perform)
-                .font(PocketshellTheme.mono(12, weight: .bold))
-                .foregroundStyle(PocketshellTheme.accent)
-                .buttonStyle(.borderless)
-                .disabled(controller == nil)
-                .accessibilityIdentifier("switcher-new-tab")
+            Button(action: perform) {
+                Text(action)
+                    .fixedSize()
+                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .font(PocketshellTheme.mono(12, weight: .bold))
+            .foregroundStyle(PocketshellTheme.accent)
+            .disabled(!enabled)
+            .accessibilityIdentifier(identifier)
         }
-        .textCase(nil)
-    }
-
-    private func actionHeader(_ title: String, action: String, perform: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Text(title.uppercased())
-                .font(PocketshellTheme.mono(9, weight: .bold))
-                .tracking(1.4)
-                .foregroundStyle(PocketshellTheme.muted)
-            Rectangle().fill(PocketshellTheme.divider).frame(height: 1)
-            Button(action, action: perform)
-                .font(PocketshellTheme.mono(12, weight: .bold))
-                .foregroundStyle(PocketshellTheme.accent)
-                .disabled(controller?.phase.canListSessions != true)
-                .accessibilityIdentifier("tmux-new-session")
-        }
-        .textCase(nil)
-        .background(PocketshellTheme.paper)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16)
     }
 
     private func tabCard(_ item: TabJumpItem) -> some View {

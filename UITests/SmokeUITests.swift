@@ -86,7 +86,18 @@ final class SmokeUITests: XCTestCase {
                 snippets: [
                     "one", "two", "three",
                     "restart every worker and clean the shared build cache on the staging cluster tonight",
-                ].map { (many, $0) })
+                ].map { (many, $0, "true") })
+            app.launchEnvironment["PS_UI_TEST_LOCAL_CONFIG"] = config
+            app.launchEnvironment["PS_UI_TEST_CLOUD_CONFIG"] = config
+        }
+        if name.contains("testZZSnippetRow") {
+            let host = "00000000-0000-0000-0000-000000000001"
+            let config = configFixture(
+                hosts: [(host, "box")],
+                snippets: [
+                    (host, "short", "uptime"),
+                    (host, "long", String(repeating: "journalctl --since today --no-pager ", count: 6)),
+                ])
             app.launchEnvironment["PS_UI_TEST_LOCAL_CONFIG"] = config
             app.launchEnvironment["PS_UI_TEST_CLOUD_CONFIG"] = config
         }
@@ -189,6 +200,25 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Delete"].firstMatch.exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Run'")).firstMatch.exists)
+    }
+
+    func testZZSnippetRowKeepsALongCommandOnOneLineAndOpensTheEditorAnywhere() {
+        XCTAssertTrue(app.staticTexts["box"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["plus"].firstMatch.tap()
+        app.buttons["Snippets"].tap()
+        let short = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'short'")).firstMatch
+        let long = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'long'")).firstMatch
+        XCTAssertTrue(short.waitForExistence(timeout: 5))
+        XCTAssertTrue(long.exists)
+        XCTAssertEqual(long.frame.height, short.frame.height, accuracy: 1)
+        XCTAssertEqual(long.frame.maxX, short.frame.maxX, accuracy: 1)
+        let editor = app.navigationBars["Edit Snippet"]
+        for point in [CGVector(dx: 0.05, dy: 0.2), CGVector(dx: 0.5, dy: 0.2), CGVector(dx: 0.95, dy: 0.8)] {
+            short.coordinate(withNormalizedOffset: point).tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 5), "\(point)")
+            app.buttons["Cancel"].tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        }
     }
 
     func testHostFormsKeepFieldNamesWhenFilled() {
@@ -3131,14 +3161,14 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func configFixture(
-        hosts: [(id: String, name: String)], snippets: [(hostID: String, name: String)] = [],
+        hosts: [(id: String, name: String)], snippets: [(hostID: String, name: String, command: String)] = [],
         voice: [String: String] = [:]
     ) -> String {
         let hostsJSON = hosts.map { host in
             #"{"id":"\#(host.id)","name":"\#(host.name)","hostname":"127.0.0.1","port":22,"username":"test","keyTag":"pocketshell-device-key"}"#
         }.joined(separator: ",")
         let snippetsJSON = snippets.map { snippet in
-            #"{"id":"\#(UUID().uuidString)","name":"\#(snippet.name)","command":"true","hostID":"\#(snippet.hostID)","runMode":"execAndShowOutput","sortOrder":0}"#
+            #"{"id":"\#(UUID().uuidString)","name":"\#(snippet.name)","command":"\#(snippet.command)","hostID":"\#(snippet.hostID)","runMode":"execAndShowOutput","sortOrder":0}"#
         }.joined(separator: ",")
         let now = Date().timeIntervalSinceReferenceDate
         let voiceJSON = voice.map { #""\#($0)":{"value":"\#($1)","updatedAt":\#(now)}"# }.joined(separator: ",")

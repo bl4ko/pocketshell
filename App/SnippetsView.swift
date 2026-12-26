@@ -7,6 +7,7 @@ struct SnippetsView: View {
     @State private var adding = false
 
     var body: some View {
+        let palette = PocketshellTheme.snippetRow
         List {
             ForEach(store.snippets.sorted { $0.sortOrder < $1.sortOrder }) { snippet in
                 Button {
@@ -14,21 +15,23 @@ struct SnippetsView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(snippet.name).foregroundStyle(.primary)
+                            Text(snippet.name).foregroundStyle(Color(hexRGB: palette.name))
                             Spacer()
                             Text(snippet.runMode == .execAndShowOutput ? "exec" : "type")
                                 .font(.caption2)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Color.secondary.opacity(0.2))
+                                .foregroundStyle(Color(hexRGB: palette.badge))
+                                .background(Color(hexRGB: palette.badgeBackground))
                                 .clipShape(Capsule())
                         }
                         Text(snippet.command)
                             .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(hexRGB: palette.command))
                             .lineLimit(1)
                     }
                 }
+                .listRowBackground(Color(hexRGB: palette.background))
             }
             .onDelete { offsets in
                 let sorted = store.snippets.sorted { $0.sortOrder < $1.sortOrder }

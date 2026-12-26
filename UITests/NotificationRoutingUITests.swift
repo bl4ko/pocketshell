@@ -101,6 +101,7 @@ final class NotificationRoutingUITests: XCTestCase {
     func testSwitcherHeadersShareTheTrailingMargin() {
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         let app = launchHost(resetTabs: true)
+        openHostChoice(app).tap()
         openSwitcher(app)
         let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'switcher-tab-'"))
         XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 5))
@@ -138,24 +139,86 @@ final class NotificationRoutingUITests: XCTestCase {
         assertHeadersAligned(app)
     }
 
+    private let largestText = [
+        "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        "-pocketshell.uiScale", "1.6",
+    ]
+    private let longName = "notification-host-with-a-much-longer-name"
+
     func testSwitcherHeadersStayVisibleAtTheLargestText() {
-        let app = launchHost(
-            resetTabs: true,
-            arguments: [
-                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
-                "-pocketshell.uiScale", "1.6",
-            ])
+        let app = launchHost(resetTabs: true, arguments: largestText)
+        let shells = openHostChoice(app)
+        assertHostChoiceVisible(app)
+        shells.tap()
         openSwitcher(app)
         assertHeadersAligned(app)
     }
 
-    private func openSwitcher(_ app: XCUIApplication) {
-        let host = app.staticTexts["notification-host"].firstMatch
+    func testHostChoiceAtTheLargestTextCancelsAndOpensHerdr() {
+        let app = launchHost(resetTabs: true, arguments: largestText)
+        let shells = openHostChoice(app)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(shells.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["host-switcher"].exists)
+        openHostChoice(app)
+        app.buttons["Herdr"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["host-switcher"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["new-tab"].exists)
+    }
+
+    func testHostChoiceShowsBothChoicesForALongNameAtTheLargestText() {
+        let app = launchHost(resetTabs: true, hostName: longName, arguments: largestText)
+        openHostChoice(app, name: longName)
+        assertHostChoiceVisible(app, name: longName)
+    }
+
+    func testHostChoiceHintsAtTheSecondChoiceInLandscapeAtTheLargestText() {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let app = launchHost(resetTabs: true, hostName: longName, arguments: largestText)
+        let shells = openHostChoice(app, name: longName)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        let hinted = waitUntil(timeout: 10) {
+            window.frame.width > window.frame.height && window.frame.intersection(shells.frame).height >= 20
+        }
+        XCTAssertTrue(hinted, "\(shells.frame) in \(window.frame)")
+    }
+
+    @discardableResult
+    private func openHostChoice(_ app: XCUIApplication, name: String = "notification-host") -> XCUIElement {
+        let host = app.staticTexts[name].firstMatch
         XCTAssertTrue(host.waitForExistence(timeout: 5))
         host.tap()
         let shells = app.buttons["Shells & tmux"].firstMatch
         XCTAssertTrue(shells.waitForExistence(timeout: 5))
-        shells.tap()
+        return shells
+    }
+
+    private func assertHostChoiceVisible(
+        _ app: XCUIApplication, name: String = "notification-host", file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let herdr = app.buttons["Herdr"].firstMatch
+        let shells = app.buttons["Shells & tmux"].firstMatch
+        let dialog = app.scrollViews.containing(.button, identifier: "Shells & tmux").firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5), file: file, line: line)
+        let window = app.windows.firstMatch
+        var previous = CGRect.null
+        let settled = waitUntil(timeout: 5) {
+            defer { previous = shells.frame }
+            return shells.frame == previous
+        }
+        XCTAssertTrue(settled, file: file, line: line)
+        for frame in [herdr.frame, shells.frame] {
+            XCTAssertTrue(dialog.frame.contains(frame), "\(frame) in \(dialog.frame)", file: file, line: line)
+            XCTAssertTrue(window.frame.contains(frame), "\(frame) in \(window.frame)", file: file, line: line)
+        }
+        let title = app.staticTexts["Open \(name)"].firstMatch
+        XCTAssertTrue(title.exists, file: file, line: line)
+        XCTAssertLessThanOrEqual(title.frame.maxY, herdr.frame.minY, file: file, line: line)
+        XCTAssertLessThanOrEqual(herdr.frame.maxY, shells.frame.minY, file: file, line: line)
+    }
+
+    private func openSwitcher(_ app: XCUIApplication) {
         let switcher = app.buttons["tmux-sessions"]
         XCTAssertTrue(switcher.waitForExistence(timeout: 10))
         switcher.tap()
@@ -193,7 +256,8 @@ final class NotificationRoutingUITests: XCTestCase {
     }
 
     private func launchHost(
-        notification: [String: Any]? = nil, resetTabs: Bool = false, arguments: [String] = []
+        notification: [String: Any]? = nil, resetTabs: Bool = false, hostName: String = "notification-host",
+        arguments: [String] = []
     ) -> XCUIApplication {
         continueAfterFailure = false
         let hostID = "00000000-0000-0000-0000-000000000007"
@@ -209,7 +273,7 @@ final class NotificationRoutingUITests: XCTestCase {
                 #"{"id":"00000000-0000-0000-0000-00000000010\#(index)","label":"\#(key.0)","action":\#(key.1)}"#
             }.joined(separator: ",") + "]"
         let config =
-            #"{"version":1,"hosts":[{"id":"\#(hostID)","name":"notification-host","hostname":"127.0.0.1","port":1,"username":"test","keyTag":"pocketshell-device-key"}],"vncHosts":[],"snippets":[],"toolbarKeys":\#(toolbarKeysJSON),"knownHosts":{}}"#
+            #"{"version":1,"hosts":[{"id":"\#(hostID)","name":"\#(hostName)","hostname":"127.0.0.1","port":1,"username":"test","keyTag":"pocketshell-device-key"}],"vncHosts":[],"snippets":[],"toolbarKeys":\#(toolbarKeysJSON),"knownHosts":{}}"#
         let app = XCUIApplication()
         app.launchArguments = arguments
         app.launchEnvironment["PS_UI_TEST"] = "1"

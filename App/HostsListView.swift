@@ -331,10 +331,27 @@ struct HostsListView: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button("Edit") { editingHost = host }
-            ForEach(execSnippets(for: host)) { snippet in
-                Button(snippet.name) { runningSnippet = SnippetRun(host: host, snippet: snippet) }
+            let snippets = execSnippets(for: host)
+            if !snippets.isEmpty {
+                Section {
+                    if snippets.count > 3 {
+                        Menu("Run Snippet", systemImage: "play") { runButtons(snippets, on: host) }
+                    } else {
+                        runButtons(snippets, on: host)
+                    }
+                }
             }
-            Button("Delete", role: .destructive) { store.hosts.removeAll { $0.id == host.id } }
+            Section {
+                Button("Delete", role: .destructive) { store.hosts.removeAll { $0.id == host.id } }
+            }
+        }
+    }
+
+    private func runButtons(_ snippets: [Snippet], on host: HostConfig) -> some View {
+        ForEach(snippets) { snippet in
+            Button("Run " + snippet.name, systemImage: "play") {
+                runningSnippet = SnippetRun(host: host, snippet: snippet)
+            }
         }
     }
 

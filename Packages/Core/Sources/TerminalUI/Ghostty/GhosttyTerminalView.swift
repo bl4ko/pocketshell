@@ -567,9 +567,10 @@
             var row = terminal.screenRow(forViewportRow: hit.row) + rowOffset
             if let anchor, let keyboardViewport, let metrics {
                 let body = terminal.screenRow(forViewportRow: KeyboardSlide.headerRows)
-                let shift = keyboardViewport.offset(x: hit.col * metrics.width, y: keyboardViewport.header)
-                let hiddenRows = shift / metrics.height
-                row = anchor.row < body ? min(row, body - 1) : max(row, body + hiddenRows)
+                let header = keyboardViewport.visibleHeaderHeight
+                let shift = keyboardViewport.offset(x: hit.col * metrics.width, y: header)
+                let first = terminal.screenRow(forViewportRow: (header + shift) / metrics.height)
+                row = header > 0 && anchor.row < body ? min(row, body - 1) : max(row, first)
             }
             return VTPoint(col: hit.col, row: max(0, row))
         }

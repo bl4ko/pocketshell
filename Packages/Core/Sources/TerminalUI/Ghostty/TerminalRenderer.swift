@@ -332,20 +332,16 @@ final class TerminalRenderer {
                     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
                 }
                 let width = 0..<texture.width
-                if let viewport, viewport.slide > 0, viewport.header < texture.height {
-                    draw(width, 0..<viewport.header, slide: 0)
-                    var top = viewport.header
-                    if let output = viewport.output {
-                        let x = output.x.clamped(to: width)
-                        let y = top..<min(output.bottom, texture.height)
-                        draw(0..<x.lowerBound, y, slide: viewport.slide)
-                        draw(x, y, slide: output.slide)
-                        draw(x.upperBound..<texture.width, y, slide: viewport.slide)
-                        top = y.upperBound
-                    }
-                    draw(width, top..<texture.height, slide: viewport.slide)
+                if let viewport, let output = viewport.output {
+                    let x = output.x.clamped(to: width)
+                    let y = min(viewport.visibleHeaderHeight, texture.height)..<min(output.bottom, texture.height)
+                    draw(width, 0..<y.lowerBound, slide: output.slide)
+                    draw(0..<x.lowerBound, y, slide: viewport.slide)
+                    draw(x, y, slide: output.slide)
+                    draw(x.upperBound..<texture.width, y, slide: viewport.slide)
+                    draw(width, y.upperBound..<texture.height, slide: viewport.slide)
                 } else {
-                    draw(width, 0..<texture.height, slide: 0)
+                    draw(width, 0..<texture.height, slide: viewport?.slide ?? 0)
                 }
             }
         }

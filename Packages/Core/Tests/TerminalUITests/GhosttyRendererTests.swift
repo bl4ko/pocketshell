@@ -100,13 +100,13 @@ struct GhosttyRendererTests {
         #expect(cellMax(result, col: 0, row: 0).g > 200)
     }
 
-    @Test func slidingTheBodyPinsBothHeaderRowsAndClipsOutputBehindThem() throws {
+    @Test func aFullChatUsesBothHeaderRowsForOutput() throws {
         let result = try render(
             "\u{1b}[41m \r\n \u{1b}[0m\u{1b}[4;2HXX\u{1b}[5;2HXX\u{1b}[6;3HX",
             rows: 7, caret: CaretPaint(col: 3, row: 6, style: .block), slideRows: 3)
         for row in 0...1 {
-            #expect(cellMax(result, col: 0, row: row).r == 255)
-            #expect(cellMax(result, col: 1, row: row).r == 0)
+            #expect(cellMax(result, col: 0, row: row).r == 0)
+            #expect(cellMax(result, col: 1, row: row).r > 200)
         }
         #expect(cellMax(result, col: 2, row: 2).r > 200)
         #expect(cellMax(result, col: 3, row: 3).g == 255)
@@ -127,7 +127,7 @@ struct GhosttyRendererTests {
         #expect(cellMax(result, col: 1, row: 3).r > 200)
     }
 
-    @Test func growingChatUsesTheBlankSpaceBeforeScrollingTheLatestReply() throws {
+    @Test func growingChatConsumesTheGapThenScrollsTheHeaderWithTheOutput() {
         let terminal = VTTerminal(cols: 24, rows: 24)
         let metrics = CellMetrics(font: font, scale: 3)
         let line = metrics.height
@@ -141,8 +141,27 @@ struct GhosttyRendererTests {
             #expect(viewport.displayedY(last * line) == shown)
             #expect(shown + viewport.offset(x: 0, y: shown) == last * line)
             #expect(viewport.displayedY(20 * line) == 11 * line)
-            #expect(viewport.offset(x: 0, y: line) == 0)
+            let overflow = max(0, last - 6) * line
+            #expect(viewport.displayedY(0) == -overflow)
+            for y in [0, line] {
+                #expect(viewport.offset(x: 0, y: y) == overflow)
+                #expect(viewport.displayedY(y + overflow) == y)
+            }
         }
+    }
+
+    @Test func aSingleRowOfOverflowMovesTheHeaderAcrossTheEntirePaneAndSidebar() throws {
+        let sidebar = (3...24).map { "\u{1b}[\($0);4H│" }.joined()
+        let text =
+            sidebar + "\u{1b}[1;1Htabs\u{1b}[2;1H\u{1b}[41m\u{1b}[2K\u{1b}[0m"
+            + "\u{1b}[3;6Hfirst\u{1b}[8;6Hreply\u{1b}[21;5H> "
+        let result = try render(
+            text, cols: 24, rows: 24, caret: CaretPaint(col: 6, row: 20, style: .block), slideRows: 9)
+        for col in [0, 5] {
+            let header = cellMax(result, col: col, row: 0)
+            #expect(header.r == 255 && header.g == 0)
+        }
+        #expect(cellMax(result, col: 5, row: 1).g > 200)
     }
 
     @Test func keyboardAnimationKeepsThePaneAndSidebarHitTargetsSeparate() {
@@ -152,12 +171,16 @@ struct GhosttyRendererTests {
         terminal.feed(sidebar + "\u{1b}[4;8HAnswer\u{1b}[21;7H")
         terminal.updateScreen()
         var viewport = KeyboardViewport(screen: terminal.screen, metrics: metrics, bodySlide: 0.01, caretRow: 20)
-        for rows: CGFloat in [0.5, 5, 9.25, 4, 0] {
+        for rows: CGFloat in [0.5, 5, 9.25, 12, 12.5, 13, 14, 15, 4, 0] {
             viewport.bodySlide = rows * metrics.pointHeight
             let shift = Int((rows * CGFloat(metrics.height)).rounded())
+            let overflow = max(0, shift - 12 * metrics.height)
             let y = 3 * metrics.height
             #expect(viewport.offset(x: 0, y: y) == shift)
-            #expect(viewport.offset(x: 7 * metrics.width, y: y) == 0)
+            #expect(viewport.displayedY(y) == y - overflow)
+            #expect(viewport.offset(x: 7 * metrics.width, y: y - overflow) == overflow)
+            #expect(viewport.offset(x: 7 * metrics.width, y: 0) == overflow)
+            #expect(viewport.offset(x: 0, y: 0) == (rows < 14 ? overflow : shift))
             #expect(viewport.displayedY(20 * metrics.height) == 20 * metrics.height - shift)
         }
     }

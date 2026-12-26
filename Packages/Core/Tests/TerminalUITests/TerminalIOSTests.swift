@@ -347,7 +347,7 @@
         }
 
         @MainActor
-        @Test func pinnedHeaderAndSlidBodyMapTouchesAndCaretToTheirDrawnRows() {
+        @Test func anEmptyChatKeepsTheHeaderAndMapsThePromptToItsDrawnRow() {
             let view = makeTerminal()
             view.multiplexerMode = true
             let rows = view.terminalRows
@@ -372,6 +372,33 @@
             view.bodySlide = 0
             #expect(compositionTop == 7 * view.lineHeight)
             #expect(view.cell(at: input).row == 2)
+            #expect(view.terminalRows == rows)
+        }
+
+        @MainActor
+        @Test func fullChatMapsLinksAndSelectionToTheNewTopRows() throws {
+            let view = makeTerminal()
+            let bridge = TerminalBridge()
+            let coordinator = gestures(view, bridge)
+            view.multiplexerMode = true
+            let rows = view.terminalRows
+            let address = "https://example.org/report"
+            let output = (3...(rows - 4)).map { row in
+                "\u{1b}[\(row);1H" + (row == 6 ? address : "message \(row)")
+            }.joined()
+            view.feed(Data(("\u{1b}[?1049hTabs\r\nTitle" + output + "\u{1b}[\(rows - 3);1H> ").utf8))
+            view.bodySlide = 5 * view.lineHeight
+            let first = cellPoint(view, col: 0, row: 0)
+            let second = cellPoint(view, col: 2, row: 1)
+            #expect(view.accessibilityLineNumber(for: first) == 5)
+            #expect(view.cell(at: second).row == 6)
+            #expect(coordinator.link(at: first)?.absoluteString == address)
+            let word = try #require(view.beginWordSelection(at: second))
+            view.extendWordSelection(word, to: first)
+            #expect(view.selectedText()?.hasPrefix(address) == true)
+            view.clearSelection()
+            view.bodySlide = 0
+            #expect(view.cell(at: first).row == 0)
             #expect(view.terminalRows == rows)
         }
 

@@ -1184,7 +1184,7 @@ final class SmokeUITests: XCTestCase {
         }
 
         app.buttons["Settings"].tap()
-        let theme = app.buttons["Solarized Dark"]
+        let theme = app.buttons["settings.theme.Solarized Dark"]
         for _ in 0..<6 where !theme.exists {
             app.swipeUp()
         }
@@ -2688,18 +2688,19 @@ final class SmokeUITests: XCTestCase {
 
     func testSettingsThemeSelection() {
         app.buttons["Settings"].tap()
-        let dracula = app.buttons["Dracula"]
+        let dracula = app.buttons["settings.theme.Dracula"]
         for _ in 0..<4 where !dracula.exists {
             app.swipeUp()
         }
         XCTAssertTrue(dracula.waitForExistence(timeout: 5))
-        let defaultTheme = app.buttons["Default"]
+        let defaultTheme = app.buttons["settings.theme.Default"]
+        XCTAssertEqual(dracula.label, "Dracula, dark app")
         dracula.tap()
         XCTAssertTrue(dracula.isSelected)
         defaultTheme.tap()
         XCTAssertTrue(defaultTheme.isSelected)
 
-        let solarized = app.buttons["Solarized Dark"]
+        let solarized = app.buttons["settings.theme.Solarized Dark"]
         for _ in 0..<4 where !solarized.exists {
             app.swipeUp()
         }
@@ -2713,13 +2714,14 @@ final class SmokeUITests: XCTestCase {
         XCTAssertGreaterThan(background.blue, 35)
 
         app.buttons["Settings"].tap()
-        let pocketshellAgain = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS 'Pocketshell'")
-        ).firstMatch
+        let pocketshellAgain = app.buttons["settings.theme.Pocketshell"]
         for _ in 0..<4 where !pocketshellAgain.exists {
             app.swipeUp()
         }
+        XCTAssertEqual(pocketshellAgain.label, "Pocketshell, light app")
+        XCTAssertFalse(pocketshellAgain.isSelected)
         pocketshellAgain.tap()
+        XCTAssertTrue(pocketshellAgain.isSelected)
         app.navigationBars.buttons.firstMatch.tap()
 
         let addHost = app.buttons["plus"].firstMatch

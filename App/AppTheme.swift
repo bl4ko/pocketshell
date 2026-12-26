@@ -13,7 +13,7 @@ enum PocketshellTheme {
 
     private static var isLightChrome: Bool { selected.lightChrome }
 
-    static var paper: Color { color(light: "F2F1EC", dark: selected.background) }
+    static var paper: Color { Color(hexRGB: selected.appBackground) }
     static var surface: Color { color(light: "FFFFFF", darkMix: 0.08) }
     static var secondarySurface: Color { color(light: "ECEAE3", darkMix: 0.12) }
     static var pinnedSurface: Color { color(light: "E5E3DA", darkMix: 0.16) }
@@ -25,7 +25,7 @@ enum PocketshellTheme {
     static var secondary: Color { color(light: "5C6167", darkMix: 0.72) }
     static var muted: Color { color(light: "8A8E93", darkMix: 0.55) }
     static var faint: Color { color(light: "B6B9AE", darkMix: 0.40) }
-    static var accent: Color { color(light: "E8590C", dark: selected.accentHex) }
+    static var accent: Color { Color(hexRGB: selected.appAccent) }
     static var accentDark: Color { color(light: "C2410C", dark: selected.accentHex) }
     static var accentTint: Color {
         color(light: "FDF1E8", dark: RGBColor.mixed(selected.background, selected.accentHex, 0.18))

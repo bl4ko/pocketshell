@@ -194,11 +194,14 @@ struct HostsListView: View {
                 .foregroundStyle(.white)
             }
             .frame(width: 30, height: 30)
-            HStack(spacing: 0) {
-                Text("pocket").foregroundStyle(PocketshellTheme.ink)
-                Text("shell").foregroundStyle(PocketshellTheme.accent)
-            }
-            .font(PocketshellTheme.mono(21, weight: .bold))
+            .accessibilityHidden(true)
+            (Text("pocket").foregroundStyle(PocketshellTheme.ink)
+                + Text("shell").foregroundStyle(PocketshellTheme.accent))
+                .font(PocketshellTheme.mono(21, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .accessibilityLabel("PocketShell")
+                .accessibilityIdentifier("wordmark")
         }
     }
 

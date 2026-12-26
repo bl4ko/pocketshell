@@ -252,16 +252,68 @@ final class SmokeUITests: XCTestCase {
         app.buttons["Cancel"].tap()
     }
 
+    func testHostFormRowsStayStillWhileTyping() {
+        app.buttons["plus"].firstMatch.tap()
+        app.buttons["SSH Host"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["New SSH Host"].waitForExistence(timeout: 5))
+        for name in ["Name", "Hostname", "Username", "Group"] {
+            let field = app.textFields[name]
+            field.tap()
+            XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+            let before = hostFieldNames.map { app.staticTexts[$0].firstMatch.frame.minY }
+            for (key, action) in [("a", "typing in"), (XCUIKeyboardKey.delete.rawValue, "clearing")] {
+                field.typeText(key)
+                for (row, minY) in zip(hostFieldNames, before) {
+                    XCTAssertEqual(
+                        app.staticTexts[row].firstMatch.frame.minY, minY, accuracy: 0.5,
+                        "\(action) \(name) moved \(row)")
+                }
+            }
+        }
+        app.buttons["Cancel"].tap()
+    }
+
+    func testImportKeyFormKeepsItsTitleAndFieldNames() {
+        app.buttons["Keys"].tap()
+        let importKey = app.buttons["Import Private Key"]
+        for _ in 0..<4 where !(importKey.exists && importKey.isHittable) {
+            app.swipeUp()
+        }
+        importKey.tap()
+        let bar = app.navigationBars["Import Private Key"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertTrue(bar.staticTexts["Import Private Key"].isHittable)
+        let name = app.textFields["Name"]
+        let passphrase = app.secureTextFields["Passphrase"]
+        name.tap()
+        name.typeText("laptop\n")
+        for _ in 0..<4 where !(passphrase.exists && passphrase.isHittable) {
+            app.swipeUp()
+        }
+        passphrase.tap()
+        passphrase.typeText("secret")
+        assertLabel("Passphrase", beside: passphrase)
+        for _ in 0..<4 where !(name.exists && name.isHittable) {
+            app.swipeDown()
+        }
+        XCTAssertEqual(name.value as? String, "laptop")
+        assertLabel("Name", beside: name)
+        app.buttons["Cancel"].tap()
+    }
+
     private let hostFieldNames = ["Name", "Hostname", "Alternate hostnames", "Port", "Username", "Group"]
 
     private func assertFieldNames(_ names: [String]) {
         for name in names {
-            let label = app.staticTexts[name].firstMatch
-            let field = app.textFields[name].firstMatch
-            XCTAssertTrue(label.waitForExistence(timeout: 5), "\(name) has no visible label")
-            XCTAssertTrue(field.exists, "\(name) has no field")
-            XCTAssertFalse(label.frame.intersects(field.frame), "\(name) overlaps its value")
+            assertLabel(name, beside: app.textFields[name].firstMatch)
         }
+    }
+
+    private func assertLabel(_ name: String, beside field: XCUIElement) {
+        let label = app.staticTexts[name].firstMatch
+        XCTAssertTrue(label.waitForExistence(timeout: 5), "\(name) has no visible label")
+        XCTAssertTrue(field.exists, "\(name) has no field")
+        XCTAssertFalse(label.frame.intersects(field.frame), "\(name) overlaps its value")
     }
 
     func testGroupDropdownOffersExistingGroup() {
@@ -2418,6 +2470,37 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(exportAudio.waitForExistence(timeout: 5))
         XCTAssertTrue(app.switches["settings.benchmark.saveAudio"].exists)
         XCTAssertTrue(app.buttons["settings.benchmark.exportTimings"].exists)
+    }
+
+    func testSettingsVoiceBrainDividerStartsAtTheTextEdge() {
+        for endpoint in ["", "http://127.0.0.1:9/v1"] {
+            app.terminate()
+            app.launchArguments = ["-pocketshell.brainBaseURL", endpoint]
+            app.launch()
+            app.buttons["Settings"].tap()
+            let note = app.staticTexts["settings.brain.model.list"]
+            let test = app.buttons["settings.brain.model.test"]
+            let readReplies = app.switches["settings.brain.readReplies"]
+            for _ in 0..<8 where !(readReplies.exists && readReplies.isHittable) {
+                app.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(readReplies.waitForExistence(timeout: 5))
+            XCTAssertTrue(note.waitForExistence(timeout: 5))
+            XCTAssertTrue(waitForLabel(note, containing: "Loading", present: false))
+            let check = app.staticTexts["settings.brain.model.check"]
+            let top = ([test, note, check].filter(\.exists).map(\.frame.maxY).max() ?? 0) + 1
+            let columns = [note.frame.minX + 2, note.frame.midX, test.frame.midX]
+            let image = XCUIScreen.main.screenshot().image
+            let divided = stride(from: top, to: readReplies.frame.minY + 2, by: 1 / image.scale).contains { y in
+                columns.allSatisfy { luminance(image, $0, y) != luminance(image, $0, top) }
+            }
+            XCTAssertTrue(divided, "no divider from the text edge with endpoint '\(endpoint)'")
+        }
+    }
+
+    private func luminance(_ image: UIImage, _ x: CGFloat, _ y: CGFloat) -> Int {
+        let color = pixel(image, x: x / image.size.width, y: y / image.size.height)
+        return Int(color.red) + Int(color.green) + Int(color.blue)
     }
 
     func testSettingsExportFailuresShowNextToTheirButton() {

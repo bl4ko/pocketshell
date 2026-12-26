@@ -90,6 +90,7 @@ struct BrainModelRows: View {
                 .disabled(checking || !ready)
                 .accessibilityIdentifier("settings.brain.model.test")
         }
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         .task(id: [endpoint, String(keySaved)]) { await reload() }
         .task(id: checkRun) { await runCheck() }
         .onChange(of: [endpoint, String(keySaved)]) { check = nil }

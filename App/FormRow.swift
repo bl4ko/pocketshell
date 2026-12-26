@@ -5,11 +5,16 @@ struct FormRow<Field: View>: View {
 
     let title: String
     let stacked: Bool
+    let alignment: VerticalAlignment
     let field: Field
 
-    init(_ title: String, stacked: Bool = false, @ViewBuilder field: () -> Field) {
+    init(
+        _ title: String, stacked: Bool = false, alignment: VerticalAlignment = .firstTextBaseline,
+        @ViewBuilder field: () -> Field
+    ) {
         self.title = title
         self.stacked = stacked
+        self.alignment = alignment
         self.field = field()
     }
 
@@ -18,7 +23,7 @@ struct FormRow<Field: View>: View {
         let layout =
             stacks
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: 12))
         layout {
             Text(title)
                 .layoutPriority(1)
@@ -34,7 +39,8 @@ struct HostnameField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        FormRow("Hostname") {
+        // An empty vertical-axis TextField reports its top as the first baseline, which makes the row taller.
+        FormRow("Hostname", alignment: .top) {
             TextField("Hostname or IP", text: $hostname, axis: .vertical)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)

@@ -91,7 +91,9 @@ struct ImportKeyView: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Name", text: $name)
+                FormRow("Name") {
+                    TextField("Required", text: $name)
+                }
                 Section {
                     TextEditor(text: $keyText)
                         .font(.caption.monospaced())
@@ -108,7 +110,9 @@ struct ImportKeyView: View {
                         "ed25519 or ECDSA P-256 key (-----BEGIN OPENSSH PRIVATE KEY-----). RSA keys are not supported.")
                 }
                 Section {
-                    SecureField("Passphrase (if protected)", text: $passphrase)
+                    FormRow("Passphrase") {
+                        SecureField("If protected", text: $passphrase)
+                    }
                 }
                 if let error {
                     Section {
@@ -116,7 +120,8 @@ struct ImportKeyView: View {
                     }
                 }
             }
-            .navigationTitle("Import Key")
+            .navigationTitle("Import Private Key")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

@@ -27,9 +27,11 @@ enum PocketshellTheme {
     static var faint: Color { color(light: "B6B9AE", darkMix: 0.40) }
     static var accent: Color { color(light: "E8590C", dark: selected.accentHex) }
     static var accentDark: Color { color(light: "C2410C", dark: selected.accentHex) }
-    static var accentTint: Color { color(light: "FDF1E8", dark: mixed(selected.background, selected.accentHex, 0.18)) }
+    static var accentTint: Color {
+        color(light: "FDF1E8", dark: RGBColor.mixed(selected.background, selected.accentHex, 0.18))
+    }
     static var accentBorder: Color {
-        color(light: "EAB896", dark: mixed(selected.background, selected.accentHex, 0.50))
+        color(light: "EAB896", dark: RGBColor.mixed(selected.background, selected.accentHex, 0.50))
     }
     static let busy = Color(hexRGB: "D97706")
     static var busyText: Color { isLightChrome ? Color(hexRGB: "B45309") : busy }
@@ -38,25 +40,14 @@ enum PocketshellTheme {
     static let idle = Color(hexRGB: "22A04D")
     static var idleText: Color { isLightChrome ? Color(hexRGB: "15803D") : idle }
 
+    static var snippetRow: SnippetRowPalette { SnippetRowPalette(theme: selected) }
+
     private static func color(light: String, dark: String) -> Color {
         Color(hexRGB: isLightChrome ? light : dark)
     }
 
     private static func color(light: String, darkMix amount: Double) -> Color {
-        color(light: light, dark: mixed(selected.background, selected.foreground, amount))
-    }
-
-    private static func mixed(_ from: String, _ to: String, _ amount: Double) -> String {
-        guard let from = RGBColor(hex: from), let to = RGBColor(hex: to) else { return from }
-        func channel(_ a: UInt8, _ b: UInt8) -> UInt8 {
-            UInt8((Double(a) + (Double(b) - Double(a)) * amount).rounded())
-        }
-        return String(
-            format: "%02x%02x%02x",
-            channel(from.red, to.red),
-            channel(from.green, to.green),
-            channel(from.blue, to.blue)
-        )
+        color(light: light, dark: RGBColor.mixed(selected.background, selected.foreground, amount))
     }
 
     static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {

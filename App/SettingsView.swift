@@ -180,20 +180,25 @@ struct SettingsView: View {
             }
             Section("App + terminal theme") {
                 ForEach(TerminalTheme.all) { theme in
+                    let preview = ThemePreview(theme: theme)
+                    let selected = theme.name == themeName
                     Button {
                         themeName = theme.name
                     } label: {
                         HStack {
-                            themePreview(theme)
+                            themePreview(preview)
                             Text(theme.name)
                                 .foregroundStyle(.primary)
                             Spacer()
-                            if theme.name == themeName {
+                            if selected {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(.tint)
                             }
                         }
                     }
+                    .accessibilityLabel(preview.accessibilityLabel)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("settings.theme.\(theme.name)")
                 }
             }
             Section {
@@ -256,26 +261,28 @@ struct SettingsView: View {
         )
     }
 
-    private func themePreview(_ theme: TerminalTheme) -> some View {
-        HStack(spacing: 2) {
-            ForEach(Array(theme.ansi.prefix(8).enumerated()), id: \.offset) { _, hex in
-                Circle()
-                    .fill(color(hex))
-                    .frame(width: 8, height: 8)
+    private func themePreview(_ preview: ThemePreview) -> some View {
+        let edge = Color(hexRGB: ThemePreview.edge)
+        return HStack(spacing: 0) {
+            Image(systemName: preview.lightApp ? "sun.max.fill" : "moon.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(Color(hexRGB: preview.appAccent))
+                .frame(width: 22, height: 18)
+                .background(Color(hexRGB: preview.appBackground))
+            edge.frame(width: 1, height: 18)
+            HStack(spacing: 2) {
+                ForEach(Array(preview.terminalColors.enumerated()), id: \.offset) { _, hex in
+                    Circle()
+                        .fill(Color(hexRGB: hex))
+                        .frame(width: 8, height: 8)
+                }
             }
+            .padding(.horizontal, 5)
+            .frame(height: 18)
+            .background(Color(hexRGB: preview.terminalBackground))
         }
-        .padding(4)
-        .background(color(theme.background))
         .clipShape(RoundedRectangle(cornerRadius: 4))
-    }
-
-    private func color(_ hex: String) -> Color {
-        guard let rgb = RGBColor(hex: hex) else { return .black }
-        return Color(
-            red: Double(rgb.red) / 255,
-            green: Double(rgb.green) / 255,
-            blue: Double(rgb.blue) / 255
-        )
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(edge, lineWidth: 1))
     }
 }
 

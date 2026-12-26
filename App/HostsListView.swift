@@ -14,6 +14,8 @@ struct HostsListView: View {
     @State private var editingVNCHost: VNCHostConfig?
     @State private var runningSnippet: SnippetRun?
     @State private var hostChoice: HostConfig?
+    @State private var largeTextHostChoice: HostConfig?
+    @State private var chosenPath: NavigationPath?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -70,6 +72,14 @@ struct HostsListView: View {
             .sheet(item: $runningSnippet) { run in
                 SnippetRunView(host: run.host, snippet: run.snippet)
             }
+            .sheet(item: $largeTextHostChoice, onDismiss: openChosenPath) { host in
+                HostChoiceSheet(
+                    name: host.name,
+                    textSize: DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .accessibility5,
+                    openHerdr: { chosenPath = NavigationPath([HerdrHostDestination(host: host)]) },
+                    openShells: { chosenPath = NavigationPath([host]) }
+                )
+            }
             .overlay {
                 if store.hosts.isEmpty, store.vncHosts.isEmpty {
                     ContentUnavailableView(
@@ -101,7 +111,7 @@ struct HostsListView: View {
             openPendingTarget(target)
         }
         .onChange(of: router.hostsListRequest) { _, _ in
-            hostChoice = nil
+            clearHostChoice()
             path = NavigationPath()
         }
         .onAppear {
@@ -117,13 +127,25 @@ struct HostsListView: View {
 
     private func openPendingTarget(_ target: SessionTarget?) {
         guard let target, let host = store.hosts.first(where: { $0.id == target.hostID }) else { return }
-        hostChoice = nil
+        clearHostChoice()
         path = NavigationPath()
         if target.backend == "herdr", let session = target.session {
             path.append(HerdrHostDestination(host: host, session: session, workspaceID: target.workspaceID))
         } else {
             path.append(host)
         }
+    }
+
+    private func clearHostChoice() {
+        hostChoice = nil
+        largeTextHostChoice = nil
+        chosenPath = nil
+    }
+
+    private func openChosenPath() {
+        guard let chosenPath else { return }
+        path = chosenPath
+        self.chosenPath = nil
     }
 
     private var header: some View {
@@ -262,6 +284,8 @@ struct HostsListView: View {
         return Button {
             if monitor.herdrSessions.cached(for: host)?.isEmpty == true {
                 path.append(host)
+            } else if UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory {
+                largeTextHostChoice = host
             } else {
                 hostChoice = host
             }

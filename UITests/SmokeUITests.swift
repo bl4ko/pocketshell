@@ -79,6 +79,17 @@ final class SmokeUITests: XCTestCase {
             app.launchEnvironment["PS_UI_TEST_CLOUD_CONFIG"] = configFixture(
                 hosts: [("00000000-0000-0000-0000-000000000001", "bl4ot")])
         }
+        if name.contains("testZZHostMenu") {
+            let many = "00000000-0000-0000-0000-000000000001"
+            let config = configFixture(
+                hosts: [(many, "many"), ("00000000-0000-0000-0000-000000000002", "none")],
+                snippets: [
+                    "one", "two", "three",
+                    "restart every worker and clean the shared build cache on the staging cluster tonight",
+                ].map { (many, $0) })
+            app.launchEnvironment["PS_UI_TEST_LOCAL_CONFIG"] = config
+            app.launchEnvironment["PS_UI_TEST_CLOUD_CONFIG"] = config
+        }
         if name.contains("testZZCloudVoice") {
             app.launchEnvironment["PS_UI_TEST_CLOUD_CONFIG"] = configFixture(
                 hosts: [], voice: ["pocketshell.brainBaseURL": cloudEndpoint, "pocketshell.speechMouth": "soniox"])
@@ -137,14 +148,47 @@ final class SmokeUITests: XCTestCase {
         app.buttons["Cancel"].tap()
         XCTAssertTrue(editHost.waitForNonExistence(timeout: 5))
         hostRow.press(forDuration: 1.5)
-        let runButton = app.buttons["smoke"].firstMatch
+        let runButton = app.buttons["Run smoke"].firstMatch
         XCTAssertTrue(runButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["smoke"].exists)
+        assertDivided([app.buttons["Edit"].firstMatch, runButton, app.buttons["Delete"].firstMatch])
         runButton.tap()
 
         let output = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS 'pocketshell-ok'")
         ).firstMatch
         XCTAssertTrue(output.waitForExistence(timeout: 45))
+    }
+
+    private func assertDivided(_ entries: [XCUIElement], file: StaticString = #filePath, line: UInt = #line) {
+        for (upper, lower) in zip(entries, entries.dropFirst()) {
+            XCTAssertGreaterThan(lower.frame.minY - upper.frame.maxY, 4, file: file, line: line)
+        }
+    }
+
+    func testZZHostMenuGroupsManySnippetsAndOmitsAnEmptySection() {
+        let longName = "restart every worker and clean the shared build cache on the staging cluster tonight"
+        let manyHost = app.staticTexts["many"].firstMatch
+        XCTAssertTrue(manyHost.waitForExistence(timeout: 5))
+        manyHost.press(forDuration: 1.5)
+        let submenu = app.buttons["Run Snippet"].firstMatch
+        XCTAssertTrue(submenu.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Run one"].exists)
+        assertDivided([app.buttons["Edit"].firstMatch, submenu, app.buttons["Delete"].firstMatch])
+        submenu.tap()
+        for name in ["one", "two", "three", longName] {
+            XCTAssertTrue(app.buttons["Run \(name)"].firstMatch.waitForExistence(timeout: 5), name)
+            XCTAssertFalse(app.buttons[name].exists, name)
+        }
+        app.terminate()
+        app.launch()
+
+        let emptyHost = app.staticTexts["none"].firstMatch
+        XCTAssertTrue(emptyHost.waitForExistence(timeout: 5))
+        emptyHost.press(forDuration: 1.5)
+        XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Delete"].firstMatch.exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Run'")).firstMatch.exists)
     }
 
     func testHostFormsKeepFieldNamesWhenFilled() {
@@ -3086,14 +3130,20 @@ final class SmokeUITests: XCTestCase {
         app.buttons["Save"].tap()
     }
 
-    private func configFixture(hosts: [(id: String, name: String)], voice: [String: String] = [:]) -> String {
+    private func configFixture(
+        hosts: [(id: String, name: String)], snippets: [(hostID: String, name: String)] = [],
+        voice: [String: String] = [:]
+    ) -> String {
         let hostsJSON = hosts.map { host in
             #"{"id":"\#(host.id)","name":"\#(host.name)","hostname":"127.0.0.1","port":22,"username":"test","keyTag":"pocketshell-device-key"}"#
+        }.joined(separator: ",")
+        let snippetsJSON = snippets.map { snippet in
+            #"{"id":"\#(UUID().uuidString)","name":"\#(snippet.name)","command":"true","hostID":"\#(snippet.hostID)","runMode":"execAndShowOutput","sortOrder":0}"#
         }.joined(separator: ",")
         let now = Date().timeIntervalSinceReferenceDate
         let voiceJSON = voice.map { #""\#($0)":{"value":"\#($1)","updatedAt":\#(now)}"# }.joined(separator: ",")
         let json =
-            #"{"version":1,"hosts":[\#(hostsJSON)],"vncHosts":[],"snippets":[],"toolbarKeys":[],"knownHosts":{}"#
+            #"{"version":1,"hosts":[\#(hostsJSON)],"vncHosts":[],"snippets":[\#(snippetsJSON)],"toolbarKeys":[],"knownHosts":{}"#
             + (voice.isEmpty ? "}" : #","voice":{"fields":{\#(voiceJSON)}}}"#)
         return Data(json.utf8).base64EncodedString()
     }

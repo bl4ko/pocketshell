@@ -147,11 +147,52 @@ final class NotificationRoutingUITests: XCTestCase {
 
     func testSwitcherHeadersStayVisibleAtTheLargestText() {
         let app = launchHost(resetTabs: true, arguments: largestText)
+        assertWordmarkOnOneLine(app)
         let shells = openHostChoice(app)
         assertHostChoiceVisible(app)
         shells.tap()
+        assertTerminalHeaderReadable(app)
         openSwitcher(app)
         assertHeadersAligned(app)
+    }
+
+    private func assertWordmarkOnOneLine(_ app: XCUIApplication) {
+        let wordmark = app.staticTexts["wordmark"]
+        XCTAssertTrue(wordmark.waitForExistence(timeout: 5))
+        XCTAssertEqual(wordmark.label, "PocketShell")
+        XCTAssertGreaterThan(wordmark.frame.width / wordmark.frame.height, 5)
+        XCTAssertEqual(inkRuns(wordmark.screenshot().image), "pocketshell".count)
+    }
+
+    private func assertTerminalHeaderReadable(_ app: XCUIApplication) {
+        let title = app.descendants(matching: .any)["host-switcher"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.label, "notification-host")
+        XCTAssertTrue(["connecting", "reconnecting", "disconnected"].contains(title.value as? String))
+        let row = [app.buttons["Back"], title] + ["tmux-sessions", "terminal.more", "new-tab"].map { app.buttons[$0] }
+        for (left, right) in zip(row, row.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX, "\(left) \(right)")
+        }
+        XCTAssertLessThanOrEqual(row.last?.frame.maxX ?? .infinity, app.windows.firstMatch.frame.maxX)
+        let ellipsisDotAndChevron = 5
+        XCTAssertGreaterThanOrEqual(inkRuns(title.screenshot().image) - ellipsisDotAndChevron, 8)
+    }
+
+    private func inkRuns(_ image: UIImage) -> Int {
+        guard let source = image.cgImage else { return 0 }
+        let width = source.width
+        let height = source.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(
+            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let inked = (0..<width).map { x in
+            (0..<height).contains { y in
+                (0..<3).contains { abs(Int(bytes[(y * width + x) * 4 + $0]) - Int(bytes[$0])) > 60 }
+            }
+        }
+        return inked.indices.count { inked[$0] && ($0 == 0 || !inked[$0 - 1]) }
     }
 
     func testHostChoiceAtTheLargestTextCancelsAndOpensHerdr() {

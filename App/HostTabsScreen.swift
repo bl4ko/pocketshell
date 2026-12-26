@@ -69,6 +69,7 @@ struct HostTabsScreen: View {
     @State private var renamingTab: UUID?
     @State private var renameText = ""
     @AppStorage(AppSettings.developerModeKey) private var developerMode = false
+    @AppStorage(AppSettings.uiScaleKey) private var uiScale = 1.0
     @State private var menuTab: UUID?
     @State private var collapsedTabGroups: Set<String> = []
     @State private var loadedCollapsedTabGroups = false
@@ -157,7 +158,7 @@ struct HostTabsScreen: View {
         .toolbar {
             #if targetEnvironment(macCatalyst)
                 ToolbarItem(placement: .principal) {
-                    hostSwitcher
+                    ObservingController(controller: activeController) { _ in hostSwitcher }
                 }.withoutGlass()
             #else
                 ToolbarItem(placement: .topBarLeading) {
@@ -169,7 +170,7 @@ struct HostTabsScreen: View {
                     .accessibilityLabel("Back")
                 }.withoutGlass()
                 ToolbarItem(placement: .principal) {
-                    hostSwitcher
+                    ObservingController(controller: activeController) { _ in hostSwitcher }
                         .frame(width: 150)
                 }.withoutGlass()
             #endif
@@ -535,6 +536,8 @@ struct HostTabsScreen: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .font(PocketshellTheme.mono(14, weight: .bold))
+                    .minimumScaleFactor(1 / max(1, uiScale))
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(PocketshellTheme.ink)
                     .layoutPriority(1)
                 Circle()
@@ -543,22 +546,24 @@ struct HostTabsScreen: View {
                     .fixedSize()
                 Image(systemName: "chevron.down")
                     .font(.caption2)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                     .foregroundStyle(PocketshellTheme.muted)
                     .fixedSize()
             }
-            .frame(width: 118)
+            .frame(width: uiScale > 1 ? 144 : 118)
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(host.name)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("host-switcher")
-        .accessibilityValue(notificationTestTarget)
+        .accessibilityValue(notificationTestTarget ?? connectionLabel)
     }
 
-    private var notificationTestTarget: String {
+    private var notificationTestTarget: String? {
         guard ProcessInfo.processInfo.environment["PS_UI_TEST"] == "1",
             ProcessInfo.processInfo.environment["PS_UI_TEST_NOTIFICATION_TARGET"] != nil
-        else { return "" }
+        else { return nil }
         let pending = router.pending == nil ? "consumed" : "pending"
         if let target = activeController?.herdrTarget {
             return "herdr:\(target.session.key):\(target.workspaceID ?? "-"):\(pending):\(tabs.count)"
@@ -1388,6 +1393,16 @@ struct HostTabsScreen: View {
         case .connecting, .reconnecting: return PocketshellTheme.busy
         case .failed, .herdrUnavailable, .exited: return .red
         default: return PocketshellTheme.faint
+        }
+    }
+
+    private var connectionLabel: String {
+        switch activeController?.phase {
+        case .attached: "connected"
+        case .connecting: "connecting"
+        case .reconnecting: "reconnecting"
+        case .failed, .herdrUnavailable, .exited: "disconnected"
+        case .idle, .pickingSession, nil: "not connected"
         }
     }
 

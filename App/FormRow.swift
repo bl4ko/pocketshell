@@ -1,5 +1,11 @@
 import SwiftUI
 
+extension Text {
+    static func hint(_ text: String) -> Text {
+        Text(text).foregroundStyle(PocketshellTheme.formHint)
+    }
+}
+
 struct FormRow<Field: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -41,7 +47,7 @@ struct HostnameField: View {
     var body: some View {
         // An empty vertical-axis TextField reports its top as the first baseline, which makes the row taller.
         FormRow("Hostname", alignment: .top) {
-            TextField("Hostname or IP", text: $hostname, axis: .vertical)
+            TextField("Hostname", text: $hostname, prompt: .hint("Hostname or IP"), axis: .vertical)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

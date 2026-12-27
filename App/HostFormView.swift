@@ -24,20 +24,23 @@ struct HostFormView: View {
             Form {
                 Section("Connection") {
                     FormRow("Name") {
-                        TextField("Required", text: $name)
+                        TextField("Name", text: $name, prompt: .hint("Required"))
                     }
                     HostnameField(hostname: $hostname)
                     FormRow("Alternate hostnames", stacked: true) {
-                        TextField("Optional hostnames or IPs", text: $alternateHostnames, axis: .vertical)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                        TextField(
+                            "Alternate hostnames", text: $alternateHostnames,
+                            prompt: .hint("Optional hostnames or IPs"), axis: .vertical
+                        )
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     }
                     FormRow("Port") {
-                        TextField("Required", value: $port, format: .number.grouping(.never))
+                        TextField("Port", value: $port, format: .number.grouping(.never), prompt: .hint("Required"))
                             .keyboardType(.numberPad)
                     }
                     FormRow("Username") {
-                        TextField("Required", text: $username)
+                        TextField("Username", text: $username, prompt: .hint("Required"))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
@@ -58,12 +61,12 @@ struct HostFormView: View {
                 }
                 Section {
                     FormRow("tmux session") {
-                        TextField("Optional", text: $tmuxSession)
+                        TextField("tmux session", text: $tmuxSession, prompt: .hint("Optional"))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
                     FormRow("On-connect command", stacked: true) {
-                        TextField("Optional", text: $onConnectCommand)
+                        TextField("On-connect command", text: $onConnectCommand, prompt: .hint("Optional"))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
@@ -163,7 +166,7 @@ struct GroupField: View {
     var body: some View {
         HStack {
             FormRow("Group") {
-                TextField("Optional", text: $group)
+                TextField("Group", text: $group, prompt: .hint("Optional"))
                     .autocorrectionDisabled()
             }
             Menu {

@@ -34,15 +34,16 @@ struct HerdrCreateSheet: View {
                 destination
                 if request.item.isWorktree {
                     LabeledContent("Branch") {
-                        TextField("Required", text: $branch)
+                        TextField("Branch", text: $branch, prompt: .hint("Required"))
                             .focused($focus, equals: .branch)
                             .submitLabel(.next)
                             .onSubmit { focus = .name }
                             .accessibilityIdentifier("herdr-create-branch")
                     }
                 }
-                LabeledContent(request.item.isSplit ? "Pane name" : "Name") {
-                    TextField("Optional", text: $label)
+                let nameTitle = request.item.isSplit ? "Pane name" : "Name"
+                LabeledContent(nameTitle) {
+                    TextField(nameTitle, text: $label, prompt: .hint("Optional"))
                         .focused($focus, equals: .name)
                         .accessibilityIdentifier("herdr-create-name")
                 }
@@ -91,9 +92,11 @@ struct HerdrCreateSheet: View {
     private var folderField: some View {
         HStack {
             Text("Folder")
-            TextField("Herdr default", text: Binding(get: { directory }, set: { folder = $0 }))
-                .focused($focus, equals: .folder)
-                .accessibilityIdentifier("herdr-create-folder")
+            TextField(
+                "Folder", text: Binding(get: { directory }, set: { folder = $0 }), prompt: .hint("Herdr default")
+            )
+            .focused($focus, equals: .folder)
+            .accessibilityIdentifier("herdr-create-folder")
             Menu {
                 Button("Herdr default") { folder = "" }
                     .accessibilityIdentifier("herdr-folder-default")

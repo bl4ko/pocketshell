@@ -92,7 +92,7 @@ struct ImportKeyView: View {
         NavigationStack {
             Form {
                 FormRow("Name") {
-                    TextField("Required", text: $name)
+                    TextField("Name", text: $name, prompt: .hint("Required"))
                 }
                 Section {
                     TextEditor(text: $keyText)
@@ -111,7 +111,7 @@ struct ImportKeyView: View {
                 }
                 Section {
                     FormRow("Passphrase") {
-                        SecureField("If protected", text: $passphrase)
+                        SecureField("Passphrase", text: $passphrase, prompt: .hint("If protected"))
                     }
                 }
                 if let error {

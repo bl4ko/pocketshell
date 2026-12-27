@@ -70,6 +70,9 @@ final class SmokeUITests: XCTestCase {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
                 #"{"sessions":[{"name":"\#(session)","default":false,"running":true}]}"#
         }
+        if name.contains("testFormHints") {
+            app.launchArguments = ["-pocketshell.terminalTheme", "Default"]
+        }
         if name.contains("testZZCloudRefresh") {
             app.launchEnvironment["PS_UI_TEST_LOCAL_CONFIG"] = configFixture(
                 hosts: [
@@ -299,6 +302,92 @@ final class SmokeUITests: XCTestCase {
         XCTAssertEqual(name.value as? String, "laptop")
         assertLabel("Name", beside: name)
         app.buttons["Cancel"].tap()
+    }
+
+    func testFormHintsAreReadableAndUnlikeTypedValues() {
+        app.buttons["plus"].firstMatch.tap()
+        app.buttons["SSH Host"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["New SSH Host"].waitForExistence(timeout: 5))
+        for (field, hint) in [
+            ("Name", "Required"), ("Hostname", "Hostname or IP"), ("Alternate hostnames", "Optional hostnames or IPs"),
+            ("Username", "Required"), ("Group", "Optional"),
+        ] {
+            assertReadableHint(hint, in: app.textFields[field])
+        }
+        let name = app.textFields["Name"]
+        let hint = textContrast(name)
+        name.tap()
+        name.typeText("builder")
+        XCTAssertGreaterThan(textContrast(name), hint * 1.5, "a typed value looks like a hint")
+        app.buttons["Cancel"].tap()
+
+        app.buttons["Keys"].tap()
+        let importKey = app.buttons["Import Private Key"]
+        for _ in 0..<4 where !(importKey.exists && importKey.isHittable) {
+            app.swipeUp()
+        }
+        importKey.tap()
+        XCTAssertTrue(app.navigationBars["Import Private Key"].waitForExistence(timeout: 5))
+        assertReadableHint("Required", in: name)
+        let passphrase = app.secureTextFields["Passphrase"]
+        for _ in 0..<4 where !(passphrase.exists && passphrase.isHittable) {
+            app.swipeUp()
+        }
+        assertReadableHint("If protected", in: passphrase)
+        app.buttons["Cancel"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+
+        app.buttons["plus"].firstMatch.tap()
+        app.buttons["Snippets"].tap()
+        XCTAssertTrue(app.navigationBars["Snippets"].waitForExistence(timeout: 5))
+        app.navigationBars["Snippets"].buttons["plus"].tap()
+        XCTAssertTrue(app.navigationBars["New Snippet"].waitForExistence(timeout: 5))
+        assertReadableHint("Required", in: name)
+        assertReadableHint("Required", in: app.textFields["Command"])
+        app.buttons["Cancel"].tap()
+    }
+
+    private func assertReadableHint(
+        _ hint: String, in field: XCUIElement, from leading: CGFloat = 0,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5), hint, file: file, line: line)
+        XCTAssertEqual(field.placeholderValue, hint, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(
+            textContrast(field, from: leading), 4.5, "\(field.label): \(hint)", file: file, line: line)
+    }
+
+    private func textContrast(_ field: XCUIElement, from leading: CGFloat = 0) -> Double {
+        let shot = field.screenshot().image.cgImage
+        let width = CGFloat(shot?.width ?? 0)
+        let area = CGRect(x: width * leading, y: 0, width: width * (1 - leading), height: CGFloat(shot?.height ?? 0))
+        guard let source = shot?.cropping(to: area) else {
+            XCTFail("could not read the field screenshot")
+            return 0
+        }
+        var bytes = [UInt8](repeating: 0, count: source.width * source.height * 4)
+        let context = CGContext(
+            data: &bytes, width: source.width, height: source.height, bitsPerComponent: 8,
+            bytesPerRow: source.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+        var counts: [[UInt8]: Int] = [:]
+        for index in stride(from: 0, to: bytes.count, by: 4) {
+            counts[Array(bytes[index..<index + 3]), default: 0] += 1
+        }
+        func luminance(_ color: [UInt8]) -> Double {
+            let linear = color.map { channel in
+                let value = Double(channel) / 255
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        let row = luminance(counts.max { $0.value < $1.value }?.key ?? [0, 0, 0])
+        // The caret has the accent colour; hints and values are close to grey.
+        return counts.keys.filter { $0.max()! - $0.min()! < 40 }.map { color in
+            let text = luminance(color)
+            return (max(text, row) + 0.05) / (min(text, row) + 0.05)
+        }.max() ?? 0
     }
 
     private let hostFieldNames = ["Name", "Hostname", "Alternate hostnames", "Port", "Username", "Group"]
@@ -1457,6 +1546,9 @@ final class SmokeUITests: XCTestCase {
         let create = app.buttons["tmux-create-confirm"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertFalse(create.isEnabled)
+        // The frame of a LabeledContent field includes its label.
+        assertReadableHint("Required", in: name, from: 0.5)
+        assertReadableHint("Default", in: app.textFields["tmux-create-folder"], from: 0.5)
         name.tap()
         name.typeText(session)
         let duplicate = app.staticTexts["tmux-create-duplicate"]
@@ -2910,11 +3002,12 @@ final class SmokeUITests: XCTestCase {
         plus.tap()
         app.buttons["New Workspace"].firstMatch.tap()
         let name = app.textFields["herdr-create-name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        assertReadableHint("Optional", in: name, from: 0.5)
         name.tap()
         name.typeText("scratch")
         app.buttons["herdr-create-folders"].tap()
         app.buttons["Herdr default"].firstMatch.tap()
+        assertReadableHint("Herdr default", in: app.textFields["herdr-create-folder"])
         let create = app.buttons["herdr-create-confirm"]
         XCTAssertTrue(create.isHittable)
         keepScreenshot("herdr-new-workspace")
@@ -2935,7 +3028,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(name.waitForNonExistence(timeout: 5))
         plus.tap()
         app.buttons["Split Down"].firstMatch.tap()
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        assertReadableHint("Optional", in: name, from: 0.5)
         XCTAssertTrue(app.textFields["herdr-create-folder"].exists)
         XCTAssertTrue(create.isHittable)
         keepScreenshot("herdr-split-down")

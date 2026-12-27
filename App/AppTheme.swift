@@ -14,7 +14,8 @@ enum PocketshellTheme {
     private static var isLightChrome: Bool { selected.lightChrome }
 
     static var paper: Color { Color(hexRGB: selected.appBackground) }
-    static var surface: Color { color(light: "FFFFFF", darkMix: 0.08) }
+    static var surface: Color { Color(hexRGB: FormPalette(theme: selected).row) }
+    static var formHint: Color { Color(hexRGB: FormPalette(theme: selected).hint) }
     static var secondarySurface: Color { color(light: "ECEAE3", darkMix: 0.12) }
     static var pinnedSurface: Color { color(light: "E5E3DA", darkMix: 0.16) }
     static var border: Color { color(light: "D9D6CB", darkMix: 0.22) }

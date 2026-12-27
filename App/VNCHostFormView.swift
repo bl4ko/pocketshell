@@ -27,23 +27,25 @@ struct VNCHostFormView: View {
             Form {
                 Section {
                     FormRow("Name") {
-                        TextField("Required", text: $name)
+                        TextField("Name", text: $name, prompt: .hint("Required"))
                     }
                     HostnameField(hostname: $hostname)
                     FormRow("Port") {
-                        TextField("5900", text: $port)
+                        TextField("Port", text: $port, prompt: .hint("5900"))
                             .keyboardType(.numberPad)
                     }
                     GroupField(group: $group, groups: groups)
                 }
                 Section {
                     FormRow("Username") {
-                        TextField("Optional", text: $username)
+                        TextField("Username", text: $username, prompt: .hint("Optional"))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
                     FormRow("Password") {
-                        SecureField(existing == nil ? "Optional" : "Unchanged if empty", text: $password)
+                        SecureField(
+                            "Password", text: $password,
+                            prompt: .hint(existing == nil ? "Optional" : "Unchanged if empty"))
                     }
                 } footer: {
                     Text(

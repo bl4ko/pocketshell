@@ -101,12 +101,12 @@ struct TmuxCreateSheet: View {
             Section {
                 LabeledContent("Host", value: hostName)
                 LabeledContent("Name") {
-                    TextField("Required", text: $name)
+                    TextField("Name", text: $name, prompt: .hint("Required"))
                         .focused($naming)
                         .accessibilityIdentifier("tmux-create-name")
                 }
                 LabeledContent("Folder") {
-                    TextField("Default", text: $folder)
+                    TextField("Folder", text: $folder, prompt: .hint("Default"))
                         .accessibilityIdentifier("tmux-create-folder")
                 }
             } footer: {

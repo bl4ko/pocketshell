@@ -53,6 +53,61 @@ public enum AgentTranscript {
             + arguments.map(HostAgents.shellQuote).joined(separator: " ")
     }
 
+    public static func questionsCommand(pid: Int?, rootCommand: String?, cwd: String?) -> String {
+        let arguments = [AgentKind.codex.rawValue, pid.map(String.init) ?? "", rootCommand ?? "", cwd ?? ""]
+        return "sh -c \(HostAgents.shellQuote(questionsScript)) sh "
+            + arguments.map(HostAgents.shellQuote).joined(separator: " ")
+    }
+
+    // A new user message drops Codex's unanswered questions; an answer is a user message too, with its own tag.
+    // Codex can keep the session file open in its app-server daemon, so the terminal's pid names no file. Then a
+    // session counts only when it is the single one with as many open questions as the screen shows.
+    public static func queuedQuestions(_ output: String, count: Int) -> [InteractivePrompt]? {
+        let matching = output.components(separatedBy: "@@psh-file:").dropFirst().map(queuedQuestions)
+            .filter { $0.count == count }
+        return matching.count == 1 ? matching[0] : nil
+    }
+
+    public static func queuedQuestions(_ output: String) -> [InteractivePrompt] {
+        var open: [(id: [String], title: String, options: [String])] = []
+        for line in output.split(separator: "\n") {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                let payload = object["payload"] as? [String: Any]
+            else { continue }
+            switch payload["type"] as? String {
+            case "task_started", "task_complete", "turn_aborted":
+                open = []
+            case "item_completed":
+                guard let item = payload["item"] as? [String: Any] else { continue }
+                if item["type"] as? String == "UserMessage", !line.contains("<send_user_message_question_reply>") {
+                    open = []
+                }
+                guard item["delivery"] as? String == "async", let call = item["id"] as? String else { continue }
+                for (index, question) in (item["questions"] as? [[String: Any]] ?? []).enumerated() {
+                    guard let title = question["title"] as? String else { continue }
+                    open.append(([call, String(index)], title, question["options"] as? [String] ?? []))
+                }
+            case "message" where payload["role"] as? String == "user":
+                let text = (payload["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
+                guard let body = text.firstMatch(of: /^<send_user_message_question_reply>([\s\S]*)<\//)?.1,
+                    let replies = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]]
+                else { continue }
+                for reply in replies {
+                    guard let raw = reply["questionItemId"] as? String,
+                        let id = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [Any], id.count == 3
+                    else { continue }
+                    open.removeAll { $0.id == ["\(id[1])", "\(id[2])"] }
+                }
+            default:
+                break
+            }
+        }
+        return open.enumerated().map { index, question in
+            QueuedQuestions.prompt(
+                title: question.title, options: question.options, at: .init(index: index + 1, total: open.count))
+        }
+    }
+
     public static func transcriptPath(_ output: String) -> String? {
         output.split(separator: "\n").first { $0.hasPrefix("@@psh-file:") && $0.hasSuffix("@@") }.map {
             String($0.dropFirst(11).dropLast(2))
@@ -176,9 +231,9 @@ public enum AgentTranscript {
             && !trimmed.hasPrefix("[app:")
     }
 
-    static let script = """
+    static let locate = """
         \(HostAgents.path)
-        kind=$1 pid=$2 root=$3 cwd=$4 n=${5:-1500} b=${6:-600000}
+        kind=$1 pid=$2 root=$3 cwd=$4
         if [ -z "$pid" ] && [ -n "$root" ]; then
         r=$(eval "$root" 2>/dev/null | head -n 1)
         case $r in ''|*[!0-9]*) r= ;; esac
@@ -194,6 +249,34 @@ public enum AgentTranscript {
         if [ -n "$pid" ] && [ -z "$cwd" ]; then
         cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null || lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
         fi
+        """
+
+    static let questionsScript = """
+        \(locate)
+        d="${CODEX_HOME:-$HOME/.codex}/sessions"
+        files=
+        export LC_ALL=C
+        [ -n "$pid" ] && files=$(lsof -p "$pid" -Fn 2>/dev/null | sed -n 's/^n\\(.*rollout-.*\\.jsonl\\)$/\\1/p' | sort -u)
+        [ -z "$files" ] && [ -n "$cwd" ] && files=$(find "$d" -name 'rollout-*.jsonl' -mmin -120 2>/dev/null | while IFS= read -r t; do
+        head -n 1 "$t" | grep -qF "\\"cwd\\":\\"$cwd\\"" && printf '%s\\n' "$t"
+        done)
+        printf '%s\\n' "$files" | while IFS= read -r t; do
+        [ -r "$t" ] && tail -c 20000000 "$t" | grep -qF '"delivery":"async"' || continue
+        echo "@@psh-file:$t@@"
+        tail -c 20000000 "$t" | grep -F -e '"delivery":"async"' -e '<send_user_message_question_reply>' -e '"type":"UserMessage"' -e '"type":"task_' -e '"type":"turn_aborted"' | awk '
+        { head = substr($0, 1, 200) }
+        head ~ /"type":"compacted"/ { next }
+        head ~ /"type":"(task_started|task_complete|turn_aborted)"/ { n = 0; next }
+        /"type":"UserMessage"/ && !/<send_user_message_question_reply>/ { n = 0; next }
+        { kept[n++] = $0 }
+        END { for (i = 0; i < n; i++) print kept[i] }'
+        done
+        exit 0
+        """
+
+    static let script = """
+        \(locate)
+        n=${5:-1500} b=${6:-600000}
         f=
         if [ "$kind" = claude ]; then
         c="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"

@@ -1,0 +1,52 @@
+  >_ OpenAI Codex (v0.180.0)
+
+
+› go
+
+
+? Which region should the archive bucket use?
+
+  • Ljubljana
+
+  • Frankfurt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (1s • esc to interrupt)
+
+• Queued follow-up inputs
+  ↳ also check the logs
+    ⇧← edit last queued message
+
+──────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────────────────────────────────────────
+  ← for agents · ? for shortcuts

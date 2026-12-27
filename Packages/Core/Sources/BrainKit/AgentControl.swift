@@ -11,6 +11,10 @@ public enum AgentKey: String, Equatable, Sendable, CaseIterable {
 
 public enum MenuKey: String, Equatable, Sendable {
     case up, down, left, right, space, tab, enter, esc
+    case shiftLeft = "shift+left"
+    case shiftRight = "shift+right"
+    case ctrlBracket = "ctrl+]"
+    case ctrlU = "ctrl+u"
 
     var tmuxName: String {
         switch self {
@@ -18,6 +22,10 @@ public enum MenuKey: String, Equatable, Sendable {
         case .enter: "Enter"
         case .tab: "Tab"
         case .space: "Space"
+        case .shiftLeft: "S-Left"
+        case .shiftRight: "S-Right"
+        case .ctrlBracket: "C-]"
+        case .ctrlU: "C-u"
         default: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         }
     }
@@ -139,6 +147,17 @@ public enum AgentControl {
                 kind: agent.kind, pid: agent.pid,
                 rootCommand: Herdr.paneShellPIDCommand(session: .local(session), paneID: pane), cwd: agent.cwd,
                 wide: wide)
+        }
+    }
+
+    public static func questionsCommand(_ agent: BrainAgent) -> String {
+        switch agent.location {
+        case .tmux:
+            return AgentTranscript.questionsCommand(pid: agent.pid, rootCommand: nil, cwd: agent.cwd)
+        case .herdr(let session, let pane, _, _):
+            return AgentTranscript.questionsCommand(
+                pid: agent.pid, rootCommand: Herdr.paneShellPIDCommand(session: .local(session), paneID: pane),
+                cwd: agent.cwd)
         }
     }
 

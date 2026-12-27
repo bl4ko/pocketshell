@@ -293,6 +293,19 @@ private func object(_ json: String) -> [String: Any] {
 }
 
 @MainActor
+@Test func anOpenQueuedQuestionTakesNoTextAndEnterOnlyAfterAYes() async throws {
+    let harness = try Harness()
+    harness.screens["t2"] = FakeCodexQueue.openScreen([("Which region?", ["Ljubljana", "Frankfurt"])])
+    #expect(await harness.call("send_key", #"{"key":"enter","target":"tab 2"}"#).contains("needs_confirmation"))
+    harness.toolbox.gate.cancel()
+    harness.toolbox.spokenTurns = ["ls"]
+    #expect(await harness.call("send_text", #"{"text":"ls","target":"tab 2"}"#).contains("needs_confirmation"))
+    let result = await harness.confirm()
+    #expect(result.flatMap(AgentToolbox.failure)?.contains("open question") == true)
+    #expect(harness.typed.isEmpty)
+}
+
+@MainActor
 @Test func newSessionRequiresConfirmationForBothShellAndAgentSessions() async throws {
     let harness = try Harness()
     harness.replies = [("new-window", "work|3|@12|%20\n\n@@psh-exit:0@@")]

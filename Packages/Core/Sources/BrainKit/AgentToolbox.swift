@@ -29,6 +29,8 @@ public final class AgentToolbox {
         }
     }
 
+    var drivenMenus: Set<String> = []
+    var queuedPrompts: [String: (count: Int, prompt: InteractivePrompt?)] = [:]
     public private(set) var agents: [BrainAgent] = []
     public internal(set) var handedOver: [String: InteractivePrompt] = [:]
     public internal(set) var promptsAtTurn: [String: [InteractivePrompt]] = [:]
@@ -167,8 +169,9 @@ public final class AgentToolbox {
         let done: String
         switch action {
         case .sendPrompt(_, let text):
+            if agent.kind == .codex, let failure = await leaveQueue(agent) { return failure }
             command = AgentControl.promptCommand(agent, text: text)
-            done = "Sent."
+            done = agent.prompt?.queued == nil ? "Sent." : "Sent. Codex dropped its unanswered questions."
         case .answer(_, let digit):
             command = AgentControl.textCommand(agent, text: digit)
             done = "Answered."
@@ -199,6 +202,15 @@ public final class AgentToolbox {
         }
         if case .sendPrompt(_, let text) = action { onSent?(agent, text) }
         return Self.done(done)
+    }
+
+    private func leaveQueue(_ agent: BrainAgent) async -> String? {
+        let result = await drive(agent) {
+            await $0.closeQueue()
+                ? Self.done("Closed.")
+                : Self.error("\(agent.spokenName) still shows a queued question. Nothing was sent.")
+        }
+        return Self.failure(result) == nil ? nil : result
     }
 
     func request(_ action: AgentAction, agent: BrainAgent?, screen: String? = nil) async -> String {
@@ -399,7 +411,7 @@ public final class AgentToolbox {
                 + "final review; cancel presses Esc. text types the user's own words into the free-text option "
                 + "(Type something / None of the above) and submits them. One call answers the current question; "
                 + "the result shows the next question of a multi-question dialog, which the app submits only once "
-                + "every question is answered.",
+                + "every question is answered. It also answers a question Codex has queued while it keeps working.",
             [
                 "agent": agentParameter,
                 "option": .object(["type": "string", "description": "Option number, or words from its label."]),

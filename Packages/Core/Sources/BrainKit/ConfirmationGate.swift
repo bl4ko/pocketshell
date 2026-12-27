@@ -109,11 +109,14 @@ public enum SafetyPolicy {
         case .key(_, let key):
             switch key {
             case .esc, .ctrlC:
-                let busy = screen.map { AgentStatus.classify($0) == .busy } ?? false
+                let busy =
+                    screen.map { AgentStatus.classify($0) == .busy || QueuedQuestions.collapsed(in: $0) != nil }
+                    ?? false
                 guard busy || agent?.status == .busy else { return nil }
                 return "Should I interrupt \(name)?"
             case .enter:
-                guard waiting, approval || mentionsRisk(screen ?? "") else { return nil }
+                let queued = screen.map(QueuedQuestions.isOpen) ?? false
+                guard queued || (waiting && (approval || mentionsRisk(screen ?? ""))) else { return nil }
                 return "Should I approve what \(name) is asking?"
             }
         case .answer(_, let digit):

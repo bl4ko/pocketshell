@@ -17,6 +17,7 @@ public struct TurnTaking: Equatable, Sendable {
         case eventQueued
         case promptQueued
         case promptClosed
+        case promptReleased
         case tick
         case muted(Bool)
         case interrupted(Bool)
@@ -126,6 +127,11 @@ public struct TurnTaking: Equatable, Sendable {
         case .promptClosed:
             promptOpen = false
             return []
+        case .promptReleased:
+            promptOpen = false
+            promptPending = true
+            promptDeferred = true
+            return askIfPossible(now)
         case .tick:
             let ask = askIfPossible(now)
             if !ask.isEmpty { return ask }

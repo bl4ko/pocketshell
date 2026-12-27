@@ -297,6 +297,8 @@ public final class VoiceBrain: ObservableObject {
         if readsReplies {
             for check in replyTracker.update(agents, present: Set(listed.map(\.id))) { fetchReply(check) }
         }
+        var hasPrompt = false
+        var hasOther = false
         for event in detector.update(agents) {
             if let prompt = event.prompt, answered[event.agentID]?.sameContent(prompt) == true { continue }
             if let prompt = event.prompt, toolbox.handedOver[event.agentID]?.sameQuestion(prompt) == true { continue }
@@ -311,8 +313,20 @@ public final class VoiceBrain: ObservableObject {
                     agent: event.name, kind: event.kind == .waiting ? "waiting" : "done",
                     question: event.prompt?.question, options: event.prompt?.options.map(\.label) ?? []))
             events.push(event)
-            feed(event.prompt != nil ? .promptQueued : .eventQueued)
+            if event.prompt != nil { hasPrompt = true } else { hasOther = true }
         }
+        if hasPrompt { feed(.promptQueued) }
+        if hasOther { feed(.eventQueued) }
+        askNextHeldPrompt(listed)
+    }
+
+    private func askNextHeldPrompt(_ listed: [BrainAgent]) {
+        events.keepHeld(Set(listed.filter { $0.status == .waiting || driving[$0.id] != nil }.map(\.id)))
+        let held = Set(events.held.map(\.agentID))
+        guard waitingPrompts.allSatisfy({ held.contains($0.agentID) }), driving.isEmpty, pendingSend == nil,
+            pendingConfirmation == nil, events.releaseHeld()
+        else { return }
+        feed(.promptReleased)
     }
 
     public func answer(_ waiting: WaitingPrompt, option number: Int) async {

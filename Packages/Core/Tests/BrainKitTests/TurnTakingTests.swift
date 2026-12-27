@@ -168,3 +168,15 @@ import Testing
     _ = machine.handle(.promptClosed, at: 31)
     #expect(machine.handle(.tick, at: 31.1) == [.announce])
 }
+
+@Test func aReleasedPromptWaitsForTheReplyInsteadOfCuttingIt() {
+    var machine = TurnTaking(now: 0)
+    _ = machine.handle(.userPhrase("the first one"), at: 1)
+    #expect(machine.handle(.promptReleased, at: 1.5).isEmpty)
+    _ = machine.handle(.mouthStarted, at: 2)
+    #expect(machine.handle(.tick, at: 4).isEmpty)
+    _ = machine.handle(.brainDone, at: 4.1)
+    _ = machine.handle(.mouthIdle, at: 5)
+    #expect(machine.handle(.tick, at: 5.3).isEmpty)
+    #expect(machine.handle(.tick, at: 5.6) == [.announcePrompt])
+}

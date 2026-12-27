@@ -39,6 +39,7 @@ public struct WaitingPrompt: Equatable, Sendable, Identifiable {
 
 public struct AgentEventQueue: Sendable {
     public private(set) var events: [AgentEvent] = []
+    public private(set) var held: [AgentEvent] = []
 
     public init() {}
 
@@ -47,11 +48,23 @@ public struct AgentEventQueue: Sendable {
 
     public mutating func push(_ event: AgentEvent) {
         events.removeAll { $0.agentID == event.agentID }
+        held.removeAll { $0.agentID == event.agentID }
         events.append(event)
     }
 
     public mutating func remove(agentID: String) {
         events.removeAll { $0.agentID == agentID && $0.kind == .waiting }
+        held.removeAll { $0.agentID == agentID }
+    }
+
+    public mutating func keepHeld(_ waiting: Set<String>) {
+        held.removeAll { !waiting.contains($0.agentID) }
+    }
+
+    public mutating func releaseHeld() -> Bool {
+        guard !held.isEmpty else { return false }
+        events.append(held.removeFirst())
+        return true
     }
 
     public private(set) var replies: [AgentReply] = []
@@ -75,7 +88,9 @@ public struct AgentEventQueue: Sendable {
         let waiting = events.filter { $0.kind == .waiting }
         guard let first = waiting.first(where: { $0.prompt != nil }), let prompt = first.prompt else { return nil }
         events.removeAll { $0.kind == .waiting }
-        let others = waiting.filter { $0.agentID != first.agentID }.map(\.name)
+        let rest = waiting.filter { $0.agentID != first.agentID }
+        held += rest.filter { $0.prompt != nil }
+        let others = rest.map(\.name)
         let lead = others.isEmpty ? "" : list(others) + (others.count == 1 ? " needs" : " need") + " your input too. "
         return lead + PromptSpeech.sentence(prompt, agent: first.name)
     }

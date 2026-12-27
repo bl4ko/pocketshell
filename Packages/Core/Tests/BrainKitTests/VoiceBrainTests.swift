@@ -1025,6 +1025,65 @@ private func showPrompt(_ rig: StagedRig) async {
     #expect(!rig.commands.dropFirst(sends).contains { $0.contains("send-text") })
 }
 
+@MainActor
+private func twoWaitingAgents() throws -> [BrainAgent] {
+    var agents = HostAgents.parse(try fixture("list-agents.txt"))
+    for index in [0, 2] {
+        agents[index].status = .waiting
+        agents[index].prompt = InteractivePrompt.read(askScreen)
+    }
+    return agents
+}
+
+@MainActor
+@Test func theSecondWaitingAgentIsAskedWithItsOptionsOnceTheFirstIsAnswered() async throws {
+    let rig = try await StagedRig(ScriptedModel([.success([.text("Sure."), .finished("stop")])]))
+    var agents = try twoWaitingAgents()
+    rig.time = 1
+    rig.brain.noteAgents(agents)
+    #expect(await eventually { rig.mouth.spoken.count == 1 })
+    #expect(rig.mouth.spoken[0].hasPrefix("Codex in reviewer needs your input too. Claude in api asks about UniFi"))
+    rig.mouth.settle()
+    rig.time = 60
+    rig.brain.noteAgents(agents)
+    try await Task.sleep(for: .milliseconds(40))
+    #expect(rig.mouth.spoken.count == 1, "the first question is still open")
+
+    agents[0].status = .busy
+    agents[0].prompt = nil
+    rig.ears.partial("and what about")
+    rig.brain.noteAgents(agents)
+    try await Task.sleep(for: .milliseconds(40))
+    #expect(rig.mouth.spoken.count == 1, "the user is speaking")
+    rig.ears.phrase("and what about the weather")
+    #expect(await eventually { rig.mouth.finishes == 1 })
+    rig.mouth.settle()
+    rig.time = 62
+    #expect(await eventually { rig.mouth.spoken.count == 2 })
+    #expect(rig.mouth.spoken[1] == askSentence)
+    #expect(rig.brain.waitingPrompts.map(\.agentName) == ["Codex in reviewer"])
+}
+
+@MainActor
+@Test func aHeldQuestionAnsweredElsewhereIsNotAsked() async throws {
+    let rig = try await StagedRig(ScriptedModel([]))
+    var agents = try twoWaitingAgents()
+    rig.time = 1
+    rig.brain.noteAgents(agents)
+    #expect(await eventually { rig.mouth.spoken.count == 1 })
+    rig.mouth.settle()
+    for index in [2, 0] {
+        agents[index].status = .busy
+        agents[index].prompt = nil
+        rig.time += 10
+        rig.brain.noteAgents(agents)
+    }
+    rig.time += 10
+    try await Task.sleep(for: .milliseconds(40))
+    #expect(!rig.mouth.spoken.contains(askSentence))
+    #expect(rig.brain.waitingPrompts.isEmpty)
+}
+
 private let inventedPrompt =
     "PocketShell should also work with subagents, exposing them to the voice assistant so it can interact with "
     + "and manage them on the user's behalf."

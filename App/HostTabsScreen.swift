@@ -550,7 +550,7 @@ struct HostTabsScreen: View {
                     .foregroundStyle(PocketshellTheme.muted)
                     .fixedSize()
             }
-            .frame(width: uiScale > 1 ? 144 : 118)
+            .frame(width: 144)
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)

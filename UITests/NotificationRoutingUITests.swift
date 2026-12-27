@@ -156,6 +156,16 @@ final class NotificationRoutingUITests: XCTestCase {
         assertHeadersAligned(app)
     }
 
+    func testTerminalHeadersShowTheHostNameAtTheDefaultText() {
+        let app = launchHost(resetTabs: true, arguments: ["-pocketshell.uiScale", "1"])
+        openHostChoice(app).tap()
+        assertTerminalHeaderReadable(app)
+        app.buttons["Back"].tap()
+        openHostChoice(app)
+        app.buttons["Herdr"].tap()
+        assertTerminalHeaderReadable(app, trailing: ["herdr-switcher", "herdr-focus", "terminal.more"])
+    }
+
     private func assertWordmarkOnOneLine(_ app: XCUIApplication) {
         let wordmark = app.staticTexts["wordmark"]
         XCTAssertTrue(wordmark.waitForExistence(timeout: 5))
@@ -164,18 +174,20 @@ final class NotificationRoutingUITests: XCTestCase {
         XCTAssertEqual(inkRuns(wordmark.screenshot().image), "pocketshell".count)
     }
 
-    private func assertTerminalHeaderReadable(_ app: XCUIApplication) {
+    private func assertTerminalHeaderReadable(
+        _ app: XCUIApplication, trailing: [String] = ["tmux-sessions", "terminal.more", "new-tab"]
+    ) {
         let title = app.descendants(matching: .any)["host-switcher"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.label, "notification-host")
         XCTAssertTrue(["connecting", "reconnecting", "disconnected"].contains(title.value as? String))
-        let row = [app.buttons["Back"], title] + ["tmux-sessions", "terminal.more", "new-tab"].map { app.buttons[$0] }
+        let row = [app.buttons["Back"], title] + trailing.map { app.buttons[$0] }
         for (left, right) in zip(row, row.dropFirst()) {
             XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX, "\(left) \(right)")
         }
         XCTAssertLessThanOrEqual(row.last?.frame.maxX ?? .infinity, app.windows.firstMatch.frame.maxX)
         let ellipsisDotAndChevron = 5
-        XCTAssertGreaterThanOrEqual(inkRuns(title.screenshot().image) - ellipsisDotAndChevron, 8)
+        XCTAssertGreaterThanOrEqual(inkRuns(title.screenshot().image) - ellipsisDotAndChevron, 11)
     }
 
     private func inkRuns(_ image: UIImage) -> Int {

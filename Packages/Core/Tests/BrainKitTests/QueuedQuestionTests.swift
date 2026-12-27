@@ -185,6 +185,66 @@ private func answer(_ box: AgentToolbox, _ arguments: String) async throws -> [S
     #expect(mouth.spoken.last?.contains("May I use the deploy role once") == true)
 }
 
+@MainActor
+private func cancellable(_ pane: FakeCodexQueue) async -> AgentToolbox {
+    let box = AgentToolbox(
+        io: .init(
+            exec: { command in
+                await Task.yield()
+                return Task.isCancelled ? nil : pane.exec(command)
+            }, focus: { _ in true }, sleep: { _ in await Task.yield() }))
+    await box.listAgents()
+    return box
+}
+
+@MainActor
+@Test(arguments: ["S-Left", "Enter"])
+func aBargeInNeverLeavesTheQueueOpenForTheNextPrompt(_ key: String) async throws {
+    let pane = FakeCodexQueue([region, access])
+    let box = await cancellable(pane)
+    box.spokenTurns = ["Frankfurt"]
+    box.noteUserTurn()
+    var turn: Task<Void, Never>?
+    pane.onKey = { if $0 == key { turn?.cancel() } }
+    turn = Task {
+        _ = await box.call(.init(id: "1", name: "answer_question", arguments: #"{"option":"2","agent":"api"}"#))
+    }
+    await turn?.value
+    #expect(!pane.isOpen)
+    #expect(pane.answers == (key == "Enter" ? [region.title: "Frankfurt"] : [:]))
+    #expect(box.handedOver.isEmpty, "the user did not hear the next question")
+    pane.onKey = nil
+
+    let answered = pane.answers
+    pane.isOpen = true
+    box.spokenTurns = ["run the tests"]
+    let sent = await box.call(
+        .init(id: "2", name: "send_prompt", arguments: #"{"agent":"api","text":"run the tests"}"#))
+    #expect(pane.answers == answered && !pane.isOpen)
+    #expect(sent.contains("dropped its unanswered questions"))
+    #expect(pane.commands.last?.contains("run the tests") == true)
+}
+
+@MainActor
+@Test func twoTapsAtOnceGiveOneAnswer() async throws {
+    let pane = FakeCodexQueue([region, access])
+    let box = await cancellable(pane)
+    let agent = try #require(box.agents.first)
+    let card = try #require(agent.prompt)
+    async let first = box.answerPrompt(agentID: agent.id, number: 1, expected: card)
+    async let second = box.answerPrompt(agentID: agent.id, number: 1, expected: card)
+    let failures = await [first, second].compactMap(AgentToolbox.failure)
+    #expect(failures.count == 1)
+    #expect(pane.answers == [region.title: "Ljubljana"])
+    #expect(!pane.isOpen)
+}
+
+@Test func enterOnAnOpenQueuedQuestionNeedsConfirmation() async throws {
+    let screen = await FakeCodexQueue.openScreen([region])
+    let action = AgentAction.key(agentID: "a", key: .enter)
+    #expect(SafetyPolicy.question(for: action, agent: nil, screen: screen) != nil)
+}
+
 @Test func escAsksBeforeItInterruptsACodexWithAQueuedQuestion() {
     let agent = BrainAgent(
         kind: .codex, name: "api", location: .tmux(session: "w", windowIndex: 0, windowID: "@1", paneID: "%3"),
@@ -220,11 +280,19 @@ private func answer(_ box: AgentToolbox, _ arguments: String) async throws -> [S
         let noise = Array(
             repeating: #"{"type":"response_item","payload":{"type":"function_call_output","output":"ok"}}"#, count: 3000
         )
+        func said(_ text: String) -> String {
+            #"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u","#
+                + #""content":[{"type":"text","text":"\#(text)"}]}}}"#
+        }
         let lines =
             [
                 #"{"type":"session_meta","payload":{"cwd":"/src/api"}}"#, asked("c0", "From an earlier turn?"),
-                #"{"type":"event_msg","payload":{"type":"task_started"}}"#, asked("c1", "Still open?"),
-            ] + noise + [asked("c2", "Answered already?"), reply]
+                #"{"type":"event_msg","payload":{"type":"task_started"}}"#, asked("c3", "Dropped by a prompt?"),
+                said("check the logs"), asked("c1", "Still open?"),
+            ] + noise + [
+                asked("c2", "Answered already?"), reply,
+                said(#"<send_user_message_question_reply>\n[]\n</send_user_message_question_reply>"#),
+            ]
         try [lines[0], asked("d1", "One?"), asked("d2", "Two?")].joined(separator: "\n").write(
             to: sessions.appendingPathComponent("rollout-2.jsonl"), atomically: true, encoding: .utf8)
         try lines.joined(separator: "\n").write(

@@ -435,6 +435,7 @@ final class FakeCodexQueue: FakePane {
     var interrupted = false
     var mainPrompt = ""
     var hasSessionFile = true
+    var onKey: ((String) -> Void)?
     private var asked: [Question]
     private var replies: [(Question, String)] = []
 
@@ -443,6 +444,12 @@ final class FakeCodexQueue: FakePane {
             .init(title: $0.element.title, options: $0.element.options, index: $0.offset)
         }
         asked = open
+    }
+
+    static func openScreen(_ questions: [(title: String, options: [String])]) -> String {
+        let pane = FakeCodexQueue(questions)
+        pane.isOpen = true
+        return pane.screen()
     }
 
     func ask(_ question: (title: String, options: [String])) {
@@ -464,6 +471,7 @@ final class FakeCodexQueue: FakePane {
     }
 
     override func press(_ key: String) {
+        defer { onKey?(key) }
         guard isOpen else {
             if key == "Escape" { interrupted = true }
             if key == "S-Left", !open.isEmpty { isOpen = true }

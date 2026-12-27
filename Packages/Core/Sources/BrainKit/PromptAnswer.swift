@@ -1,6 +1,7 @@
 import Foundation
 import MonitorKit
 import TmuxKit
+import os
 
 extension AgentToolbox {
     func readPrompts(_ listed: [BrainAgent]) async -> [BrainAgent] {
@@ -137,8 +138,31 @@ extension AgentToolbox {
         return await request(held, agent: agent, screen: prompt.queued == nil ? screen : nil)
     }
 
+    // A barge-in cancels the turn, and a cancelled exec returns nil: the keys run in their own task so that no menu
+    // stays open and takes the next prompt as its answer.
+    func drive(_ agent: BrainAgent, _ body: @escaping @MainActor (PromptDriver) async -> String) async -> String {
+        guard !Task.isCancelled, drivenMenus.insert(agent.id).inserted else {
+            return Self.error("\(agent.spokenName) is still taking the last answer. Nothing was pressed.")
+        }
+        let stopped = OSAllocatedUnfairLock(initialState: false)
+        let driver = PromptDriver(agent: agent, exec: io.exec, sleep: io.sleep) { stopped.withLock { $0 } }
+        let keys = Task { await body(driver) }
+        let result = await withTaskCancellationHandler {
+            await keys.value
+        } onCancel: {
+            stopped.withLock { $0 = true }
+        }
+        drivenMenus.remove(agent.id)
+        if Task.isCancelled { handedOver[agent.id] = nil }
+        return result
+    }
+
     private func showQueued(_ agent: BrainAgent) async -> String {
-        guard let prompt = await PromptDriver(agent: agent, exec: io.exec, sleep: io.sleep).peekQueue() else {
+        await drive(agent) { await self.showQueued(agent, $0) }
+    }
+
+    private func showQueued(_ agent: BrainAgent, _ driver: PromptDriver) async -> String {
+        guard let prompt = await driver.peekQueue() else {
             return Self.error("\(agent.spokenName) has a queued question the app cannot read. Nothing was answered.")
         }
         queuedPrompts[agent.id] = (prompt.queued?.total ?? 1, prompt)
@@ -150,7 +174,10 @@ extension AgentToolbox {
     }
 
     func choose(_ agent: BrainAgent, _ choice: PromptChoice) async -> String {
-        let driver = PromptDriver(agent: agent, exec: io.exec, sleep: io.sleep)
+        await drive(agent) { await self.choose(agent, choice, $0) }
+    }
+
+    private func choose(_ agent: BrainAgent, _ choice: PromptChoice, _ driver: PromptDriver) async -> String {
         switch await driver.run(choice) {
         case .failure(let failure):
             queuedPrompts[agent.id] = nil

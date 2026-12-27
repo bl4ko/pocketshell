@@ -59,6 +59,7 @@ public enum AgentTranscript {
             + arguments.map(HostAgents.shellQuote).joined(separator: " ")
     }
 
+    // A new user message drops Codex's unanswered questions; an answer is a user message too, with its own tag.
     // Codex can keep the session file open in its app-server daemon, so the terminal's pid names no file. Then a
     // session counts only when it is the single one with as many open questions as the screen shows.
     public static func queuedQuestions(_ output: String, count: Int) -> [InteractivePrompt]? {
@@ -77,9 +78,11 @@ public enum AgentTranscript {
             case "task_started", "task_complete", "turn_aborted":
                 open = []
             case "item_completed":
-                guard let item = payload["item"] as? [String: Any], item["delivery"] as? String == "async",
-                    let call = item["id"] as? String
-                else { continue }
+                guard let item = payload["item"] as? [String: Any] else { continue }
+                if item["type"] as? String == "UserMessage", !line.contains("<send_user_message_question_reply>") {
+                    open = []
+                }
+                guard item["delivery"] as? String == "async", let call = item["id"] as? String else { continue }
                 for (index, question) in (item["questions"] as? [[String: Any]] ?? []).enumerated() {
                     guard let title = question["title"] as? String else { continue }
                     open.append(([call, String(index)], title, question["options"] as? [String] ?? []))
@@ -260,10 +263,11 @@ public enum AgentTranscript {
         printf '%s\\n' "$files" | while IFS= read -r t; do
         [ -r "$t" ] && tail -c 20000000 "$t" | grep -qF '"delivery":"async"' || continue
         echo "@@psh-file:$t@@"
-        tail -c 20000000 "$t" | grep -F -e '"delivery":"async"' -e '<send_user_message_question_reply>' -e '"type":"task_' -e '"type":"turn_aborted"' | awk '
+        tail -c 20000000 "$t" | grep -F -e '"delivery":"async"' -e '<send_user_message_question_reply>' -e '"type":"UserMessage"' -e '"type":"task_' -e '"type":"turn_aborted"' | awk '
         { head = substr($0, 1, 200) }
         head ~ /"type":"compacted"/ { next }
         head ~ /"type":"(task_started|task_complete|turn_aborted)"/ { n = 0; next }
+        /"type":"UserMessage"/ && !/<send_user_message_question_reply>/ { n = 0; next }
         { kept[n++] = $0 }
         END { for (i = 0; i < n; i++) print kept[i] }'
         done

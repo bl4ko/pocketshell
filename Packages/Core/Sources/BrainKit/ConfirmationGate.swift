@@ -115,7 +115,8 @@ public enum SafetyPolicy {
                 guard busy || agent?.status == .busy else { return nil }
                 return "Should I interrupt \(name)?"
             case .enter:
-                guard waiting, approval || mentionsRisk(screen ?? "") else { return nil }
+                let queued = screen.map(QueuedQuestions.isOpen) ?? false
+                guard queued || (waiting && (approval || mentionsRisk(screen ?? ""))) else { return nil }
                 return "Should I approve what \(name) is asking?"
             }
         case .answer(_, let digit):

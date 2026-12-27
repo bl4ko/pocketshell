@@ -86,12 +86,14 @@ struct PromptDriver {
 
     let agent: BrainAgent
     let menu: MenuDriver<InteractivePrompt>
+    let stopped: @MainActor () -> Bool
 
     init(
         agent: BrainAgent, exec: @escaping @MainActor (String) async -> String?,
-        sleep: @escaping @MainActor (Duration) async -> Void
+        sleep: @escaping @MainActor (Duration) async -> Void, stopped: @escaping @MainActor () -> Bool = { false }
     ) {
         self.agent = agent
+        self.stopped = stopped
         menu = MenuDriver(
             agent: agent, exec: exec, sleep: sleep, parse: InteractivePrompt.read, same: { $0.sameQuestion($1) })
     }
@@ -103,14 +105,14 @@ struct PromptDriver {
         let collapsed = QueuedQuestions.collapsed(in: screen) != nil
         var parsed = collapsed ? await openQueue() : InteractivePrompt.read(screen)
         if let shown = parsed, shown.queued != nil { parsed = await seek(choice.question, from: shown) }
-        let result = await answer(parsed, choice, screen: screen)
-        if collapsed { await closeQueue() }
+        let result = stopped() ? .failure(interrupted) : await answer(parsed, choice, screen: screen)
+        if collapsed { _ = await closeQueue() }
         return result
     }
 
     func peekQueue() async -> InteractivePrompt? {
         let prompt = await openQueue()
-        await closeQueue()
+        _ = await closeQueue()
         return prompt
     }
 
@@ -119,13 +121,15 @@ struct PromptDriver {
         return await menu.wait { $0.queued != nil }
     }
 
-    private func closeQueue() async {
+    func closeQueue() async -> Bool {
         for _ in 0..<20 {
-            guard let screen = await menu.screen(), QueuedQuestions.isOpen(in: screen) else { return }
+            guard let screen = await menu.screen() else { return false }
+            guard QueuedQuestions.isOpen(in: screen) else { return true }
             let position = InteractivePrompt.read(screen)?.queued
-            guard await menu.press([.shiftRight]) else { return }
+            guard await menu.press([.shiftRight]) else { return false }
             _ = await menu.wait(tries: 4) { $0.queued != position }
         }
+        return false
     }
 
     private func seek(_ question: String, from shown: InteractivePrompt) async -> InteractivePrompt? {
@@ -190,6 +194,7 @@ struct PromptDriver {
                     return .failure(.init("\(name) did not open its notes field. Nothing was answered."))
                 }
             }
+            guard !stopped() else { return .failure(interrupted) }
             guard await menu.type(line(text)) else { return .failure(.init("The host is not connected.")) }
             guard await shows(text, row: takesNotes ? nil : row, in: view) else {
                 return .failure(.init("The typed text did not appear in \(name)'s answer field. Nothing was answered."))
@@ -205,6 +210,7 @@ struct PromptDriver {
             return await settle(prompt, Outcome(answered: [label]))
         }
         guard await reach(prompt, number, label: label) != nil else { return .failure(missed(label)) }
+        guard !stopped() else { return .failure(interrupted) }
         guard await menu.press([.enter]) else { return .failure(.init("The host is not connected.")) }
         return await settle(prompt, Outcome(answered: [label]))
     }
@@ -410,6 +416,10 @@ struct PromptDriver {
         outcome.next = back
         outcome.note = "Some questions are not answered yet, so nothing was submitted. This is the first one."
         return .success(outcome)
+    }
+
+    private var interrupted: PromptError {
+        PromptError("The user spoke before \(name) was answered. Nothing was answered.")
     }
 
     private func missed(_ label: String) -> PromptError {

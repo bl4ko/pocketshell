@@ -98,6 +98,7 @@ public final class VoiceBrain: ObservableObject {
     private var answered: [String: InteractivePrompt] = [:]
     private var notes: [String] = []
     private var driving: [String: TimeInterval] = [:]
+    private var tapped: Set<String> = []
     private var replyTracker = ReplyTracker()
     private var replyOffer: AgentReply?
     private var telling: AgentReply?
@@ -281,7 +282,7 @@ public final class VoiceBrain: ObservableObject {
     public func noteAgents(_ listed: [BrainAgent]) {
         let now = clock()
         driving = driving.filter { $0.value > now }
-        let agents = listed.filter { driving[$0.id] == nil }
+        let agents = listed.filter { driving[$0.id] == nil && !tapped.contains($0.id) }
         answered = answered.filter { id, prompt in
             agents.contains { $0.id == id && $0.prompt?.sameContent(prompt) == true }
         }
@@ -321,18 +322,21 @@ public final class VoiceBrain: ObservableObject {
     }
 
     private func askNextHeldPrompt(_ listed: [BrainAgent]) {
-        events.keepHeld(Set(listed.filter { $0.status == .waiting || driving[$0.id] != nil }.map(\.id)))
+        events.keepHeld(
+            Set(listed.filter { $0.status == .waiting || driving[$0.id] != nil || tapped.contains($0.id) }.map(\.id)))
         let held = Set(events.held.map(\.agentID))
-        guard waitingPrompts.allSatisfy({ held.contains($0.agentID) }), driving.isEmpty, pendingSend == nil,
+        guard waitingPrompts.allSatisfy({ held.contains($0.agentID) }), driving.isEmpty, tapped.isEmpty,
+            pendingSend == nil,
             pendingConfirmation == nil, events.releaseHeld()
         else { return }
         feed(.promptReleased)
     }
 
     public func answer(_ waiting: WaitingPrompt, option number: Int) async {
-        guard isOn else { return }
+        guard isOn, tapped.insert(waiting.agentID).inserted else { return }
         if machine.promptSpeaking { mouth.stop() }
         let result = await toolbox.answerPrompt(agentID: waiting.agentID, number: number, expected: waiting.prompt)
+        tapped.remove(waiting.agentID)
         guard isOn else { return }
         let label = waiting.prompt.options.first { $0.number == number }?.label ?? "option \(number)"
         let failure = AgentToolbox.failure(result)
@@ -743,7 +747,9 @@ public final class VoiceBrain: ObservableObject {
     }
 
     private func noteDelivery(_ call: ToolCall, result: String) {
-        guard AgentToolbox.failure(result) == nil, !result.contains("needs_confirmation") else { return }
+        guard AgentToolbox.failure(result) == nil, !result.contains("needs_confirmation"),
+            !result.contains("\"not_answered\"")
+        else { return }
         let arguments = call.argumentObject
         switch call.name {
         case "answer_question":

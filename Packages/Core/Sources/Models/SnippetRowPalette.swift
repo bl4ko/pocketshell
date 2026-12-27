@@ -20,6 +20,17 @@ extension RGBColor {
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
+    static func readable(_ base: String, on backgrounds: [String], minimum: Double, darken: Bool) -> String {
+        let backgrounds = backgrounds.compactMap { RGBColor(hex: $0) }
+        let steps = stride(from: 0.0, through: 1, by: 0.05).lazy.map {
+            mixed(base, darken ? "000000" : "ffffff", $0)
+        }
+        return steps.first { step in
+            guard let color = RGBColor(hex: step) else { return false }
+            return backgrounds.allSatisfy { color.contrast(with: $0) >= minimum }
+        } ?? base
+    }
+
     private var luminance: Double {
         func linear(_ channel: UInt8) -> Double {
             let value = Double(channel) / 255
@@ -40,11 +51,7 @@ public struct SnippetRowPalette: Equatable, Sendable {
         let light = theme.lightChrome
         func mix(_ amount: Double) -> String { RGBColor.mixed(theme.background, theme.foreground, amount) }
         func readable(_ base: String, on background: String, minimum: Double) -> String {
-            guard let background = RGBColor(hex: background) else { return base }
-            let steps = stride(from: 0.0, through: 1, by: 0.05).lazy.map {
-                RGBColor.mixed(base, light ? "000000" : "ffffff", $0)
-            }
-            return steps.first { (RGBColor(hex: $0)?.contrast(with: background) ?? 0) >= minimum } ?? base
+            RGBColor.readable(base, on: [background], minimum: minimum, darken: light)
         }
         let secondary = light ? "5C6167" : mix(0.72)
         background = light ? "FFFFFF" : mix(0.08)

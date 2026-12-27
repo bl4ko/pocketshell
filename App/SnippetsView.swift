@@ -80,10 +80,10 @@ struct SnippetFormView: View {
         NavigationStack {
             Form {
                 FormRow("Name") {
-                    TextField("Required", text: $name)
+                    TextField("Name", text: $name, prompt: .hint("Required"))
                 }
                 FormRow("Command", stacked: true) {
-                    TextField("Required", text: $command, axis: .vertical)
+                    TextField("Command", text: $command, prompt: .hint("Required"), axis: .vertical)
                         .font(.body.monospaced())
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

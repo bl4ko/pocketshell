@@ -5,22 +5,47 @@ import TmuxKit
 extension AgentToolbox {
     func readPrompts(_ listed: [BrainAgent]) async -> [BrainAgent] {
         var agents = listed
+        for agent in agents where agent.status != .waiting { queuedPrompts[agent.id] = nil }
         for index in agents.indices where agents[index].status == .waiting && agents[index].prompt == nil {
-            guard case .herdr = agents[index].location,
-                let screen = await io.exec(AgentControl.screenCommand(agents[index]))
-            else { continue }
-            agents[index].prompt = InteractivePrompt.read(screen)
+            if case .tmux = agents[index].location, agents[index].kind != .codex { continue }
+            guard let screen = await io.exec(AgentControl.screenCommand(agents[index])) else { continue }
+            agents[index].prompt = await prompt(of: agents[index], screen: screen)
         }
         return agents
     }
 
+    private func prompt(of agent: BrainAgent, screen: String) async -> InteractivePrompt? {
+        if let shown = InteractivePrompt.read(screen) { return shown }
+        guard let count = QueuedQuestions.collapsed(in: screen) else {
+            queuedPrompts[agent.id] = nil
+            return nil
+        }
+        if queuedPrompts[agent.id]?.count != count,
+            let output = await io.exec(AgentControl.questionsCommand(agent))
+        {
+            queuedPrompts[agent.id] = (count, AgentTranscript.queuedQuestions(output, count: count)?.first)
+        }
+        return queuedPrompts[agent.id]?.prompt
+    }
+
     public func answerPrompt(agentID: String, number: Int, expected: InteractivePrompt) async -> String {
         guard let agent = agents.first(where: { $0.id == agentID }) else { return Self.error("That agent is gone.") }
+        if expected.queued != nil {
+            guard let option = expected.options.first(where: { $0.number == number }) else {
+                return Self.error("That option is gone.")
+            }
+            if option.freeText { return Self.error("Say your own answer for \(agent.spokenName).") }
+            let choice = PromptChoice(
+                action: .select, numbers: [number], labels: [option.label], question: expected.question)
+            let result = await perform(.choose(agentID: agentID, choice: choice))
+            handedOver[agentID] = nil
+            return result
+        }
         guard let screen = await io.exec(AgentControl.screenCommand(agent)) else {
             return Self.error("The host is not connected.")
         }
-        guard let current = InteractivePrompt.read(screen), current.question == expected.question,
-            current.options.map(\.label) == expected.options.map(\.label),
+        guard let current = InteractivePrompt.read(screen), current.asks(expected.question),
+            current.sameLabels(expected),
             current.options.contains(where: { $0.number == number })
         else { return Self.error("\(agent.spokenName) no longer asks that question.") }
         return await perform(.answer(agentID: agentID, digit: String(number)))
@@ -31,7 +56,8 @@ extension AgentToolbox {
         guard let screen = await io.exec(AgentControl.screenCommand(agent)) else {
             return Self.error("The host is not connected.")
         }
-        let parsed = InteractivePrompt.read(screen)
+        let parsed = await prompt(of: agent, screen: screen)
+        if parsed == nil, QueuedQuestions.collapsed(in: screen) != nil { return await showQueued(agent) }
         if parsed == nil, AgentStatus.classify(screen) == .busy {
             return Self.error("\(name) is working and shows no question. Nothing was pressed.")
         }
@@ -108,16 +134,30 @@ extension AgentToolbox {
             return await hold(held, question: PromptFidelity.readBack(text, agent: name))
         }
         if userChose(choice, prompt: prompt, options: options, agent: agent) { return await perform(held) }
-        return await request(held, agent: agent, screen: screen)
+        return await request(held, agent: agent, screen: prompt.queued == nil ? screen : nil)
+    }
+
+    private func showQueued(_ agent: BrainAgent) async -> String {
+        guard let prompt = await PromptDriver(agent: agent, exec: io.exec, sleep: io.sleep).peekQueue() else {
+            return Self.error("\(agent.spokenName) has a queued question the app cannot read. Nothing was answered.")
+        }
+        queuedPrompts[agent.id] = (prompt.queued?.total ?? 1, prompt)
+        handedOver[agent.id] = prompt
+        return Self.json([
+            "status": "not_answered", "question": PromptSpeech.summary(prompt),
+            "instruction": "Nothing was answered. Ask the user this question and wait for their answer.",
+        ])
     }
 
     func choose(_ agent: BrainAgent, _ choice: PromptChoice) async -> String {
         let driver = PromptDriver(agent: agent, exec: io.exec, sleep: io.sleep)
         switch await driver.run(choice) {
         case .failure(let failure):
+            queuedPrompts[agent.id] = nil
             return Self.error(failure.message)
         case .success(let outcome):
             handedOver[agent.id] = outcome.next
+            queuedPrompts[agent.id] = outcome.next.flatMap { next in next.queued.map { ($0.total, next) } }
             var extra: [String: Any] = [:]
             if choice.action == .toggle { extra["checked"] = outcome.answered }
             if let next = outcome.next { extra["next"] = PromptSpeech.summary(next) }
@@ -162,7 +202,7 @@ extension AgentToolbox {
 
 extension InteractivePrompt {
     public func sameContent(_ other: InteractivePrompt) -> Bool {
-        sameQuestion(other) && context == other.context && options.map(\.label) == other.options.map(\.label)
+        sameQuestion(other) && context == other.context && sameLabels(other)
     }
 }
 

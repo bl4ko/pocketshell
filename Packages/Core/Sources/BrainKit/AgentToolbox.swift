@@ -29,6 +29,7 @@ public final class AgentToolbox {
         }
     }
 
+    var queuedPrompts: [String: (count: Int, prompt: InteractivePrompt?)] = [:]
     public private(set) var agents: [BrainAgent] = []
     public internal(set) var handedOver: [String: InteractivePrompt] = [:]
     public internal(set) var promptsAtTurn: [String: [InteractivePrompt]] = [:]
@@ -399,7 +400,7 @@ public final class AgentToolbox {
                 + "final review; cancel presses Esc. text types the user's own words into the free-text option "
                 + "(Type something / None of the above) and submits them. One call answers the current question; "
                 + "the result shows the next question of a multi-question dialog, which the app submits only once "
-                + "every question is answered.",
+                + "every question is answered. It also answers a question Codex has queued while it keeps working.",
             [
                 "agent": agentParameter,
                 "option": .object(["type": "string", "description": "Option number, or words from its label."]),

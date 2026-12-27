@@ -124,6 +124,7 @@ public enum HostAgents {
     }
 
     static func status(screen: String, sessionStatus: String?) -> BrainAgent.Status {
+        if QueuedQuestions.collapsed(in: screen) != nil || QueuedQuestions.isOpen(in: screen) { return .waiting }
         if let detected = AgentStatus.detectAgent(screen) {
             switch detected {
             case .busy: return .busy

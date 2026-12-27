@@ -413,3 +413,146 @@ final class FakeCodexAsk: FakePane {
         return lines.joined(separator: "\n")
     }
 }
+
+/// Codex 0.180: the queue reopens on the question viewed last, does not wrap, and Shift+Right leaves it only from the
+/// first question. In the main prompt Esc interrupts the turn.
+@MainActor
+final class FakeCodexQueue: FakePane {
+    struct Question {
+        var title: String
+        var options: [String] = []
+        var call = "call_1"
+        var index = 0
+    }
+
+    var open: [Question]
+    var answers: [String: String] = [:]
+    var skipped: [String] = []
+    var isOpen = false
+    var index = 0
+    var focus = 0
+    var typed = ""
+    var interrupted = false
+    var mainPrompt = ""
+    var hasSessionFile = true
+    private var asked: [Question]
+    private var replies: [(Question, String)] = []
+
+    init(_ questions: [(title: String, options: [String])]) {
+        open = questions.enumerated().map {
+            .init(title: $0.element.title, options: $0.element.options, index: $0.offset)
+        }
+        asked = open
+    }
+
+    func ask(_ question: (title: String, options: [String])) {
+        open.append(.init(title: question.title, options: question.options, call: "call_\(asked.count + 1)"))
+        asked.append(open[open.count - 1])
+    }
+
+    override func exec(_ command: String) -> String? {
+        if command.contains("list-panes") {
+            commands.append(command)
+            return "@@psh-tmux:%3|4101|codex|work|2|@7|api@@\n@@psh-cwd@@\n/home/dev/src/api\n@@psh-screen@@\n"
+                + screen()
+        }
+        if command.contains("send_user_message_question_reply") {
+            commands.append(command)
+            return hasSessionFile ? sessionFile() : "@@psh-none@@"
+        }
+        return super.exec(command)
+    }
+
+    override func press(_ key: String) {
+        guard isOpen else {
+            if key == "Escape" { interrupted = true }
+            if key == "S-Left", !open.isEmpty { isOpen = true }
+            return
+        }
+        let rows = max(open[index].options.count + 1, 1)
+        switch key {
+        case "Up": focus = (focus + rows - 1) % rows
+        case "Down": focus = (focus + 1) % rows
+        case "S-Left": show(min(index + 1, open.count - 1))
+        case "S-Right": index == 0 ? isOpen = false : show(index - 1)
+        case "Escape": isOpen = false
+        case "C-]":
+            skipped.append(open[index].title)
+            drop()
+        case "Enter":
+            let options = open[index].options
+            let answer = focus < options.count ? options[focus] : typed
+            guard !answer.isEmpty else { return }
+            answers[open[index].title] = answer
+            replies.append((open[index], answer))
+            drop()
+        default:
+            if let digit = Int(key) { type(String(digit)) }
+        }
+    }
+
+    override func type(_ text: String) {
+        guard isOpen else { return mainPrompt += text }
+        if focus == open[index].options.count { typed += text }
+    }
+
+    private func show(_ next: Int) {
+        guard next != index else { return }
+        (index, focus, typed) = (next, 0, "")
+    }
+
+    private func drop() {
+        open.remove(at: index)
+        (index, focus, typed) = (min(index, max(open.count - 1, 0)), 0, "")
+        if open.isEmpty { isOpen = false }
+    }
+
+    override func screen() -> String {
+        var lines = ["• Working (22m 52s • esc to interrupt)", ""]
+        if !open.isEmpty { lines += ["• Queued follow-up inputs"] }
+        if isOpen {
+            let question = open[index]
+            if open.count > 1 { lines += ["", "  \(index + 1) of \(open.count)"] }
+            lines += ["", "  " + question.title.replacingOccurrences(of: "`", with: ""), ""]
+            if question.options.isEmpty {
+                lines += ["  " + (typed.isEmpty ? "Type your answer" : typed)]
+            } else {
+                for (row, label) in (question.options + [typed.isEmpty ? "Other" : typed]).enumerated() {
+                    lines.append("  \(row == focus ? "›" : " ") \(row + 1). \(label)")
+                }
+            }
+            let back = index == 0 ? "main prompt" : "prev question"
+            lines += ["", "  enter submit   ⌃] skip   ⇧→ \(back)"]
+        } else {
+            if !open.isEmpty {
+                lines += ["  ? \(open.count) question\(open.count == 1 ? "" : "s")", "    ⇧← to answer", ""]
+            }
+            lines += ["› Ask Codex to do anything", "", "  Context 3% used"]
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func sessionFile() -> String {
+        func line(_ payload: [String: Any]) -> String {
+            let data = try? JSONSerialization.data(withJSONObject: ["payload": payload])
+            return String(decoding: data ?? Data(), as: UTF8.self)
+        }
+        var lines = ["@@psh-file:/home/dev/rollout.jsonl@@", line(["type": "task_started"])]
+        for (call, group) in Dictionary(grouping: asked, by: \.call).sorted(by: { $0.key < $1.key }) {
+            let questions: [[String: Any]] = group.map {
+                ["title": $0.title, "options": $0.options.isEmpty ? NSNull() : $0.options as Any]
+            }
+            let item: [String: Any] = ["id": call, "delivery": "async", "questions": questions]
+            lines.append(line(["type": "item_completed", "item": item]))
+        }
+        for (question, answer) in replies {
+            let id = #"["request_user_input_async","\#(question.call)",\#(question.index)]"#
+            let reply = try? JSONSerialization.data(withJSONObject: [["answer": answer, "questionItemId": id]])
+            let text =
+                "<send_user_message_question_reply>\n" + String(decoding: reply ?? Data(), as: UTF8.self)
+                + "\n</send_user_message_question_reply>"
+            lines.append(line(["type": "message", "role": "user", "content": [["type": "input_text", "text": text]]]))
+        }
+        return lines.joined(separator: "\n")
+    }
+}

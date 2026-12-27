@@ -25,6 +25,7 @@ public struct InteractivePrompt: Equatable, Sendable {
         public var isTypeSomething: Bool {
             ["type something", "none of the above"].contains(
                 label.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                || (freeText && label == "Other")
         }
     }
 
@@ -35,6 +36,16 @@ public struct InteractivePrompt: Equatable, Sendable {
         public init(label: String, answered: Bool) {
             self.label = label
             self.answered = answered
+        }
+    }
+
+    public struct QueuePosition: Equatable, Sendable {
+        public var index: Int
+        public var total: Int
+
+        public init(index: Int, total: Int) {
+            self.index = index
+            self.total = total
         }
     }
 
@@ -59,6 +70,7 @@ public struct InteractivePrompt: Equatable, Sendable {
     public var moreAbove = false
     public var moreBelow = false
     public var numbered = true
+    public var queued: QueuePosition?
 
     public init(header: String? = nil, question: String, context: [String] = [], options: [Option]) {
         self.header = header
@@ -80,8 +92,20 @@ public struct InteractivePrompt: Equatable, Sendable {
     }
 
     public func sameQuestion(_ other: InteractivePrompt) -> Bool {
-        question == other.question && isReview == other.isReview && progress?.index == other.progress?.index
+        asks(other.question) && isReview == other.isReview && progress?.index == other.progress?.index
             && tabs.map(\.label) == other.tabs.map(\.label)
+    }
+
+    public func asks(_ text: String) -> Bool { Self.sameWords(question, text) }
+
+    public func sameLabels(_ other: InteractivePrompt) -> Bool {
+        options.count == other.options.count
+            && zip(options, other.options).allSatisfy { Self.sameWords($0.label, $1.label) }
+    }
+
+    // Harnesses wrap long words and drop Markdown marks, so the same text differs in more than its spacing.
+    public static func sameWords(_ one: String, _ other: String) -> Bool {
+        one == other || one.filter { !" \n`*_".contains($0) } == other.filter { !" \n`*_".contains($0) }
     }
 
     public static func read(_ screen: String) -> InteractivePrompt? {
@@ -91,6 +115,7 @@ public struct InteractivePrompt: Equatable, Sendable {
     public static func read(lines raw: [String]) -> InteractivePrompt? {
         var lines = raw.map(clean)
         while lines.last?.isEmpty == true { lines.removeLast() }
+        if let queued = QueuedQuestions.read(lines) { return queued }
         let tail = lines.indices.filter { !lines[$0].isEmpty }.suffix(3)
         guard let footer = tail.last(where: { isFooter(lines[$0]) }) else { return review(lines) }
         guard let found = numberedRows(lines, footer: footer) ?? plainRows(lines, footer: footer) else { return nil }
@@ -286,7 +311,7 @@ public struct InteractivePrompt: Equatable, Sendable {
         return (header, question, context, tabs)
     }
 
-    private static func optionRow(_ line: String) -> (Option, String?)? {
+    static func optionRow(_ line: String) -> (Option, String?)? {
         guard let match = line.firstMatch(of: /^\s*([❯›>↑↓])?\s*(\d{1,2})\.\s+(\S.*)$/),
             let number = Int(match.2), number > 0
         else { return nil }
@@ -329,7 +354,7 @@ public struct InteractivePrompt: Equatable, Sendable {
         return trimmed.count >= 3 && trimmed.allSatisfy { "─━═╌┄-".contains($0) }
     }
 
-    private static func clean(_ line: String) -> String {
+    static func clean(_ line: String) -> String {
         var text = line.replacingOccurrences(of: "\u{0}", with: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
         while let last = text.last, last.isWhitespace || "│┃╮╯".contains(last) { text.removeLast() }
         let lead = text.prefix { $0 == " " }

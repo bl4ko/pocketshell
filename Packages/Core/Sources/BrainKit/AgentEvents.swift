@@ -157,7 +157,7 @@ public enum PromptSpeech {
         for option in prompt.choices.prefix(5) {
             parts.append("Option \(option.number), \(spokenLabel(option.label)).")
         }
-        parts.append(closing)
+        if !prompt.choices.isEmpty { parts.append(closing) }
         return parts.joined(separator: " ")
     }
 

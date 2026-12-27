@@ -64,6 +64,30 @@ final class NotificationRoutingUITests: XCTestCase {
         XCTAssertEqual(card.value as? String, "No preview yet")
     }
 
+    func testNewTabDimsTheTmuxRowWhileTheHostIsUnreachable() {
+        for theme in ["Default", "Pocketshell Light"] {
+            let app = launchHost(resetTabs: true, arguments: ["-pocketshell.terminalTheme", theme])
+            openHostChoice(app).tap()
+            let newTab = app.buttons["new-tab"]
+            XCTAssertTrue(newTab.waitForExistence(timeout: 10))
+            newTab.tap()
+            let shell = app.buttons["session-plain-shell"]
+            let tmux = app.buttons["session-new-tmux"]
+            XCTAssertTrue(shell.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.descendants(matching: .any)["session-connection-status"].firstMatch.exists)
+            XCTAssertTrue(shell.isEnabled)
+            XCTAssertFalse(tmux.isEnabled)
+            XCTAssertEqual(tmux.frame.height, shell.frame.height, accuracy: 0.5)
+            let enabled = RowInk(shell)
+            let disabled = RowInk(tmux)
+            XCTAssertLessThan(RowInk.distance(enabled.icon, enabled.text), 24, "\(theme): \(enabled)")
+            XCTAssertLessThan(RowInk.distance(disabled.icon, disabled.text), 24, "\(theme): \(disabled)")
+            XCTAssertLessThan(disabled.iconContrast, enabled.iconContrast, "\(theme): \(disabled) \(enabled)")
+            XCTAssertLessThan(disabled.textContrast, enabled.textContrast, "\(theme): \(disabled) \(enabled)")
+            app.terminate()
+        }
+    }
+
     func testRetryDelayCountsDownBetweenAttempts() throws {
         let app = launchNotification(backend: nil, session: "work", windowIndex: 7)
         let status = app.descendants(matching: .any)["connection-status"]

@@ -1532,6 +1532,11 @@ final class SmokeUITests: XCTestCase {
         let window = app.buttons["session-window-\(session)-0"]
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         XCTAssertTrue(window.label.contains("0: pshwin"), window.label)
+        let shellInk = RowInk(app.buttons["session-plain-shell"])
+        let newSessionInk = RowInk(newSession)
+        XCTAssertTrue(newSession.isEnabled)
+        XCTAssertLessThan(RowInk.distance(shellInk.text, newSessionInk.text), 24, "\(shellInk) \(newSessionInk)")
+        XCTAssertLessThan(RowInk.distance(shellInk.icon, newSessionInk.icon), 24, "\(shellInk) \(newSessionInk)")
         keepScreenshot("new-tab-sessions")
         app.buttons["new-tab-cancel"].tap()
         XCTAssertTrue(newSession.waitForNonExistence(timeout: 5))

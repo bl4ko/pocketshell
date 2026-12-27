@@ -64,6 +64,20 @@ struct SessionConnectionNotice: View {
     }
 }
 
+private struct ActionRowLabelStyle: LabelStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        if isEnabled {
+            Label(configuration)
+        } else {
+            Label(configuration)
+                .foregroundStyle(PocketshellTheme.faint)
+                .listItemTint(PocketshellTheme.faint)
+        }
+    }
+}
+
 struct WindowDashboardSheet: View {
     enum Target {
         case shell
@@ -104,6 +118,7 @@ struct WindowDashboardSheet: View {
                     .accessibilityIdentifier("session-new-tmux")
                     .disabled(!connection.phase.canListSessions)
                 }
+                .labelStyle(ActionRowLabelStyle())
                 .listRowBackground(PocketshellTheme.surface)
                 SessionConnectionNotice(phase: connection.phase)
                 if !herdrSessions.isEmpty {

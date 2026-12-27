@@ -14,6 +14,7 @@ public enum MenuKey: String, Equatable, Sendable {
     case shiftLeft = "shift+left"
     case shiftRight = "shift+right"
     case ctrlBracket = "ctrl+]"
+    case ctrlU = "ctrl+u"
 
     var tmuxName: String {
         switch self {
@@ -24,6 +25,7 @@ public enum MenuKey: String, Equatable, Sendable {
         case .shiftLeft: "S-Left"
         case .shiftRight: "S-Right"
         case .ctrlBracket: "C-]"
+        case .ctrlU: "C-u"
         default: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         }
     }

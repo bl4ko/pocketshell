@@ -186,34 +186,16 @@ private func answer(_ box: AgentToolbox, _ arguments: String) async throws -> [S
 }
 
 @MainActor
-private func cancellable(_ pane: FakeCodexQueue) async -> AgentToolbox {
-    let box = AgentToolbox(
-        io: .init(
-            exec: { command in
-                await Task.yield()
-                return Task.isCancelled ? nil : pane.exec(command)
-            }, focus: { _ in true }, sleep: { _ in await Task.yield() }))
-    await box.listAgents()
-    return box
-}
-
-@MainActor
 @Test(arguments: ["S-Left", "Enter"])
 func aBargeInNeverLeavesTheQueueOpenForTheNextPrompt(_ key: String) async throws {
     let pane = FakeCodexQueue([region, access])
-    let box = await cancellable(pane)
+    let box = await cancellableToolbox(pane)
     box.spokenTurns = ["Frankfurt"]
     box.noteUserTurn()
-    var turn: Task<Void, Never>?
-    pane.onKey = { if $0 == key { turn?.cancel() } }
-    turn = Task {
-        _ = await box.call(.init(id: "1", name: "answer_question", arguments: #"{"option":"2","agent":"api"}"#))
-    }
-    await turn?.value
+    await answer(box, pane, #"{"option":"2","agent":"api"}"#, interruptedAt: .key(key))
     #expect(!pane.isOpen)
     #expect(pane.answers == (key == "Enter" ? [region.title: "Frankfurt"] : [:]))
     #expect(box.handedOver.isEmpty, "the user did not hear the next question")
-    pane.onKey = nil
 
     let answered = pane.answers
     pane.isOpen = true
@@ -226,9 +208,33 @@ func aBargeInNeverLeavesTheQueueOpenForTheNextPrompt(_ key: String) async throws
 }
 
 @MainActor
+@Test func aTypedAnswerTheUserContinuesIsNotSentAndDoesNotMixWithTheNext() async throws {
+    let pane = FakeCodexQueue([name, access])
+    let box = await cancellableToolbox(pane)
+    box.spokenTurns = ["archive"]
+    box.noteUserTurn()
+    await answer(box, pane, #"{"text":"archive","agent":"api"}"#, interruptedAt: .text("archive"))
+    #expect(pane.answers.isEmpty && !pane.isOpen)
+
+    box.spokenTurns = ["archive 2026"]
+    box.noteUserTurn()
+    #expect(try await answer(box, #"{"text":"archive 2026","agent":"api"}"#)["done"] != nil)
+    #expect(pane.answers == [name.title: "archive 2026"])
+}
+
+@MainActor
+@Test func textAlreadyInTheAnswerFieldIsNeverSentWithTheAnswer() async throws {
+    let pane = FakeCodexQueue([name])
+    pane.typed = "draft"
+    let box = await toolbox(pane, turns: ["archive"])
+    #expect(try await answer(box, #"{"text":"archive","agent":"api"}"#)["error"] != nil)
+    #expect(pane.answers.isEmpty && pane.typed == "draft")
+}
+
+@MainActor
 @Test func twoTapsAtOnceGiveOneAnswer() async throws {
     let pane = FakeCodexQueue([region, access])
-    let box = await cancellable(pane)
+    let box = await cancellableToolbox(pane)
     let agent = try #require(box.agents.first)
     let card = try #require(agent.prompt)
     async let first = box.answerPrompt(agentID: agent.id, number: 1, expected: card)

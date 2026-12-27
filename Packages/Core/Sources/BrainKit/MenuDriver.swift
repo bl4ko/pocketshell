@@ -39,17 +39,19 @@ public struct MenuDriver<View: MenuView> {
     let sleep: @MainActor (Duration) async -> Void
     let parse: (String) -> View?
     let same: (View, View) -> Bool
+    let stopped: @MainActor () -> Bool
 
     public init(
         agent: BrainAgent, exec: @escaping @MainActor (String) async -> String?,
         sleep: @escaping @MainActor (Duration) async -> Void, parse: @escaping (String) -> View?,
-        same: @escaping (View, View) -> Bool
+        same: @escaping (View, View) -> Bool, stopped: @escaping @MainActor () -> Bool = { false }
     ) {
         self.agent = agent
         self.exec = exec
         self.sleep = sleep
         self.parse = parse
         self.same = same
+        self.stopped = stopped
     }
 
     public func screen() async -> String? {
@@ -58,11 +60,13 @@ public struct MenuDriver<View: MenuView> {
 
     public func press(_ keys: [MenuKey]) async -> Bool {
         guard !keys.isEmpty else { return true }
+        guard !stopped() else { return false }
         return await exec(AgentControl.keysCommand(agent, keys)) != nil
     }
 
     public func type(_ text: String) async -> Bool {
-        await exec(AgentControl.textCommand(agent, text: text)) != nil
+        guard !stopped() else { return false }
+        return await exec(AgentControl.textCommand(agent, text: text)) != nil
     }
 
     public func wait(tries: Int = 12, _ condition: (View) -> Bool) async -> View? {

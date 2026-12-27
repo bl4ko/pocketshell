@@ -648,6 +648,9 @@ public final class SessionToolbox {
 
     private func type(_ text: String, enter: Bool, into session: BrainSession) async -> String {
         guard let endpoint = endpoint(session) else { return Self.error("Nothing to type into there.") }
+        if let screen = await screenText(session), QueuedQuestions.isOpen(in: screen) {
+            return Self.error("An open question there would take the text as its answer. Nothing was typed.")
+        }
         let done = AgentToolbox.done(enter ? "Sent." : "Typed.")
         if case .local(let tab) = endpoint {
             return io.type(tab, text + (enter ? "\r" : "")) ? done : Self.error("The tab is not connected.")
@@ -786,7 +789,7 @@ public final class SessionToolbox {
                 return "Should I press enter in the \(session.spokenName)? I could not check what is on screen."
             }
             let lastLine = screen.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            if SafetyPolicy.isApprovalPrompt(screen)
+            if SafetyPolicy.isApprovalPrompt(screen) || QueuedQuestions.isOpen(in: screen)
                 || (AgentStatus.classify(screen) == .waiting && SafetyPolicy.mentionsRisk(screen))
                 || SafetyPolicy.mentionsRisk(String(lastLine ?? ""))
             {

@@ -467,3 +467,31 @@ private func spoke(_ pane: FakePane, _ turn: String) async -> AgentToolbox {
     #expect(done == #"{"done":"Answered."}"#)
     #expect(held.chosen == "Yes")
 }
+
+@MainActor
+@Test func aCheckboxAnswerTheUserInterruptsStopsAtOnceAndIsNotSubmitted() async throws {
+    let pane = FakeClaudeAsk([checks()])
+    pane.listsScreen = true
+    let box = await cancellableToolbox(pane)
+    box.spokenTurns = ["unit tests and lint"]
+    box.noteUserTurn()
+    await answer(box, pane, #"{"options":["1","3"],"agent":"api"}"#, interruptedAt: .key("Space"))
+    #expect(pane.checked[0] == [0] && pane.outcome == nil)
+    #expect(pane.pressedKeys == ["Space"])
+}
+
+@MainActor
+@Test(arguments: [FakeInput.key("Enter"), .text("archive")])
+func aCodexNoteTheUserInterruptsIsClearedAndNotSubmitted(_ input: FakeInput) async throws {
+    let pane = FakeCodexAsk([.init(text: "Which bucket?", options: [("Old", ""), ("New", "")])])
+    let agent = BrainAgent(kind: .codex, name: "api", location: claudeAgent.location, status: .waiting)
+    var stopped = false
+    pane.onInput = { if $0 == input { stopped = true } }
+    let driver = PromptDriver(agent: agent, exec: { pane.exec($0) }, sleep: { _ in }, stopped: { stopped })
+    let choice = PromptChoice(action: .select, text: "archive", textRow: 3, question: "Which bucket?")
+    guard case .failure = await driver.run(choice) else {
+        Issue.record("the interrupted note was submitted")
+        return
+    }
+    #expect(pane.outcome == nil && pane.notes[0] == nil && !pane.notesFocus)
+}

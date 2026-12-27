@@ -30,6 +30,7 @@ class FakePane {
     var commands: [String] = []
     var inputs: [FakeInput] = []
     var listsScreen = false
+    var onInput: ((FakeInput) -> Void)?
 
     func exec(_ command: String) -> String? {
         commands.append(command)
@@ -46,6 +47,7 @@ class FakePane {
                 if text.count == 1, let digit = Int(text) { press("\(digit)") } else { type(text) }
             case .key(let key): press(key)
             }
+            onInput?(input)
         }
         return ""
     }
@@ -62,6 +64,29 @@ class FakePane {
             }
         }
     }
+}
+
+/// Drops every command of a cancelled turn, like the SSH exec does.
+@MainActor
+func cancellableToolbox(_ pane: FakePane) async -> AgentToolbox {
+    let box = AgentToolbox(
+        io: .init(
+            exec: { command in
+                await Task.yield()
+                return Task.isCancelled ? nil : pane.exec(command)
+            }, focus: { _ in true }, sleep: { _ in await Task.yield() }))
+    await box.listAgents()
+    return box
+}
+
+/// The user speaks right after `input` reached the pane.
+@MainActor
+func answer(_ box: AgentToolbox, _ pane: FakePane, _ arguments: String, interruptedAt input: FakeInput) async {
+    var turn: Task<Void, Never>?
+    pane.onInput = { if $0 == input { turn?.cancel() } }
+    turn = Task { _ = await box.call(.init(id: "1", name: "answer_question", arguments: arguments)) }
+    await turn?.value
+    pane.onInput = nil
 }
 
 @MainActor
@@ -122,6 +147,8 @@ final class FakeClaudeAsk: FakePane {
             }
         case "Space":
             if question.multi, !onButton { toggle(focus) }
+        case "C-u":
+            if focus == rowCount - 1 { other[index] = nil }
         case "Enter":
             if question.multi {
                 if onButton { advance(label: summary()) } else { toggle(focus) }
@@ -321,11 +348,12 @@ final class FakeCodexAsk: FakePane {
             index = max(0, min(questions.count - 1, index + (key == "Left" ? -1 : 1)))
         case "Escape":
             if notesFocus {
-                notesFocus = false
-                notes[index] = nil
+                clearNotes()
             } else {
                 outcome = "interrupted"
             }
+        case "Tab":
+            if notesFocus { clearNotes() }
         case "Enter":
             if !notesFocus, current == rowCount - 1 {
                 notesFocus = true
@@ -344,6 +372,11 @@ final class FakeCodexAsk: FakePane {
     override func type(_ text: String) {
         guard outcome == nil, notesFocus else { return }
         notes[index, default: ""] += text
+    }
+
+    private func clearNotes() {
+        notesFocus = false
+        notes[index] = nil
     }
 
     private func commit() {
@@ -432,10 +465,10 @@ final class FakeCodexQueue: FakePane {
     var index = 0
     var focus = 0
     var typed = ""
+    var drafts: [String: String] = [:]
     var interrupted = false
     var mainPrompt = ""
     var hasSessionFile = true
-    var onKey: ((String) -> Void)?
     private var asked: [Question]
     private var replies: [(Question, String)] = []
 
@@ -471,7 +504,6 @@ final class FakeCodexQueue: FakePane {
     }
 
     override func press(_ key: String) {
-        defer { onKey?(key) }
         guard isOpen else {
             if key == "Escape" { interrupted = true }
             if key == "S-Left", !open.isEmpty { isOpen = true }
@@ -484,6 +516,7 @@ final class FakeCodexQueue: FakePane {
         case "S-Left": show(min(index + 1, open.count - 1))
         case "S-Right": index == 0 ? isOpen = false : show(index - 1)
         case "Escape": isOpen = false
+        case "C-u": typed = ""
         case "C-]":
             skipped.append(open[index].title)
             drop()
@@ -506,6 +539,8 @@ final class FakeCodexQueue: FakePane {
 
     private func show(_ next: Int) {
         guard next != index else { return }
+        drafts[open[index].title] = typed
+        defer { typed = drafts[open[index].title] ?? "" }
         (index, focus, typed) = (next, 0, "")
     }
 

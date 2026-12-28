@@ -16,10 +16,14 @@ public enum AgentAction: Equatable, Sendable {
 public struct PendingConfirmation: Equatable, Sendable {
     public let action: AgentAction
     public let question: String
+    public let announced: Bool
+    public let prompt: InteractivePrompt?
 
-    public init(action: AgentAction, question: String) {
+    public init(action: AgentAction, question: String, announced: Bool = false, prompt: InteractivePrompt? = nil) {
         self.action = action
         self.question = question
+        self.announced = announced
+        self.prompt = prompt
     }
 }
 
@@ -34,16 +38,18 @@ public struct ConfirmationGate: Sendable {
 
     public init() {}
 
-    public mutating func hold(_ action: AgentAction, question: String) {
-        pending = PendingConfirmation(action: action, question: question)
+    public mutating func hold(
+        _ action: AgentAction, question: String, announced: Bool = false, prompt: InteractivePrompt? = nil
+    ) {
+        pending = PendingConfirmation(action: action, question: question, announced: announced, prompt: prompt)
     }
 
     public mutating func resolve(userTurn: String) -> Resolution {
         let words = Self.words(userTurn)
-        guard !words.allSatisfy(Self.fillers.contains) else { return .none }
+        guard !words.allSatisfy(Self.fillers.contains) || userTurn.contains(where: \.isNumber) else { return .none }
         guard let pending else { return .none }
         self.pending = nil
-        if Self.confirms(userTurn, pending.action) {
+        if pending.announced ? Self.isOnlyYes(userTurn, pending) : Self.confirms(userTurn, pending.action) {
             return .confirmed(pending)
         }
         return .declined(pending)
@@ -52,14 +58,53 @@ public struct ConfirmationGate: Sendable {
     public static func confirms(_ text: String, _ action: AgentAction) -> Bool {
         if isAffirmative(text) { return true }
         guard case .choose(_, let choice) = action, !choice.labels.isEmpty else { return false }
-        let label = Set(words(choice.labels.joined(separator: " ")))
-        let said = words(text)
-        if isAffirmative(said.filter { !(negations.contains($0) && label.contains($0)) }.joined(separator: " ")) {
-            return true
-        }
-        guard !said.contains(where: { negations.contains($0) && !label.contains($0) }) else { return false }
+        let said = droppingLabel(words(text), choice)
+        if isAffirmative(said.joined(separator: " ")) { return true }
+        guard !said.contains(where: negations.contains) else { return false }
         let options = zip(choice.numbers, choice.labels).map { InteractivePrompt.Option(number: $0, label: $1) }
         return ExplicitChoice.named(choice, by: text, in: options, plain: false)
+    }
+
+    /// "Yes, don't ask again" restates its option; "don't do it" does not, although the label also says "don't".
+    private static func droppingLabel(_ said: [String], _ choice: PromptChoice) -> [String] {
+        for label in choice.labels.map(words) {
+            if label.first == "no", let verb = said.firstIndex(where: ["choose", "pick", "select"].contains),
+                said[(verb + 1)...].first == "no"
+            {
+                return Array(said[..<verb] + said[(verb + 2)...])
+            }
+            for length in stride(from: min(said.count, label.count), through: min(3, label.count), by: -1) {
+                for start in 0...(said.count - length) {
+                    let run = said[start..<(start + length)]
+                    guard (0...(label.count - length)).contains(where: { label[$0..<($0 + length)] == run }) else {
+                        continue
+                    }
+                    return Array(said[..<start] + said[(start + length)...])
+                }
+            }
+        }
+        return said
+    }
+
+    // An announced action runs without a yes, so only these phrases run it early and everything else cancels it.
+    static func isOnlyYes(_ text: String, _ pending: PendingConfirmation) -> Bool {
+        var agreeing = agreeing
+        var said = text.contains(where: \.isNumber) ? ExplicitChoice.words(text) : words(text)
+        switch pending.action {
+        case .choose(_, let choice):
+            let rest = droppingLabel(said, choice)
+            if rest.count < said.count, rest.allSatisfy(agreeing.union(neutral).contains) { return true }
+            if let row = ExplicitChoice.position(said.filter { !agreeing.union(neutral).contains($0) }, pending.prompt)
+            {
+                return [row] == choice.numbers
+            }
+        case .close, .session(.close): agreeing.insert("close")
+        case .sendPrompt, .session(.send): agreeing.insert("send")
+        case .key(_, .esc), .key(_, .ctrlC): agreeing.insert("interrupt")
+        default: break
+        }
+        said.removeAll(where: neutral.contains)
+        return !said.isEmpty && said.allSatisfy(agreeing.contains)
     }
 
     public mutating func cancel() {
@@ -71,7 +116,13 @@ public struct ConfirmationGate: Sendable {
         guard !words.isEmpty, words.count <= 7 else { return false }
         if words.contains(where: negations.contains) { return false }
         let phrase = " " + words.joined(separator: " ") + " "
+        if hesitations.contains(where: { phrase.contains(" \($0) ") }) { return false }
         return affirmatives.contains { phrase.contains(" \($0) ") }
+    }
+
+    static func isRefusal(_ text: String) -> Bool {
+        let words = words(text)
+        return !words.isEmpty && words.allSatisfy(negations.contains)
     }
 
     static func words(_ text: String) -> [String] {
@@ -88,6 +139,11 @@ public struct ConfirmationGate: Sendable {
     private static let negations: Set<String> = [
         "no", "not", "don't", "dont", "nope", "wait", "stop", "cancel", "never", "hold", "but", "instead",
         "nah", "actually", "later", "change",
+        "abort", "hang", "forget", "leave", "nevermind",
+    ]
+
+    private static let hesitations = [
+        "one second", "a second", "one sec", "a sec", "one moment", "a moment", "one minute", "a minute",
     ]
 
     private static let affirmatives = [
@@ -96,6 +152,15 @@ public struct ConfirmationGate: Sendable {
         "of course", "definitely", "that's right", "allow", "allow it", "approve", "proceed", "choose it", "pick it",
         "select it", "that one", "alright", "all right",
     ]
+
+    private static let agreeing: Set<String> = [
+        "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "alright", "right", "absolutely", "correct", "affirmative",
+        "definitely", "confirm", "confirmed", "approve", "proceed", "go", "do", "good", "great", "perfect", "fine",
+        "thanks", "thank",
+    ]
+    private static let neutral: Set<String> = fillers.union([
+        "it", "that", "that's", "all", "ahead", "please", "now", "you", "and",
+    ])
 }
 
 public enum SafetyPolicy {
@@ -165,6 +230,16 @@ public enum SafetyPolicy {
         }
     }
 
+    static func grants(_ choice: PromptChoice, prompt: InteractivePrompt, approval: Bool) -> Bool {
+        let picked = choice.labels + [choice.text].compactMap { $0 }
+        if picked.contains(where: { effect(of: $0) != nil || mentionsRisk($0) }) { return true }
+        let about = ([prompt.question] + prompt.context).joined(separator: " ")
+        guard approval || mentionsRisk(about) else { return false }
+        return picked.contains {
+            ["yes", "allow", "approve", "accept", "proceed"].contains(ConfirmationGate.words($0).first ?? "")
+        }
+    }
+
     public static func effect(of label: String) -> String? {
         let text = label.lowercased().replacingOccurrences(of: "’", with: "'")
         if ["bypass", "skip permissions", "dangerously", "full access"].contains(where: text.contains) {
@@ -192,8 +267,13 @@ public enum SafetyPolicy {
     }
 
     public static func mentionsRisk(_ text: String) -> Bool {
-        let tail = text.split(separator: "\n").suffix(25).joined(separator: "\n").lowercased()
-        return tail.contains(/\b(push|deploy|delete|release|rm|force|publish|drop|reset --hard)\b/)
+        !risks(in: text.split(separator: "\n").suffix(25).joined(separator: "\n")).isEmpty
+    }
+
+    static func risks(in text: String) -> Set<String> {
+        Set(
+            text.lowercased().matches(of: /\b(push|deploy|delete|release|rm|force|publish|drop|reset --hard)\b/)
+                .map { String($0.1) })
     }
 
     private static func short(_ text: String) -> String {

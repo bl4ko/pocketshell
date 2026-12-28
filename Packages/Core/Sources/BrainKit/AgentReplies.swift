@@ -49,6 +49,7 @@ public struct ReplyTracker: Sendable {
         let text: String
         let isPrompt: Bool
         let at: TimeInterval
+        let date: Date
         var sawBusy = false
         var idle = 0
         var checks = 0
@@ -67,9 +68,9 @@ public struct ReplyTracker: Sendable {
 
     public func isTracking(_ agentID: String) -> Bool { deliveries[agentID] != nil }
 
-    public mutating func delivered(agentID: String, text: String, isPrompt: Bool, at: TimeInterval) {
+    public mutating func delivered(agentID: String, text: String, isPrompt: Bool, at: TimeInterval, date: Date) {
         serial += 1
-        deliveries[agentID] = Delivery(serial: serial, text: text, isPrompt: isPrompt, at: at)
+        deliveries[agentID] = Delivery(serial: serial, text: text, isPrompt: isPrompt, at: at, date: date)
     }
 
     public mutating func forget(_ agentID: String) {
@@ -109,6 +110,7 @@ public struct ReplyTracker: Sendable {
         guard var delivery = deliveries[agent.id], delivery.serial == check.serial else { return .dropped }
         delivery.fetching = false
         let sent = delivery.text
+        let turns = turns?.filter { !delivery.isPrompt || !Self.isOlder($0, than: delivery.date) }
         let matched = delivery.isPrompt ? turns?.last(where: { Self.matches($0.prompt, sent) }) : nil
         let last = turns?.last
         let turn = delivery.sawBusy ? matched ?? last : matched != nil && matched == last ? last : nil
@@ -128,6 +130,16 @@ public struct ReplyTracker: Sendable {
             AgentReply(
                 agentID: agent.id, agentName: agent.spokenName, lead: AgentReply.lead(agent), sent: delivery.text,
                 answer: text, sentAt: delivery.at))
+    }
+
+    static let clockSkew: TimeInterval = 120
+
+    static func isOlder(_ turn: AgentTurn, than sent: Date) -> Bool {
+        guard let time = turn.answered ?? turn.time,
+            let date = (try? Date(time, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)))
+                ?? (try? Date(time, strategy: .iso8601))
+        else { return false }
+        return date < sent.addingTimeInterval(-clockSkew)
     }
 
     static func matches(_ prompt: String?, _ sent: String) -> Bool {

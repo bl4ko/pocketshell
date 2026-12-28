@@ -22,6 +22,21 @@ public enum PromptFidelity {
         return "\(readBackPrefix)\(agent): \(ended) Send it?"
     }
 
+    static func notice(_ gist: String, agent: String) -> String {
+        "Telling \(agent): \(sentence(gist))"
+    }
+
+    static func riskQuestion(_ gist: String, _ risks: Set<String>, agent: String) -> String {
+        "My message to \(agent) also says \(risks.sorted().joined(separator: " and ")): \(sentence(gist)) Send it?"
+    }
+
+    private static func sentence(_ text: String) -> String {
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let clipped = flat.count > 200 ? String(flat.prefix(199)) + "…" : flat
+        return clipped.last.map { ".?!…".contains($0) } == false ? clipped + "." : clipped
+    }
+
     static func content(_ text: String) -> [String] {
         words(text).filter { !stopwords.contains($0) }
     }

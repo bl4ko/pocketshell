@@ -71,8 +71,8 @@ class Handler(BaseHTTPRequestHandler):
             result = json.loads(said or "{}")
             if isinstance(result.get("agents"), list):
                 text = "All quiet on localbox."
-            elif result.get("status") == "needs_confirmation":
-                text = result["question"]
+            elif result.get("status") in ("needs_confirmation", "announced"):
+                text = result.get("question") or result["announcement"]
             elif "opened" in result:
                 text = "Opened it."
             elif "done" in result:
@@ -80,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 text = "The agent list failed."
             parts = [chunk({"role": "assistant", "content": text}), chunk({}, "stop")]
-        elif "[app: The user confirmed" in said:
+        elif "[app: The user confirmed" in said or "went ahead as ordered" in said:
             parts = [chunk({"role": "assistant", "content": "Done."}), chunk({}, "stop")]
         else:
             name, arguments = "list_agents", {}

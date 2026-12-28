@@ -1,0 +1,217 @@
+import Foundation
+import MonitorKit
+
+public enum UserOrder {
+    enum Verb {
+        case start, close, interrupt, approve, skipPermissions, run, type
+
+        var words: Set<String> {
+            switch self {
+            case .start: ["start", "open", "create", "launch", "make", "begin", "spin"]
+            case .close: ["close", "exit", "quit", "kill", "end", "terminate", "shut"]
+            case .interrupt: ["interrupt", "stop", "cancel", "abort", "halt", "pause", "escape"]
+            case .approve: ["approve", "allow", "accept", "confirm", "proceed"]
+            case .skipPermissions: ["skip", "bypass", "disable"]
+            case .run: ["run", "start", "execute", "launch"]
+            case .type: ["type", "run", "enter", "write", "execute", "send", "paste"]
+            }
+        }
+    }
+
+    public static let stopWindow: TimeInterval = 3
+
+    // Fails closed: only a clause that starts with the verb, after a known lead-in, is an order. The rest is asked.
+    static func gives(_ verb: Verb, in turn: String) -> Bool {
+        var ordered = false
+        var opening = true
+        for sentence in sentences(turn) {
+            var question = sentence.isQuestion
+            for clause in sentence.clauses {
+                if opening, clause.allSatisfy(corrections.contains) { continue }
+                opening = false
+                var commanding = true
+                for part in clause.split(whereSeparator: { $0 == "and" || $0 == "then" }) {
+                    var rest = part
+                    while !verb.words.contains(rest.first ?? ""), let lead = leads.first(where: rest.starts(with:)) {
+                        if requests.contains(lead) { question = false }
+                        rest = rest.dropFirst(lead.count)
+                    }
+                    guard !rest.contains(where: isDoubt) else { return false }
+                    guard let first = rest.first else { continue }
+                    if ordered, rest.count <= 2, Verb.interrupt.words.contains(first) { return false }
+                    if commanding, !question, verb.words.contains(first) { ordered = true }
+                    commanding = commanding && commands.contains(first)
+                }
+            }
+        }
+        return ordered
+    }
+
+    private static func sentences(_ turn: String) -> [(clauses: [[String]], isQuestion: Bool)] {
+        var sentences: [(clauses: [[String]], isQuestion: Bool)] = []
+        var clauses: [[String]] = [[]]
+        for token in turn.split(whereSeparator: \.isWhitespace) {
+            clauses[clauses.count - 1] += ConfirmationGate.words(String(token))
+            guard let mark = token.last(where: { !"\"'”’»)".contains($0) }) else { continue }
+            if ".!?;…".contains(mark) {
+                sentences.append((clauses, mark == "?"))
+                clauses = [[]]
+            } else if ",:–—-".contains(mark) {
+                clauses.append([])
+            }
+        }
+        return sentences + [(clauses, false)]
+    }
+
+    static func names(_ agent: BrainAgent, among agents: [BrainAgent], in turn: String) -> Bool {
+        let key = AgentResolver.normalize(turn)
+        let score = AgentResolver.score(key, agent)
+        let rival = agents.filter { $0.id != agent.id }.map { AgentResolver.score(key, $0) }.max() ?? 0
+        return score > rival || (rival == 0 && (agent.isCurrent || agents.count == 1))
+    }
+
+    static func names(_ session: BrainSession, among sessions: [BrainSession], in turn: String) -> Bool {
+        let said = Set(PromptFidelity.words(turn))
+        func score(_ session: BrainSession) -> Int {
+            Set(PromptFidelity.words(session.spokenName)).subtracting(places).intersection(said).count
+        }
+        let own = score(session)
+        let rival = sessions.filter { $0.id != session.id }.map(score).max() ?? 0
+        return own > rival || (rival == 0 && session.isCurrent)
+    }
+
+    static func namesKind(_ kind: String, in turn: String) -> Bool {
+        PromptFidelity.words(turn).contains(kind)
+    }
+
+    static func namesKind(in turn: String) -> Bool {
+        [AgentKind.claude, .codex].contains { namesKind($0.rawValue, in: turn) }
+    }
+
+    /// A short answer to "Claude or Codex?" that completes the order in the turn before.
+    static func isDetail(_ turn: String) -> Bool {
+        let said = ConfirmationGate.words(turn)
+        return said.count <= 8 && !turn.contains("?") && !questions.contains(said.first ?? "")
+            && !said.contains(where: isDoubt) && (namesKind(in: turn) || namesPlace(in: [turn]))
+    }
+
+    private static func isDoubt(_ word: String) -> Bool { doubts.contains(word) || word.hasSuffix("n't") }
+
+    static func namesPlace(in turns: [String]) -> Bool {
+        turns.suffix(2).contains { !shells.isDisjoint(with: PromptFidelity.words($0)) }
+    }
+
+    private static let shells: Set<String> = [
+        "tab", "tabs", "window", "windows", "shell", "terminal", "pane", "split", "workspace",
+    ]
+    private static let requests: [[String]] = [
+        ["can", "you"], ["could", "you"], ["would", "you"], ["will", "you"],
+    ]
+    private static let leads: [[String]] =
+        requests
+        + [
+            "i want you to", "i need you to", "i'd like you to", "i want to", "i'd like to", "i told you to",
+            "i asked you to", "i said", "you can", "let's", "go ahead", "go", "say", "press", "hit", "uh", "um", "hmm",
+            "oh", "okay", "ok", "so", "well", "please", "yes", "yeah", "yep", "sure", "right", "hey", "now", "just",
+            "also", "alright", "actually",
+        ].map { $0.components(separatedBy: " ") }
+    private static let questions: Set<String> = [
+        "what", "what's", "why", "how", "where", "which", "who", "did", "does", "do", "is", "are", "was", "has", "have",
+    ]
+    private static let corrections: Set<String> = ["no", "nope", "nah", "wait"]
+    private static let commands: Set<String> = [
+        Verb.start, .close, .interrupt, .approve, .skipPermissions, .run, .type,
+    ].reduce(into: [
+        "commit", "push", "merge", "save", "finish", "test", "fix", "read", "show", "check", "tell", "ask", "give",
+        "switch", "open",
+    ]) { $0.formUnion($1.words) }
+    private static let doubts: Set<String> = [
+        "no", "not", "never", "nope", "nah", "cannot", "dont", "cant", "wont", "shouldnt", "didnt", "if", "unless",
+        "until", "till", "before", "after", "once", "when", "whenever", "while", "soon", "moment", "long", "provided",
+        "assuming", "case", "condition", "or", "maybe", "perhaps", "should", "later", "tomorrow", "tonight", "minute",
+        "minutes", "hour", "hours", "seconds", "bit", "eventually", "morning", "afternoon", "evening", "week", "day",
+        "days", "wait", "hold", "hang", "but", "instead", "actually", "forget",
+        "nevermind", "says", "said", "say", "asks", "asked", "told", "wrote",
+    ]
+    private static let places: Set<String> = ["the", "tab", "window", "pane", "session", "workspace", "in", "of", "a"]
+}
+
+extension AgentToolbox {
+    private var lastTurn: String? { spokenTurns?.last }
+
+    func notice(for action: AgentAction, agent: BrainAgent?) -> String? {
+        guard let turn = lastTurn, let agent, UserOrder.names(agent, among: agents, in: turn) else { return nil }
+        let name = agent.spokenName
+        switch action {
+        case .close where UserOrder.gives(.close, in: turn): return "Closing \(name)."
+        case .key(_, .enter) where UserOrder.gives(.approve, in: turn): return "Approving what \(name) asks."
+        case .key(_, .esc) where UserOrder.gives(.interrupt, in: turn),
+            .key(_, .ctrlC) where UserOrder.gives(.interrupt, in: turn):
+            return "Interrupting \(name)."
+        default: return nil
+        }
+    }
+
+    func notice(for action: SessionAction) -> String? {
+        guard let turn = lastTurn, let sessions else { return nil }
+        func target(_ id: String?) -> String? {
+            let all = sessions.sessions
+            guard let session = all.first(where: { $0.id == id }), UserOrder.names(session, among: all, in: turn)
+            else { return nil }
+            return session.spokenName
+        }
+        switch action {
+        case .close(let id) where UserOrder.gives(.close, in: turn):
+            return target(id).map { "Closing the \($0)." }
+        case .skipPermissions(let id) where UserOrder.gives(.skipPermissions, in: turn):
+            return target(id).map { "Turning off permission prompts in the \($0)." }
+        case .key(let id, .esc) where UserOrder.gives(.interrupt, in: turn),
+            .key(let id, .ctrlC) where UserOrder.gives(.interrupt, in: turn):
+            return target(id).map { "Interrupting the \($0)." }
+        case .send(let id, let text, let enter)
+        where UserOrder.gives(.type, in: turn) && PromptFidelity.isVerbatim(text, turns: [turn]):
+            return target(id).map { "\(enter ? "Running" : "Typing") «\(text)» in the \($0)." }
+        case .snippet(let name, let id) where UserOrder.gives(.run, in: turn):
+            guard !Set(PromptFidelity.content(name)).isDisjoint(with: PromptFidelity.content(turn)) else { return nil }
+            guard let id else { return "Running the snippet \(name)." }
+            return target(id).map { "Running the snippet \(name) in the \($0)." }
+        default: return nil
+        }
+    }
+
+    func ordersStart(_ kind: String?) -> Bool {
+        guard let turns = spokenTurns, let last = turns.last else { return false }
+        if UserOrder.gives(.start, in: last) { return kind.map { UserOrder.namesKind($0, in: last) } ?? true }
+        guard let order = turns.dropLast().last, UserOrder.gives(.start, in: order),
+            !UserOrder.namesKind(in: order), UserOrder.isDetail(last)
+        else { return false }
+        return kind.map { UserOrder.namesKind($0, in: last) } ?? true
+    }
+
+    func announce(_ action: AgentAction, _ notice: String, prompt: InteractivePrompt? = nil) -> String {
+        gate.hold(action, question: notice, announced: true, prompt: prompt)
+        return Self.json([
+            "status": "announced", "announcement": notice,
+            "instruction": "The app says this now and does it a moment later unless the user stops it. Do not call "
+                + "the tool again.",
+        ])
+    }
+
+    func sendPrompt(_ text: String, gist: String?, to agent: BrainAgent) async -> String {
+        let action = AgentAction.sendPrompt(agentID: agent.id, text: text)
+        guard let turns = spokenTurns else { return await request(action, agent: agent) }
+        if PromptFidelity.isVerbatim(text, turns: turns) {
+            guard SafetyPolicy.mentionsRisk(text) else { return await request(action, agent: agent) }
+            return announce(action, PromptFidelity.notice(text, agent: agent.spokenName))
+        }
+        guard let gist, !gist.isEmpty else {
+            return Self.error(
+                "This is not the user's own wording. Pass gist: one short sentence that says what it asks.")
+        }
+        let unsaid = SafetyPolicy.risks(in: text).subtracting(SafetyPolicy.risks(in: turns.joined(separator: " ")))
+        guard unsaid.isEmpty else {
+            return await hold(action, question: PromptFidelity.riskQuestion(gist, unsaid, agent: agent.spokenName))
+        }
+        return announce(action, PromptFidelity.notice(gist, agent: agent.spokenName))
+    }
+}

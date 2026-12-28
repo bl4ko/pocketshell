@@ -52,6 +52,7 @@ public struct TurnTaking: Equatable, Sendable {
     public private(set) var promptOpen = false
     public private(set) var promptSpeaking = false
     public private(set) var offerOpen = false
+    public var holding = false
 
     public init(now: TimeInterval) {
         lastActivity = now
@@ -173,7 +174,7 @@ public struct TurnTaking: Equatable, Sendable {
     }
 
     private mutating func askIfPossible(_ now: TimeInterval) -> [Effect] {
-        guard promptPending, !interrupted, phase != .userSpeaking else { return [] }
+        guard promptPending, !holding, !interrupted, phase != .userSpeaking else { return [] }
         let busy = phase == .thinking || phase == .speaking || mouthBusy
         if busy {
             guard !promptDeferred, !promptSpeaking else { return [] }
@@ -192,7 +193,7 @@ public struct TurnTaking: Equatable, Sendable {
     }
 
     private mutating func announceIfQuiet(_ now: TimeInterval) -> [Effect] {
-        guard eventsPending, !interrupted, !promptOpen, phase == .listening, !mouthBusy,
+        guard eventsPending, !holding, !interrupted, !promptOpen, phase == .listening, !mouthBusy,
             now - lastActivity >= (offerOpen ? Self.offerSilence : Self.proactiveSilence)
         else { return [] }
         eventsPending = false

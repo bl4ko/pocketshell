@@ -134,7 +134,16 @@ extension AgentToolbox {
         if let text, let turns = spokenTurns, !PromptFidelity.isVerbatim(text, turns: turns) {
             return await hold(held, question: PromptFidelity.readBack(text, agent: name))
         }
-        if userChose(choice, prompt: prompt, options: options, agent: agent) { return await perform(held) }
+        if userChose(choice, prompt: prompt, options: options, agent: agent) {
+            let approval = prompt.queued == nil && SafetyPolicy.isApprovalPrompt(screen)
+            guard action == .select, SafetyPolicy.grants(choice, prompt: prompt, approval: approval) else {
+                return await perform(held)
+            }
+            let picked = (choice.labels + [choice.text].compactMap { $0 }).map { "«\($0)»" }.joined(separator: " and ")
+            let effect = choice.labels.compactMap(SafetyPolicy.effect).first.map { " " + $0 } ?? ""
+            return announce(
+                held, "Choosing \(picked) for \(name).\(effect)", prompt: prompt.queued == nil ? prompt : nil)
+        }
         return await request(held, agent: agent, screen: prompt.queued == nil ? screen : nil)
     }
 
@@ -219,6 +228,11 @@ extension AgentToolbox {
         return ExplicitChoice.named(choice, by: turn, in: options)
     }
 
+    nonisolated static func acknowledgement(_ result: String) -> String? {
+        let object = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any]
+        return object?["done"] as? String
+    }
+
     nonisolated public static func failure(_ result: String) -> String? {
         guard let data = result.data(using: .utf8),
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -262,7 +276,9 @@ public enum ExplicitChoice {
         var named = Set<Int>()
         for (index, word) in said.enumerated() {
             if let digit = Int(word), (1...9).contains(digit) { named.insert(digit) }
-            if let digit = ordinals[word] { named.insert(digit) }
+            if let digit = ordinals[word], !(word == "second" && index > 0 && ["one", "a"].contains(said[index - 1])) {
+                named.insert(digit)
+            }
             if word == "last", let last = rows.last(where: { !$0.freeText && !$0.isTypeSomething }) {
                 named.insert(last.number)
             }
@@ -301,6 +317,22 @@ public enum ExplicitChoice {
             named.insert(option.number)
         }
         return named
+    }
+
+    /// "the second one", "option 2", "3", or "the last one", and nothing else. "One second" is no row.
+    static func position(_ said: [String], _ prompt: InteractivePrompt?) -> Int? {
+        var said = said
+        let pointed = said.first == "the"
+        if pointed { said.removeFirst() }
+        if let first = said.first, said.count > 1, ["option", "number"].contains(first) {
+            said.removeFirst()
+            return said.count == 1 ? Int(said[0]) ?? numberWords[said[0]] : nil
+        }
+        guard let word = said.first else { return nil }
+        if said.count == 1, let row = Int(word) ?? numberWords[word] { return row }
+        guard said.count == 1 ? pointed : said.count == 2 && ["one", "option"].contains(said[1]) else { return nil }
+        guard word == "last" else { return ordinals[word] }
+        return prompt?.options.last { !$0.isChat && !$0.freeText && !$0.isTypeSomething }?.number
     }
 
     static func words(_ text: String) -> [String] {

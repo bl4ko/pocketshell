@@ -103,6 +103,14 @@ public final class VoiceBrain: ObservableObject {
     private var replyOffer: AgentReply?
     private var telling: AgentReply?
     private var logNotes: [String] = []
+    private var stopWindow: StopWindow?
+    private var menuAnswer: Task<String, Never>?
+
+    private enum StopWindow: Equatable {
+        case speaking(heard: String)
+        case counting(until: TimeInterval)
+        case cut(at: TimeInterval)
+    }
 
     private struct Reply {
         let id: Int
@@ -173,6 +181,7 @@ public final class VoiceBrain: ObservableObject {
         replyTracker = ReplyTracker()
         replyOffer = nil
         telling = nil
+        stopWindow = nil
         ears.onEvent = { [weak self] in self?.hear($0) }
         mouth.onEvent = { [weak self] in self?.mouthChanged($0) }
         ears.muted = muted
@@ -197,6 +206,7 @@ public final class VoiceBrain: ObservableObject {
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.feed(.tick)
+                self?.advanceStopWindow()
                 try? await Task.sleep(for: tickInterval)
             }
         }
@@ -218,6 +228,7 @@ public final class VoiceBrain: ObservableObject {
             record(.confirmation(.dropped, question: held.question, action: Self.describe(held.action)))
         }
         mode = .off
+        menuAnswer?.cancel()
         turnTask?.cancel()
         turnTask = nil
         sealTurn(speaking: mouth.isSpeaking)
@@ -229,6 +240,7 @@ public final class VoiceBrain: ObservableObject {
         audio.stop()
         inputMute?.stop()
         toolbox.gate.cancel()
+        closeStopWindow()
         conversation.touch(now())
         store?.save(conversation)
         caption = nil
@@ -261,6 +273,7 @@ public final class VoiceBrain: ObservableObject {
     private func applyMuted(_ on: Bool) {
         muted = on
         ears.muted = on
+        restartStopWindow()
         feed(.muted(on))
     }
 
@@ -270,7 +283,7 @@ public final class VoiceBrain: ObservableObject {
         record(.interruption(began: began))
         feed(.interrupted(began))
         if began {
-            mouth.stop()
+            stopMouth()
             caption = Caption(.app, Self.pausedCaption)
         } else if caption == Caption(.app, Self.pausedCaption) {
             caption = nil
@@ -334,7 +347,8 @@ public final class VoiceBrain: ObservableObject {
 
     public func answer(_ waiting: WaitingPrompt, option number: Int) async {
         guard isOn, tapped.insert(waiting.agentID).inserted else { return }
-        if machine.promptSpeaking { mouth.stop() }
+        if machine.promptSpeaking { stopMouth() }
+        dropHeldAnswer(for: waiting.agentID)
         let result = await toolbox.answerPrompt(agentID: waiting.agentID, number: number, expected: waiting.prompt)
         tapped.remove(waiting.agentID)
         guard isOn else { return }
@@ -362,6 +376,19 @@ public final class VoiceBrain: ObservableObject {
         }
     }
 
+    private func dropHeldAnswer(for agentID: String) {
+        guard let held = toolbox.gate.pending, AgentToolbox.agentID(held.action) == agentID else { return }
+        switch held.action {
+        case .answer, .choose, .key: break
+        default: return
+        }
+        record(.confirmation(.dropped, question: held.question, action: Self.describe(held.action)))
+        toolbox.gate.cancel()
+        if stopWindow != nil { stopMouth() }
+        closeStopWindow()
+        refreshPendingSend()
+    }
+
     static func isStopCommand(_ text: String) -> Bool {
         let words = AgentResolver.normalize(text)
         return ["stop voice mode", "end voice mode", "exit voice mode", "turn off voice mode", "quit voice mode"]
@@ -383,6 +410,7 @@ public final class VoiceBrain: ObservableObject {
             } else {
                 if partialSince == nil { partialSince = clock() }
                 if isEcho(text, since: partialSince, until: clock() - 1) { break }
+                restartStopWindow()
                 caption = Caption(.user, text)
             }
             feed(.userPartial(text))
@@ -391,7 +419,7 @@ public final class VoiceBrain: ObservableObject {
             spoken = nil
             let echoed =
                 isEcho(text, since: span?.start ?? partialSince, until: span?.end ?? clock() - 2)
-                && !answersPrompt(text, start: span?.start)
+                && !answersPrompt(text, start: span?.start) && !(stopWindow != nil && ConfirmationGate.isRefusal(text))
             partialSince = nil
             guard !echoed else {
                 record(.echoDropped(text: text))
@@ -440,6 +468,7 @@ public final class VoiceBrain: ObservableObject {
                 if ask.heard.components(separatedBy: PromptSpeech.closing).count > ask.total { ask.done = clock() }
                 asking = ask
             }
+            if reply == nil, case .speaking(let heard) = stopWindow { stopWindow = .speaking(heard: heard + text) }
             guard let index = replies.firstIndex(where: { $0.id == reply }) else { break }
             replies[index].heard += text
             caption = Caption(.brain, replies[index].heard.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -448,12 +477,20 @@ public final class VoiceBrain: ObservableObject {
             mouthQuiet = clock()
             record(.mouth(speaking: false))
             outputLevel = 0
+            noticeEnded()
             feed(.mouthIdle)
             if !events.replies.isEmpty { feed(.eventQueued) }
             if !turnActive { settleTurn() }
             completeTiming()
         case .level(let level): outputLevel = level
         }
+    }
+
+    // `mouth.stop()` reports `.idle` before it returns, and the mouth may have reported the whole sentence as heard
+    // when its first buffer started: a window still `.speaking` would open for an announcement nobody heard.
+    private func stopMouth() {
+        if stopWindow != nil { stopWindow = .cut(at: clock()) }
+        mouth.stop()
     }
 
     private func settleTurn() {
@@ -472,6 +509,11 @@ public final class VoiceBrain: ObservableObject {
 
     private func feed(_ input: TurnTaking.Input) {
         guard isOn else { return }
+        switch input {
+        case .userPartial(let text) where !text.isEmpty: menuAnswer?.cancel()
+        case .userPhrase, .interrupted(true): menuAnswer?.cancel()
+        default: break
+        }
         let effects = machine.handle(input, at: clock())
         if phase != machine.phase { phase = machine.phase }
         logCut(input, effects)
@@ -484,7 +526,7 @@ public final class VoiceBrain: ObservableObject {
         for effect in effects {
             switch effect {
             case .stopMouth:
-                mouth.stop()
+                stopMouth()
                 endAgentSegment()
             case .cancelBrain:
                 break
@@ -577,37 +619,134 @@ public final class VoiceBrain: ObservableObject {
             finish(id)
             return
         }
-        switch toolbox.gate.resolve(userTurn: text) {
+        var said: String?
+        let resolution = toolbox.gate.resolve(userTurn: text)
+        if resolution == .none, toolbox.gate.pending?.announced == true {
+            restartStopWindow()
+            finish(id)
+            return
+        }
+        closeStopWindow()
+        switch resolution {
         case .confirmed(let pending):
-            let driven = AgentToolbox.agentID(pending.action)
-            if let driven { driving[driven] = .infinity }
-            let result = await toolbox.perform(pending.action)
-            if let driven { driving[driven] = clock() + Self.toolGrace }
-            noteDelivery(pending.action, result: result)
+            let result = await carryOut(pending)
+            said = AgentToolbox.acknowledgement(result)
             record(
                 .confirmation(
                     .accepted, question: pending.question, action: Self.describe(pending.action), by: "voice",
                     result: result))
-            appendUser(
-                "\(text)\n\n[app: The user confirmed \"\(pending.question)\". The action ran. Result: \(result)]")
+            let note = "[app: The user confirmed \"\(pending.question)\". The action ran. Result: \(result)]"
+            guard id == turnID, !Task.isCancelled else {
+                notes.append(note)
+                return
+            }
+            appendUser("\(text)\n\n\(note)")
         case .declined(let pending):
             record(
                 .confirmation(
                     .declined, question: pending.question, action: Self.describe(pending.action), by: "voice"))
-            appendUser("\(text)\n\n[app: The user did not confirm \"\(pending.question)\". Nothing was done.]")
+            let why = pending.announced ? "spoke before this ran" : "did not confirm"
+            appendUser("\(text)\n\n[app: The user \(why): \"\(pending.question)\". Nothing was done.]")
+            noteUtterance(text)
         case .none:
             appendUser(text)
-            userUtterances.append(text)
-            if userUtterances.count > 4 { userUtterances.removeFirst(userUtterances.count - 4) }
+            noteUtterance(text)
             turnText = text
         }
         guard id == turnID, !Task.isCancelled else { return }
-        await converse(id)
+        await converse(id, said: said)
         finish(id)
     }
 
-    private func converse(_ id: Int, allowTools: Bool = true) async {
+    private func noteUtterance(_ text: String) {
+        userUtterances.append(text)
+        if userUtterances.count > 4 { userUtterances.removeFirst(userUtterances.count - 4) }
+    }
+
+    // The action outlives the turn: a cancelled exec would leave it unknown whether the host ran it. Only the
+    // user speaking stops a menu answer: `drive` then presses no further key.
+    private func carryOut(_ pending: PendingConfirmation) async -> String {
+        let action = pending.action
+        let driven = AgentToolbox.agentID(action)
+        if let driven { driving[driven] = .infinity }
+        let toolbox = toolbox
+        let running = Task { await toolbox.perform(pending) }
+        if case .choose = action { menuAnswer = running }
+        let result = await running.value
+        if let driven { driving[driven] = clock() + Self.toolGrace }
+        noteDelivery(action, result: result)
+        return result
+    }
+
+    private func openStopWindow(_ pending: PendingConfirmation) {
+        machine.holding = true
+        stopWindow = .speaking(heard: "")
+        record(.spoken(.prompt, text: pending.question))
+        caption = Caption(.brain, pending.question)
+        mouth.speak(pending.question)
+    }
+
+    private func closeStopWindow() {
+        stopWindow = nil
+        machine.holding = false
+    }
+
+    private func restartStopWindow() {
+        if case .counting = stopWindow { stopWindow = .counting(until: clock() + UserOrder.stopWindow) }
+    }
+
+    private func noticeEnded() {
+        guard case .speaking(let heard) = stopWindow, let pending = toolbox.gate.pending else { return }
+        let end = AgentResolver.normalize(SpeechChunker.clean(pending.question)).split(separator: " ").suffix(3)
+        let complete = AgentResolver.normalize(SpeechChunker.clean(heard)).hasSuffix(end.joined(separator: " "))
+        stopWindow = complete ? .counting(until: clock() + UserOrder.stopWindow) : .cut(at: clock())
+    }
+
+    private func advanceStopWindow() {
+        guard let window = stopWindow else { return }
+        guard let pending = toolbox.gate.pending, pending.announced else {
+            closeStopWindow()
+            return
+        }
+        guard mode == .conversing, machine.phase == .listening, !interrupted, !muted, !turnActive else { return }
+        switch window {
+        case .speaking:
+            if !mouth.isSpeaking { noticeEnded() }
+        case .cut(let at):
+            if clock() - at >= TurnTaking.proactiveSilence { openStopWindow(pending) }
+        case .counting(let until):
+            guard clock() >= until else { return }
+            toolbox.gate.cancel()
+            closeStopWindow()
+            refreshPendingSend()
+            turnID += 1
+            let id = turnID
+            machine.startTurn(at: clock())
+            phase = machine.phase
+            turnActive = true
+            turnTask = Task { [weak self] in await self?.run(pending, id: id) }
+        }
+    }
+
+    private func run(_ pending: PendingConfirmation, id: Int) async {
+        let result = await carryOut(pending)
+        record(
+            .confirmation(
+                .accepted, question: pending.question, action: Self.describe(pending.action), by: "order",
+                result: result))
+        let note = "[app: \"\(pending.question)\" went ahead as ordered. Result: \(result)]"
+        guard id == turnID, !Task.isCancelled else {
+            notes.append(note)
+            return
+        }
+        appendUser(note)
+        await converse(id, said: AgentToolbox.acknowledgement(result))
+        finish(id)
+    }
+
+    private func converse(_ id: Int, allowTools: Bool = true, said: String? = nil) async {
         guard let model else { return }
+        var said = said
         for round in 1...(allowTools ? 6 : 1) {
             var reply = ""
             var calls: [ToolCall] = []
@@ -615,6 +754,13 @@ public final class VoiceBrain: ObservableObject {
             replyID += 1
             let segment = replyID
             replies.append(Reply(id: segment))
+            let acknowledged = said
+            said = nil
+            var spoken = 0
+            if let acknowledged {
+                streamingReply = acknowledged
+                mouth.stream(acknowledged + " ", reply: segment)
+            }
             record(.request(turn: id, round: round, messages: conversation.messages.count + 1, notes: logNotes))
             logNotes = []
             do {
@@ -627,8 +773,10 @@ public final class VoiceBrain: ObservableObject {
                     switch event {
                     case .text(let delta):
                         reply += delta
-                        streamingReply = reply
-                        mouth.stream(delta, reply: segment)
+                        streamingReply = [acknowledged, reply].compactMap { $0 }.joined(separator: " ")
+                        guard acknowledged.map({ !Self.repeats(reply, $0) }) ?? true else { break }
+                        mouth.stream(String(reply.dropFirst(spoken)), reply: segment)
+                        spoken = reply.count
                     case .toolCalls(let assembled):
                         if allowTools { calls = assembled }
                     case .finished:
@@ -639,6 +787,7 @@ public final class VoiceBrain: ObservableObject {
                 guard id == turnID, !Task.isCancelled, !(error is CancellationError) else { return }
                 streamingReply = nil
                 mouth.finish()
+                reply = [acknowledged, spoken == 0 ? nil : reply].compactMap { $0 }.joined(separator: " ")
                 if !reply.isEmpty { appendReply(reply, calls: []) }
                 fallBack(error)
                 return
@@ -646,9 +795,13 @@ public final class VoiceBrain: ObservableObject {
             guard id == turnID, !Task.isCancelled else { return }
             streamingReply = nil
             mouth.finish()
+            if let acknowledged {
+                reply = [acknowledged, spoken == 0 ? nil : reply].compactMap { $0 }.joined(separator: " ")
+            }
             record(.reply(turn: id, reply: segment, generated: reply, toolCalls: calls.map(\.name)))
             appendReply(reply, calls: calls)
             guard allowTools, !calls.isEmpty else { return }
+            var results: [String] = []
             for (index, call) in calls.enumerated() {
                 toolbox.spokenTurns = spokenTurns
                 let driven = drivenAgent(call)
@@ -665,20 +818,39 @@ public final class VoiceBrain: ObservableObject {
                         turn: id, id: call.id, name: call.name, arguments: call.arguments, result: result,
                         ms: Int(((clock() - started) * 1000).rounded())))
                 logHold(after: held)
+                guard id == turnID, !Task.isCancelled else {
+                    // Nobody heard its question, so a later yes to something else must not run it.
+                    if let unheard = toolbox.gate.pending, unheard != held { toolbox.gate.cancel() }
+                    refreshPendingSend()
+                    return
+                }
                 refreshPendingSend()
-                guard id == turnID, !Task.isCancelled else { return }
                 append(.tool(call.id, result))
+                results.append(result)
                 if let pending = toolbox.gate.pending, pending != held {
                     for remaining in calls.dropFirst(index + 1) {
                         append(.tool(remaining.id, AgentToolbox.error("Cancelled: waiting for user confirmation.")))
                     }
-                    record(.spoken(.prompt, text: pending.question))
-                    caption = Caption(.brain, pending.question)
                     append(.assistant(pending.question))
-                    mouth.speak(pending.question)
+                    if pending.announced {
+                        openStopWindow(pending)
+                    } else {
+                        record(.spoken(.prompt, text: pending.question))
+                        caption = Caption(.brain, pending.question)
+                        mouth.speak(pending.question)
+                    }
                     return
                 }
             }
+            let done = results.compactMap(AgentToolbox.acknowledgement)
+            if done.count == results.count { said = done.last }
+        }
+    }
+
+    static func repeats(_ reply: String, _ acknowledged: String) -> Bool {
+        let text = AgentResolver.normalize(reply)
+        return ([acknowledged] + ["Sent", "Done", "OK", "Okay"]).contains {
+            AgentResolver.normalize($0).hasPrefix(text)
         }
     }
 
@@ -690,8 +862,9 @@ public final class VoiceBrain: ObservableObject {
     public func resolvePendingConfirmation(confirm: Bool) async {
         guard let pending = toolbox.gate.pending else { return }
         toolbox.gate.cancel()
+        closeStopWindow()
         refreshPendingSend()
-        if machine.phase == .speaking { mouth.stop() }
+        if machine.phase == .speaking { stopMouth() }
         let isSend = if case .sendPrompt = pending.action { true } else { false }
         guard confirm else {
             record(
@@ -701,11 +874,7 @@ public final class VoiceBrain: ObservableObject {
             notes.append("[app: The user tapped Cancel for \"\(pending.question)\". \(nothing)]")
             return
         }
-        let driven = AgentToolbox.agentID(pending.action)
-        if let driven { driving[driven] = .infinity }
-        let result = await toolbox.perform(pending.action)
-        if let driven { driving[driven] = clock() + Self.toolGrace }
-        noteDelivery(pending.action, result: result)
+        let result = await carryOut(pending)
         record(
             .confirmation(
                 .accepted, question: pending.question, action: Self.describe(pending.action), by: "tap",
@@ -743,11 +912,12 @@ public final class VoiceBrain: ObservableObject {
     private func delivered(_ agentID: String, text: String, isPrompt: Bool) {
         guard isOn, readsReplies else { return }
         events.removeReply(agentID: agentID)
-        replyTracker.delivered(agentID: agentID, text: text, isPrompt: isPrompt, at: clock())
+        replyTracker.delivered(agentID: agentID, text: text, isPrompt: isPrompt, at: clock(), date: now())
     }
 
     private func noteDelivery(_ call: ToolCall, result: String) {
         guard AgentToolbox.failure(result) == nil, !result.contains("needs_confirmation"),
+            !result.contains("\"announced\""),
             !result.contains("\"not_answered\"")
         else { return }
         let arguments = call.argumentObject
@@ -1079,17 +1249,24 @@ public enum BrainPrompt {
         Before any tool call, first say a short lead-in in the same reply, for example "Let me look." or "OK, \
         asking Claude." Keep it under six words and do not use the same one twice in a row. Then call the tool.
 
-        A prompt you send to an agent with send_prompt must be the user's own words, near verbatim. Remove only \
-        filler words ("um", "uh") and false starts, fix obvious speech recognition errors, and drop the addressing \
-        part: "tell security to run the tests" sends "Run the tests". Never add goals, context, explanations, a \
-        prefix such as "Correction:", or a paraphrase about the user ("the user wants ..."). When the user says "do \
-        that" about something you discussed, send their own words from that discussion. The app reads any other \
-        text back to the user and sends it only after a yes.
+        A simple instruction for an agent goes out with send_prompt in the user's own words, without filler words, \
+        false starts, and the addressing part: "tell security to run the tests" sends "Run the tests". When the \
+        user asks you to pass on something you discussed ("tell Claude to fix this", "put this issue there"), write \
+        a clear message that the agent understands without having heard this conversation: what happened, which \
+        agent or feature it is about, and what the user wants. Use only facts from this conversation. Never add \
+        goals or requirements the user did not mention, and never string the user's sentences together. Pass gist \
+        with it: what the message asks, in at most twenty spoken words.
 
-        After an action works, say only a short acknowledgement: the done text of the tool result, such as "Sent.", \
-        "Done.", "Switched to Sonnet.", or "Scrolled down.", and nothing more. Never sum up what you did, what you \
-        sent, or what happened before, and never comment on app notes about the user's taps. Say more only when the \
-        user asked a question, an action failed, or it needs a confirmation.
+        The user's order is the yes: act on it at once and never ask them to repeat or confirm it yourself. Ask one \
+        short question only when a detail is missing or you do not know which agent or session they mean.
+
+        When an action works, the app itself says the done text of the tool result, such as "Sent." or "Opened.". \
+        Do not repeat it. When the user asked for more steps, do the next one; when nothing is left, answer only \
+        "Done.". Never sum up what you did or what you sent, and never comment on app notes about the user's taps. \
+        Say more only when the user asked a question or an action failed.
+
+        A tool result with status announced means the app tells the user what is about to happen and does it a \
+        moment later unless they stop it. Say nothing about it and do not call the tool again.
 
         Some tool results have status needs_confirmation and a question. Ask the user that question in natural words \
         and stop; when the question quotes a text to send, say that text word for word. The app runs the action only \

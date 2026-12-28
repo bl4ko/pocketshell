@@ -61,9 +61,9 @@ struct SettingsView: View {
             Section {
                 Toggle("Require Face ID", isOn: $appLock)
             } header: {
-                Text("Security")
+                Text("Security").pageNote()
             } footer: {
-                Text("Locks the app after 30 seconds in background. Takes effect on next launch.")
+                Text("Locks the app after 30 seconds in background. Takes effect on next launch.").pageNote()
             }
             Section {
                 Toggle("Notify when agents finish", isOn: $agentNotify)
@@ -77,11 +77,12 @@ struct SettingsView: View {
                         Task { await pushRelay.notificationSettingChanged(on) }
                     }
             } header: {
-                Text("Agents")
+                Text("Agents").pageNote()
             } footer: {
                 Text(
                     "Uses Herdr's semantic agent state when available. Foreground polling also supports tmux. Configure push below for reliable lock-screen alerts."
                 )
+                .pageNote()
             }
             #if !targetEnvironment(macCatalyst)
                 VoiceSettingsSections(developerMode: developerMode)
@@ -150,11 +151,12 @@ struct SettingsView: View {
                     Text(status)
                 }
             } header: {
-                Text("Push notifications")
+                Text("Push notifications").pageNote()
             } footer: {
                 Text(
                     "The pairing secret stays in this device's Keychain. Each host receives a separate credential over SSH. Hosts provisioned by Ansible need no button here."
                 )
+                .pageNote()
             }
             Section {
                 Toggle("Sync config with iCloud Keychain", isOn: $iCloudSync)
@@ -179,7 +181,7 @@ struct SettingsView: View {
                     importing = true
                 }
             } header: {
-                Text("Config")
+                Text("Config").pageNote()
             } footer: {
                 if let error = store.configSyncError {
                     Text(error).foregroundStyle(.red)
@@ -187,9 +189,10 @@ struct SettingsView: View {
                     Text(
                         "Credential sync uses one portable PocketShell SSH key across devices. Install its public key on hosts once. Turning sync off doesn't erase credentials already received."
                     )
+                    .pageNote()
                 }
             }
-            Section("App + terminal theme") {
+            Section {
                 ForEach(TerminalTheme.all) { theme in
                     let preview = ThemePreview(theme: theme)
                     let selected = theme.name == themeName
@@ -211,15 +214,18 @@ struct SettingsView: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("settings.theme.\(theme.name)")
                 }
+            } header: {
+                Text("App + terminal theme").pageNote()
             }
             Section {
                 Toggle("Developer Mode", isOn: $developerMode)
             } header: {
-                Text("Diagnostics")
+                Text("Diagnostics").pageNote()
             } footer: {
                 Text(
                     "Adds Copy Debug Report to the terminal menu. Reports include session and window names, but never credentials or terminal contents."
                 )
+                .pageNote()
             }
         }
         .navigationTitle("Settings")

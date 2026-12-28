@@ -196,12 +196,16 @@ private struct VoiceRow: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("voices.row.\(id)")
-                if selected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(.tint)
-                        .accessibilityLabel("Selected")
-                        .accessibilityIdentifier("voices.selected.\(id)")
-                }
+                Image(systemName: "checkmark")
+                    .hidden()
+                    .overlay {
+                        if selected {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(.tint)
+                                .accessibilityLabel("Selected")
+                                .accessibilityIdentifier("voices.selected.\(id)")
+                        }
+                    }
                 Button {
                     player.toggle(id, load: load)
                 } label: {

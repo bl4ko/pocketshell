@@ -48,6 +48,12 @@ final class SmokeUITests: XCTestCase {
         if name.contains("testSettingsVoicePicker") {
             app.launchEnvironment["PS_UI_TEST_VOICES"] = Self.voiceCatalog
         }
+        if name.contains("testSettingsVoicePickerStaysStillAtTheLargestText") {
+            app.launchArguments = [
+                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+                "-pocketshell.uiScale", "1.6",
+            ]
+        }
         if name.contains("testTerminalCamera") {
             app.launchEnvironment["PS_UI_TEST_CAMERA"] = "1"
         }
@@ -2814,10 +2820,14 @@ final class SmokeUITests: XCTestCase {
 
         let playGrace = app.buttons["voices.play.Grace"]
         XCTAssertEqual(playGrace.value as? String, "Stopped")
+        let hazelFrame = hazel.frame
+        let graceFrame = grace.frame
         grace.tap()
         XCTAssertTrue(app.images["voices.selected.Grace"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.images["voices.selected.Hazel"].exists)
         XCTAssertTrue(waitForValue(playGrace, "Playing"), "selecting a voice plays its preview")
+        XCTAssertEqual(hazel.frame, hazelFrame, "the text of the old voice stays still")
+        XCTAssertEqual(grace.frame, graceFrame, "the text of the new voice stays still")
 
         let playOwen = app.buttons["voices.play.Owen"]
         playOwen.tap()
@@ -2855,6 +2865,39 @@ final class SmokeUITests: XCTestCase {
         best.tap()
         XCTAssertTrue(waitForValue(app.buttons["voices.play.best"], "Playing"))
         app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(waitForSetting(voice, showing: "Best installed"))
+    }
+
+    func testSettingsVoicePickerStaysStillAtTheLargestText() {
+        app.buttons["Settings"].tap()
+        let mouth = app.descendants(matching: .any)["settings.speech.mouth"]
+        let voice = app.descendants(matching: .any)["settings.speech.voice"]
+        for _ in 0..<16 {
+            if mouth.exists && mouth.isHittable && voice.exists && voice.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
+        choose("Soniox", in: mouth)
+        voice.tap()
+
+        let hazel = app.buttons["voices.row.Hazel"]
+        let grace = app.buttons["voices.row.Grace"]
+        XCTAssertTrue(hazel.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !(grace.exists && grace.isHittable) {
+            app.swipeUp(velocity: .slow)
+        }
+        hazel.tap()
+        XCTAssertTrue(app.images["voices.selected.Hazel"].waitForExistence(timeout: 5))
+        let hazelFrame = hazel.frame
+        let graceFrame = grace.frame
+        for (row, name) in [(grace, "Grace"), (hazel, "Hazel")] {
+            row.tap()
+            XCTAssertTrue(app.images["voices.selected.\(name)"].waitForExistence(timeout: 5))
+            XCTAssertEqual(hazel.frame.size, hazelFrame.size, "Hazel, with \(name) selected")
+            XCTAssertEqual(grace.frame.size, graceFrame.size, "Grace, with \(name) selected")
+        }
+
+        app.navigationBars.buttons.firstMatch.tap()
+        choose("On device", in: mouth)
         XCTAssertTrue(waitForSetting(voice, showing: "Best installed"))
     }
 

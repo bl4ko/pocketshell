@@ -76,6 +76,9 @@ final class SmokeUITests: XCTestCase {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
                 #"{"sessions":[{"name":"\#(session)","default":false,"running":true}]}"#
         }
+        if name.contains("testTabGroupNames") {
+            app.launchArguments = ["-pocketshell.uiScale", "1", "-pocketshell.terminalTheme", "Default"]
+        }
         if name.contains("testFormHints") {
             app.launchArguments = ["-pocketshell.terminalTheme", "Default"]
         }
@@ -1422,6 +1425,65 @@ final class SmokeUITests: XCTestCase {
         }
     }
 
+    func testTabGroupNamesAreLargeAndTheStripKeepsTheTerminalHeight() throws {
+        guard ProcessInfo.processInfo.environment["PS_TEST_TMUX"] != nil else {
+            throw XCTSkip("PS_TEST_TMUX not set; tab group test skipped")
+        }
+        openHost("localbox")
+        let host = app.descendants(matching: .any)["host-switcher"].firstMatch
+        let connected = NSPredicate(format: "value == 'connected'")
+        expectation(for: connected, evaluatedWith: host)
+        waitForExpectations(timeout: 15)
+        let terminal = app.textViews["terminal.view"].firstMatch
+        let height = terminal.frame.height
+        let stripHeight = 42.0
+
+        app.buttons["new-tab"].tap()
+        dismissSessionPicker()
+        let shells = app.buttons["tab-strip-group-Shells"]
+        XCTAssertTrue(shells.waitForExistence(timeout: 5))
+        expectation(for: connected, evaluatedWith: host)
+        waitForExpectations(timeout: 15)
+        assertGroupName(shells)
+        XCTAssertEqual(terminal.frame.height, height - stripHeight, accuracy: 0.5)
+
+        let session = "work_created"
+        app.buttons["new-tab"].tap()
+        let newSession = app.buttons["session-new-tmux"]
+        XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+        newSession.tap()
+        let name = app.textFields["tmux-create-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText(session)
+        app.buttons["tmux-create-confirm"].tap()
+        let work = app.buttons["tab-strip-group-\(session)"]
+        XCTAssertTrue(work.waitForExistence(timeout: 10))
+        XCTAssertTrue(work.label.hasPrefix("\(session) tab group"), work.label)
+        expectation(for: connected, evaluatedWith: host)
+        waitForExpectations(timeout: 15)
+        assertGroupName(shells)
+        assertGroupName(work)
+        XCTAssertEqual(terminal.frame.height, height - stripHeight, accuracy: 0.5)
+        for number in 1...3 {
+            let tab = app.descendants(matching: .any)["terminal-tab-\(number)"].frame
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(tab), "\(tab)")
+        }
+
+        app.buttons["tmux-sessions"].tap()
+        for group in ["Shells", session] {
+            let heading = app.staticTexts["tab-group-\(group)"]
+            XCTAssertTrue(heading.waitForExistence(timeout: 5))
+            XCTAssertGreaterThanOrEqual(RowInk.glyphHeights(heading).first ?? 0, 7.5, group)
+        }
+    }
+
+    private func assertGroupName(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let glyphs = RowInk.glyphHeights(button, from: 0.5)
+        XCTAssertGreaterThanOrEqual(glyphs.last ?? 0, 7.5, "\(glyphs)", file: file, line: line)
+        XCTAssertEqual(button.frame.height, 30, accuracy: 0.5, file: file, line: line)
+    }
+
     func testTmuxSessionListedAndAttaches() throws {
         let env = ProcessInfo.processInfo.environment
         guard let port = env["PS_TEST_PORT"], let user = env["PS_TEST_USER"],
@@ -1518,6 +1580,8 @@ final class SmokeUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(windowRow.label.contains("OPEN IN NEW TAB"))
+        let tabLetters = RowInk.glyphHeights(windowRow, from: 0.6).max() ?? 0
+        XCTAssertGreaterThanOrEqual(tabLetters, 7.5, "OPEN IN NEW TAB is too small")
         let tabButtons = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-tab-'")
         )

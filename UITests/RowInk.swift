@@ -46,6 +46,37 @@ struct RowInk {
         text = ink(inked.filter { $0 >= gap?.1 ?? 0 })
     }
 
+    /// Drawn height in points of each run of touching letters, from left to right.
+    static func glyphHeights(_ element: XCUIElement, from leading: CGFloat = 0) -> [CGFloat] {
+        let image = element.screenshot().image
+        guard let source = image.cgImage else { return [] }
+        let width = source.width
+        let height = source.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(
+            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(bytes[(y * width + x) * 4..<(y * width + x) * 4 + 3]) }
+        let rows = height / 6..<height * 5 / 6
+        let columns = Int(CGFloat(width) * leading)..<width
+        var counts: [[UInt8]: Int] = [:]
+        for x in columns { for y in rows { counts[pixel(x, y), default: 0] += 1 } }
+        let background = counts.max { $0.value < $1.value }?.key ?? [0, 0, 0]
+        let strongest = columns.flatMap { x in rows.map { distance(pixel(x, $0), background) } }.max() ?? 0
+        var runs: [ClosedRange<Int>?] = [nil]
+        for x in columns {
+            let inked = rows.filter { distance(pixel(x, $0), background) * 2 > strongest }
+            if let top = inked.first, let bottom = inked.last {
+                let run = runs.removeLast()
+                runs.append(min(run?.lowerBound ?? top, top)...max(run?.upperBound ?? bottom, bottom))
+            } else if runs.last != .some(nil) {
+                runs.append(nil)
+            }
+        }
+        return runs.compactMap { $0 }.map { CGFloat($0.count) / image.scale }
+    }
+
     static func distance(_ a: [UInt8], _ b: [UInt8]) -> Int {
         zip(a, b).map { abs(Int($0) - Int($1)) }.reduce(0, +)
     }

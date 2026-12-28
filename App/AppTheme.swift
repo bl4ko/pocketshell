@@ -42,6 +42,9 @@ enum PocketshellTheme {
     static var idleText: Color { isLightChrome ? Color(hexRGB: "15803D") : idle }
 
     static var snippetRow: SnippetRowPalette { SnippetRowPalette(theme: selected) }
+    static var tabGroupHeading: Color { Color(hexRGB: TabGroupPalette.heading(theme: selected)) }
+
+    static func tabGroup(_ index: Int) -> TabGroupPalette { TabGroupPalette(index: index, theme: selected) }
 
     private static func color(light: String, dark: String) -> Color {
         Color(hexRGB: isLightChrome ? light : dark)

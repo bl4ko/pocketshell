@@ -107,9 +107,11 @@ struct TabStripView: View {
                             }
                         }
                     }
-                    .background(tabGroupColor(group).opacity(0.04))
+                    .background(Color(hexRGB: tabGroupPalette(group).color).opacity(TabGroupPalette.groupTint))
                     .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(tabGroupColor(group), lineWidth: 1.5))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9)
+                            .stroke(Color(hexRGB: tabGroupPalette(group).color), lineWidth: 1.5))
                 }
             }
             .padding(.horizontal, tabStripInset)
@@ -156,7 +158,7 @@ struct TabStripView: View {
 
     private func tabGroupButton(_ group: String) -> some View {
         let collapsed = collapsedTabGroups.contains(group)
-        let color = tabGroupColor(group)
+        let palette = tabGroupPalette(group)
         return Button {
             withAnimation(.snappy(duration: 0.18)) {
                 if collapsed { collapsedTabGroups.remove(group) } else { collapsedTabGroups.insert(group) }
@@ -165,13 +167,13 @@ struct TabStripView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                Text(group.uppercased())
+                Text(TabGroupPalette.shortName(group.uppercased()))
             }
-            .font(PocketshellTheme.mono(8, weight: .bold))
-            .foregroundStyle(color)
+            .font(PocketshellTheme.mono(11, weight: .bold))
+            .foregroundStyle(Color(hexRGB: palette.name))
             .padding(.horizontal, 9)
             .frame(height: 30)
-            .background(color.opacity(0.12))
+            .background(Color(hexRGB: palette.color).opacity(TabGroupPalette.labelTint))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
@@ -244,9 +246,8 @@ struct TabStripView: View {
         }
     }
 
-    private func tabGroupColor(_ group: String) -> Color {
-        let colors = ["E8590C", "2563EB", "7C3AED", "15803D", "DB2777", "0891B2"]
-        return Color(hexRGB: colors[(tabGroups.firstIndex(of: group) ?? 0) % colors.count])
+    private func tabGroupPalette(_ group: String) -> TabGroupPalette {
+        PocketshellTheme.tabGroup(tabGroups.firstIndex(of: group) ?? 0)
     }
 
     private var tabMenuShown: Binding<Bool> {

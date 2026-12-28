@@ -1771,8 +1771,8 @@ struct TmuxJumpSheet: View {
                         ForEach(filteredTabGroups) { group in
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(group.name.uppercased())
-                                    .font(PocketshellTheme.mono(8, weight: .bold))
-                                    .foregroundStyle(PocketshellTheme.muted)
+                                    .font(PocketshellTheme.mono(11, weight: .bold))
+                                    .foregroundStyle(PocketshellTheme.tabGroupHeading)
                                     .accessibilityIdentifier("tab-group-\(group.name)")
                                 HStack(spacing: 10) {
                                     ForEach(group.items) { item in
@@ -1979,7 +1979,8 @@ struct TmuxJumpSheet: View {
                             item.status == .waiting ? PocketshellTheme.accentBorder : PocketshellTheme.border))
             } else {
                 Text("OPEN IN NEW TAB ›")
-                    .font(PocketshellTheme.mono(9, weight: .bold))
+                    .font(PocketshellTheme.mono(11, weight: .bold))
+                    .fixedSize()
                     .foregroundStyle(PocketshellTheme.accent)
             }
         }

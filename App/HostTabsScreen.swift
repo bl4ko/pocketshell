@@ -130,16 +130,23 @@ struct HostTabsScreen: View {
                     onExit: { setHerdrFocus(false) })
             } else if herdrOnly {
                 ObservingController(controller: activeController) { controller in
-                    if let controller, case .herdrUnavailable(let message) = controller.phase {
+                    if let controller, let message = controller.phase.herdrNotice {
                         ContentUnavailableView {
                             Label("Herdr unavailable", systemImage: "square.stack.3d.up")
                         } description: {
                             Text(message)
                         } actions: {
-                            Button("Retry") { Task { await controller.retryHerdrDiscovery() } }
-                                .accessibilityIdentifier("herdr-retry")
+                            Button {
+                                Task { await controller.retryHerdrDiscovery() }
+                            } label: {
+                                Text("Retry")
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier("herdr-retry")
                             Button("Open Shells & tmux") { onSwitchHost?(host) }
                                 .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
                                 .accessibilityIdentifier("herdr-open-shells")
                         }
                         .background(PocketshellTheme.paper)
@@ -523,6 +530,8 @@ struct HostTabsScreen: View {
         #endif
     }
 
+    private var connectionPhase: ConnectionController.Phase { activeController?.phase ?? .idle }
+
     private var hostSwitcher: some View {
         Menu {
             ForEach(store.hosts.filter { $0.id != host.id }) { candidate in
@@ -541,7 +550,7 @@ struct HostTabsScreen: View {
                     .foregroundStyle(PocketshellTheme.ink)
                     .layoutPriority(1)
                 Circle()
-                    .fill(connectionColor)
+                    .fill(connectionPhase.indicatorColor)
                     .frame(width: 7, height: 7)
                     .fixedSize()
                 Image(systemName: "chevron.down")
@@ -557,7 +566,7 @@ struct HostTabsScreen: View {
         .accessibilityLabel(host.name)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("host-switcher")
-        .accessibilityValue(notificationTestTarget ?? connectionLabel)
+        .accessibilityValue(notificationTestTarget ?? connectionPhase.connectionLabel)
     }
 
     private var notificationTestTarget: String? {
@@ -1384,26 +1393,6 @@ struct HostTabsScreen: View {
         else { return }
         tabs.move(fromOffsets: IndexSet(integer: index), toOffset: first)
         persistTabs()
-    }
-
-    private var connectionColor: Color {
-        guard let controller = activeController else { return PocketshellTheme.faint }
-        switch controller.phase {
-        case .attached: return PocketshellTheme.idle
-        case .connecting, .reconnecting: return PocketshellTheme.busy
-        case .failed, .herdrUnavailable, .exited: return .red
-        default: return PocketshellTheme.faint
-        }
-    }
-
-    private var connectionLabel: String {
-        switch activeController?.phase {
-        case .attached: "connected"
-        case .connecting: "connecting"
-        case .reconnecting: "reconnecting"
-        case .failed, .herdrUnavailable, .exited: "disconnected"
-        case .idle, .pickingSession, nil: "not connected"
-        }
     }
 
     private var snippetPicker: some View {

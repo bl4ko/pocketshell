@@ -39,6 +39,7 @@ final class ConnectionController: ObservableObject {
         case idle
         case connecting
         case pickingSession(tmuxWindows: [TmuxWindow], herdrSessions: [HerdrSession])
+        case noHerdrSessions
         case herdrUnavailable(String)
         case attached
         case reconnecting(String, retry: RetryCountdown? = nil)
@@ -226,6 +227,7 @@ final class ConnectionController: ObservableObject {
         case .connecting: phaseName = "connecting"
         case .pickingSession(let windows, let sessions):
             phaseName = "picking-session(tmux=\(windows.count),herdr=\(sessions.count))"
+        case .noHerdrSessions: phaseName = "no-herdr-sessions"
         case .herdrUnavailable: phaseName = "herdr-unavailable"
         case .attached: phaseName = "attached"
         case .reconnecting: phaseName = "reconnecting"
@@ -773,7 +775,7 @@ final class ConnectionController: ObservableObject {
     }
 
     func retryHerdrDiscovery() async {
-        guard !stopped, case .herdrUnavailable = phase, let connection else { return }
+        guard !stopped, phase.herdrNotice != nil, let connection else { return }
         phase = .connecting
         await listInitialSessions(connection: connection, policy: .refresh)
     }
@@ -784,7 +786,7 @@ final class ConnectionController: ObservableObject {
                 let sessions = try await sessionCache.sessions(for: host, using: connection, policy: policy)
                 guard !stopped, self.connection === connection else { return }
                 guard let session = sessions.first(where: \.isDefault) ?? sessions.first else {
-                    phase = .herdrUnavailable("This host has no Herdr sessions.")
+                    phase = .noHerdrSessions
                     return
                 }
                 await selectHerdrSession(session)

@@ -58,6 +58,12 @@ final class SmokeUITests: XCTestCase {
         if name.contains("testHerdrUnavailable") {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] = #"{"sessions":[]}"#
         }
+        if name.contains("testHerdrUnavailableAtTheLargestText") {
+            app.launchArguments = [
+                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+                "-pocketshell.uiScale", "1.6",
+            ]
+        }
         if name.contains("testHerdrSessionSwitch") {
             app.launchEnvironment["PS_UI_TEST_HERDR_SESSIONS"] =
                 #"{"sessions":[{"name":"psh-uitest-kbd","default":false,"running":true}]}"#
@@ -438,7 +444,12 @@ final class SmokeUITests: XCTestCase {
         XCTAssertFalse(app.buttons["tmux-sessions"].exists)
     }
 
-    func testHerdrUnavailableOffersShellsAndRemembersAbsence() throws {
+    func testHerdrUnavailableAtTheLargestTextKeepsFullSizeActions() throws {
+        try openEmptyHerdrHost()
+        assertEmptyHerdrPage()
+    }
+
+    private func openEmptyHerdrHost() throws {
         guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
             throw XCTSkip("PS_TEST_PORT not set; Herdr fallback skipped")
         }
@@ -446,11 +457,31 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(host.waitForExistence(timeout: 5))
         host.tap()
         app.buttons["Herdr"].tap()
+    }
+
+    private func assertEmptyHerdrPage() {
         let retry = app.buttons["herdr-retry"]
+        let shells = app.buttons["herdr-open-shells"]
         XCTAssertTrue(retry.waitForExistence(timeout: 10))
-        retry.tap()
+        XCTAssertTrue(shells.exists)
+        XCTAssertTrue(app.staticTexts["This host has no Herdr sessions."].exists)
+        let title = app.descendants(matching: .any)["host-switcher"].firstMatch
+        XCTAssertEqual(title.value as? String, "no Herdr sessions")
+        for button in [retry, shells] {
+            XCTAssertGreaterThanOrEqual(button.frame.width, 43.99)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 43.99)
+        }
+        XCTAssertFalse(retry.frame.intersects(shells.frame), "\(retry.frame) \(shells.frame)")
+    }
+
+    func testHerdrUnavailableOffersShellsAndRemembersAbsence() throws {
+        try openEmptyHerdrHost()
+        assertEmptyHerdrPage()
+        let host = app.staticTexts["localbox"].firstMatch
+        app.buttons["herdr-retry"].tap()
         let shells = app.buttons["herdr-open-shells"]
         XCTAssertTrue(shells.waitForExistence(timeout: 10))
+        assertEmptyHerdrPage()
         shells.tap()
         let tabs = app.buttons["new-tab"]
         XCTAssertTrue(tabs.waitForExistence(timeout: 5))

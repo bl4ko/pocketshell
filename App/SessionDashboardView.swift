@@ -39,6 +39,35 @@ extension ConnectionController.Phase {
         default: false
         }
     }
+
+    var herdrNotice: String? {
+        switch self {
+        case .noHerdrSessions: "This host has no Herdr sessions."
+        case .herdrUnavailable(let reason): reason
+        default: nil
+        }
+    }
+
+    var indicatorColor: Color {
+        switch self {
+        case .attached: PocketshellTheme.idle
+        case .connecting, .reconnecting: PocketshellTheme.busy
+        case .failed, .herdrUnavailable, .exited: .red
+        case .idle, .pickingSession, .noHerdrSessions: PocketshellTheme.faint
+        }
+    }
+
+    var connectionLabel: String {
+        switch self {
+        case .attached: "connected"
+        case .connecting: "connecting"
+        case .reconnecting: "reconnecting"
+        case .noHerdrSessions: "no Herdr sessions"
+        case .herdrUnavailable: "Herdr unavailable"
+        case .failed, .exited: "disconnected"
+        case .idle, .pickingSession: "not connected"
+        }
+    }
 }
 
 struct SessionConnectionNotice: View {
@@ -53,6 +82,8 @@ struct SessionConnectionNotice: View {
                 ProgressView("Reconnecting…")
             case .failed(let reason), .herdrUnavailable(let reason):
                 Label(reason, systemImage: "exclamationmark.triangle")
+            case .noHerdrSessions:
+                Text(phase.herdrNotice ?? "")
             case .exited:
                 Text("The connection has closed.")
             case .attached, .pickingSession:

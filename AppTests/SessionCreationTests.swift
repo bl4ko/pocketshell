@@ -44,4 +44,17 @@ struct SessionCreationTests {
         #expect(Phase.pickingSession(tmuxWindows: [], herdrSessions: []).canListSessions)
         #expect(Phase.attached.canListSessions)
     }
+
+    @Test func emptyHerdrListIsNotShownAsAFailure() {
+        typealias Phase = ConnectionController.Phase
+        #expect(Phase.noHerdrSessions.indicatorColor == PocketshellTheme.faint)
+        #expect(Phase.noHerdrSessions.connectionLabel == "no Herdr sessions")
+        #expect(Phase.noHerdrSessions.herdrNotice == "This host has no Herdr sessions.")
+        for failure in [Phase.failed("auth failed"), .herdrUnavailable("unreadable"), .exited] {
+            #expect(failure.indicatorColor == .red)
+        }
+        #expect(Phase.failed("auth failed").connectionLabel == "disconnected")
+        #expect(Phase.herdrUnavailable("unreadable").connectionLabel == "Herdr unavailable")
+        #expect(Phase.reconnecting("connection refused").indicatorColor == PocketshellTheme.busy)
+    }
 }

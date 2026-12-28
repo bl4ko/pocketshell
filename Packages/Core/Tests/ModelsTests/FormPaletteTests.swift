@@ -24,3 +24,11 @@ func formHintIsReadableOnEveryRowAndUnlikeATypedValue(theme: TerminalTheme) thro
     #expect(onThemeRow < 4.5)
     #expect(onSystemRow < 4.5)
 }
+
+@Test(arguments: TerminalTheme.all)
+func formHintIsReadableOnSettingsRowsWhereTheSystemPlaceholderIsNot(theme: TerminalTheme) throws {
+    let hint = FormPalette(theme: theme).hint
+    let settings = theme.lightChrome ? (row: "ffffff", placeholder: "bebdc0") : (row: "1c1b1e", placeholder: "616065")
+    #expect(try contrast(hint, settings.row) >= 4.5)
+    #expect(try contrast(settings.placeholder, settings.row) < 4.5)
+}

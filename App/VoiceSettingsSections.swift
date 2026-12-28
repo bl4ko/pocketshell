@@ -1,11 +1,13 @@
 import BrainKit
 import KeyKit
+import Models
 import SwiftUI
 import VoiceKit
 
 struct VoiceSettingsSections: View {
     @EnvironmentObject private var store: AppStore
     var developerMode: Bool
+    @AppStorage(AppSettings.terminalThemeKey) private var themeName = TerminalTheme.defaultTheme.name
     @AppStorage(BrainSettings.baseURLKey) private var brainURL = ""
     @AppStorage(BrainSettings.voiceKey) private var systemVoice = ""
     @AppStorage(BrainSettings.sonioxVoiceKey) private var sonioxVoice = SonioxTTS.defaultVoice
@@ -57,13 +59,13 @@ struct VoiceSettingsSections: View {
 
     private var brainSection: some View {
         Section {
-            LabeledContent("Endpoint") {
-                TextField("https://…/v1", text: $brainURL)
-                    .multilineTextAlignment(.trailing)
+            FormRow("Endpoint") {
+                TextField("Endpoint", text: $brainURL, prompt: .hint("https://…/v1", themeName: themeName))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .accessibilityIdentifier("settings.brain.endpoint")
+                    .steadyFieldHeight()
             }
             KeychainKeyRow(
                 title: "API key", account: BrainSettings.apiKeyAccount, saved: $brainKeySaved, id: "settings.brain.key")
@@ -209,11 +211,12 @@ struct KeychainKeyRow: View {
     var account: String
     @Binding var saved: Bool
     var id: String
+    @AppStorage(AppSettings.terminalThemeKey) private var themeName = TerminalTheme.defaultTheme.name
     @State private var draft = ""
 
     var body: some View {
-        LabeledContent(title) {
-            if saved {
+        if saved {
+            LabeledContent(title) {
                 HStack(spacing: 12) {
                     Text("Saved").foregroundStyle(.secondary)
                         .accessibilityIdentifier("\(id).saved")
@@ -224,19 +227,21 @@ struct KeychainKeyRow: View {
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("\(id).remove")
                 }
-            } else {
-                HStack(spacing: 12) {
-                    SecureField("Paste key", text: $draft)
-                        .multilineTextAlignment(.trailing)
+            }
+        } else {
+            HStack(spacing: 12) {
+                FormRow(title) {
+                    SecureField(title, text: $draft, prompt: .hint("Paste key", themeName: themeName))
                         .textContentType(.oneTimeCode)
                         .textInputAutocapitalization(.never)
                         .onSubmit(save)
                         .accessibilityIdentifier(id)
-                    if !draft.isEmpty {
-                        Button("Save", action: save)
-                            .buttonStyle(.borderless)
-                            .accessibilityIdentifier("\(id).save")
-                    }
+                        .steadyFieldHeight()
+                }
+                if !draft.isEmpty {
+                    Button("Save", action: save)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("\(id).save")
                 }
             }
         }

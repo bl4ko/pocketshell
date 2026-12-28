@@ -1,8 +1,14 @@
+import Models
 import SwiftUI
 
 extension Text {
     static func hint(_ text: String) -> Text {
         Text(text).foregroundStyle(PocketshellTheme.formHint)
+    }
+
+    /// For screens that stay open while the theme changes: the view must read the theme name itself to be redrawn.
+    static func hint(_ text: String, themeName: String) -> Text {
+        Text(text).foregroundStyle(Color(hexRGB: FormPalette(theme: .named(themeName)).hint))
     }
 }
 
@@ -37,6 +43,21 @@ struct FormRow<Field: View>: View {
                 .multilineTextAlignment(stacks ? .leading : .trailing)
                 .accessibilityLabel(title)
         }
+    }
+}
+
+private struct SteadyFieldHeight: ViewModifier {
+    @ScaledMetric private var height: CGFloat = 23
+
+    func body(content: Content) -> some View {
+        content.frame(minHeight: height)
+    }
+}
+
+extension View {
+    /// Empty and filled fields differ by up to one point, most often a SecureField.
+    func steadyFieldHeight() -> some View {
+        modifier(SteadyFieldHeight())
     }
 }
 

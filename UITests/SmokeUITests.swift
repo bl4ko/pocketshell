@@ -2814,6 +2814,64 @@ final class SmokeUITests: XCTestCase {
         return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: 5) == .completed
     }
 
+    func testSettingsFieldsKeepTheirLabelAndAReadableHint() {
+        let secret = "synthetic-pairing-secret"
+        for (theme, scale) in [("Default", "1"), ("Pocketshell", "1.6")] {
+            app.terminate()
+            app.launchArguments = [
+                "-pocketshell.terminalTheme", theme, "-pocketshell.uiScale", scale,
+                "-pocketshell.brainBaseURL", "", "-pocketshell.pushRelayURL", "",
+            ]
+            app.launch()
+            app.buttons["Settings"].tap()
+            let endpoint = settingsField("settings.brain.endpoint")
+            assertLabel("Endpoint", beside: endpoint)
+            assertReadableHint("https://…/v1", in: endpoint)
+            for (id, label, hint, text) in [
+                ("settings.brain.key", "API key", "Paste key", secret),
+                ("settings.speech.sonioxKey", "Soniox key", "Paste key", secret),
+                ("settings.push.secret", "Pairing secret", "Required", secret),
+                ("settings.push.url", "Worker URL", "https://….workers.dev", "https://push.example.com"),
+            ] {
+                let field = settingsElement(text == secret ? app.secureTextFields[label] : app.textFields[label])
+                assertLabel(label, beside: field)
+                assertReadableHint(hint, in: field)
+                let row = app.cells.containing(.any, identifier: id).firstMatch
+                let height = row.frame.height
+                field.tap()
+                field.typeText(text)
+                XCTAssertEqual(row.frame.height, height, accuracy: 0.1, label)
+                XCTAssertEqual(field.label, label)
+                assertLabel(label, beside: field)
+            }
+            XCTAssertFalse(app.debugDescription.contains(secret), "a secret is readable")
+        }
+    }
+
+    func testSettingsHintsFollowAThemeChange() {
+        app.buttons["Settings"].tap()
+        for theme in ["Default", "Pocketshell"] {
+            settingsElement(app.buttons["settings.theme.\(theme)"]).tap()
+            for id in ["settings.push.secret", "settings.speech.sonioxKey", "settings.brain.endpoint"] {
+                let field = settingsField(id, up: false)
+                XCTAssertGreaterThanOrEqual(textContrast(field), 4.5, "\(id) after \(theme)")
+            }
+        }
+        settingsElement(app.buttons["settings.theme.Default"]).tap()
+    }
+
+    private func settingsField(_ id: String, up: Bool = true) -> XCUIElement {
+        settingsElement(app.descendants(matching: .any)[id], up: up)
+    }
+
+    private func settingsElement(_ element: XCUIElement, up: Bool = true) -> XCUIElement {
+        for _ in 0..<16 where !(element.exists && element.isHittable) {
+            if up { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        return element
+    }
+
     func testSettingsThemeSelection() {
         app.buttons["Settings"].tap()
         let dracula = app.buttons["settings.theme.Dracula"]

@@ -1,5 +1,6 @@
 import BrainKit
 import KeyKit
+import Models
 import SwiftUI
 
 extension BrainSettings {
@@ -27,6 +28,7 @@ extension BrainSettings {
 struct BrainModelRows: View {
     var endpoint: String
     var keySaved: Bool
+    @AppStorage(AppSettings.terminalThemeKey) private var themeName = TerminalTheme.defaultTheme.name
     @AppStorage(BrainSettings.modelKey) private var stored = BrainSettings.defaultModel
     @State private var models: [String] = []
     @State private var listNote: String?
@@ -56,9 +58,8 @@ struct BrainModelRows: View {
         }
         .accessibilityIdentifier("settings.brain.model")
         if custom {
-            LabeledContent("Model id") {
-                TextField("Type an id", text: $draft)
-                    .multilineTextAlignment(.trailing)
+            FormRow("Model id") {
+                TextField("Model id", text: $draft, prompt: .hint("Type an id", themeName: themeName))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
@@ -68,6 +69,7 @@ struct BrainModelRows: View {
                         if !id.isEmpty { use(id) }
                     }
                     .accessibilityIdentifier("settings.brain.model.custom")
+                    .steadyFieldHeight()
             }
         }
         HStack {

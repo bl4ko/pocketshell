@@ -87,14 +87,25 @@ struct SettingsView: View {
                 VoiceSettingsSections(developerMode: developerMode)
             #endif
             Section {
-                TextField("https://your-worker.workers.dev", text: $pushRelayURL)
+                FormRow("Worker URL") {
+                    TextField(
+                        "Worker URL", text: $pushRelayURL, prompt: .hint("https://….workers.dev", themeName: themeName)
+                    )
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                SecureField(
-                    pushRelay.isConfigured ? "Pairing secret saved" : "Pairing secret", text: $pushPairingSecret
-                )
-                .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("settings.push.url")
+                    .steadyFieldHeight()
+                }
+                FormRow("Pairing secret") {
+                    SecureField(
+                        "Pairing secret", text: $pushPairingSecret,
+                        prompt: .hint(pushRelay.isConfigured ? "Saved" : "Required", themeName: themeName)
+                    )
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("settings.push.secret")
+                    .steadyFieldHeight()
+                }
                 Button("Save and register this iPhone") {
                     Task {
                         do {

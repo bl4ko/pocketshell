@@ -21,16 +21,18 @@ public struct AgentTurn: Equatable, Sendable {
     public var blocks: [String]
     public var final: String?
     public var time: String?
+    public var answered: String?
     public var afterCompaction: Bool
 
     public init(
         prompt: String? = nil, blocks: [String] = [], final: String? = nil, time: String? = nil,
-        afterCompaction: Bool = false
+        answered: String? = nil, afterCompaction: Bool = false
     ) {
         self.prompt = prompt
         self.blocks = blocks
         self.final = final
         self.time = time
+        self.answered = answered
         self.afterCompaction = afterCompaction
     }
 
@@ -160,6 +162,7 @@ public enum AgentTranscript {
                     else { continue }
                     if turns.isEmpty { turns.append(AgentTurn(time: object["timestamp"] as? String)) }
                     turns[turns.count - 1].blocks.append(text)
+                    turns[turns.count - 1].answered = object["timestamp"] as? String
                 }
             default:
                 break
@@ -190,6 +193,7 @@ public enum AgentTranscript {
             case ("event_msg", "task_complete"):
                 if let text = payload["last_agent_message"] as? String, !text.isEmpty, !turns.isEmpty {
                     turns[turns.count - 1].final = text
+                    turns[turns.count - 1].answered = object["timestamp"] as? String
                 }
             case ("event_msg", "user_message"):
                 guard let text = payload["message"] as? String, isPrompt(text) else { continue }
@@ -210,6 +214,7 @@ public enum AgentTranscript {
                 case "assistant" where !text.isEmpty:
                     if turns.isEmpty { start(object) }
                     turns[turns.count - 1].blocks.append(text)
+                    turns[turns.count - 1].answered = object["timestamp"] as? String
                 case "user" where isPrompt(text):
                     if turns.isEmpty { start(object) }
                     if turns[turns.count - 1].prompt == nil { turns[turns.count - 1].prompt = text }

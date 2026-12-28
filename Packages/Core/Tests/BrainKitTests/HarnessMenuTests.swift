@@ -298,7 +298,7 @@ private func answer(_ box: AgentToolbox, _ arguments: String) async throws -> [S
 
 @MainActor
 final class FakeStatic: FakePane {
-    let text: String
+    var text: String
 
     init(_ text: String) {
         self.text = text
@@ -352,17 +352,28 @@ private func spoke(_ pane: FakePane, _ turn: String) async -> AgentToolbox {
 
 @MainActor
 @Test func anOptionTheUserNamedIsChosenWithoutAskingAgain() async throws {
+    let lasting = "Yes, and don't ask again for git push commands in /home/dev/src/api"
     for (turn, option, label) in [
         ("the first one", "1", "Yes"), ("yes", "yes", "Yes"), ("yes, allow it", "1", "Yes"),
-        ("option 3", "no", "No, and tell Claude what to do differently (esc)"),
-        ("no", "3", "No, and tell Claude what to do differently (esc)"),
-        ("yes, and don't ask again", "2", "Yes, and don't ask again for git push commands in /home/dev/src/api"),
-        ("always allow", "don't ask again", "Yes, and don't ask again for git push commands in /home/dev/src/api"),
+        ("yes, and don't ask again", "2", lasting), ("always allow", "don't ask again", lasting),
     ] {
         let pane = FakePermission()
-        let result = try await answer(await spoke(pane, turn), #"{"agent":"api","option":"\#(option)"}"#)
-        #expect(result["done"] as? String == "Answered.", "\(turn)")
+        let box = await spoke(pane, turn)
+        let result = try await answer(box, #"{"agent":"api","option":"\#(option)"}"#)
+        let notice = try #require(result["announcement"] as? String, "\(turn)")
+        #expect(notice.hasPrefix("Choosing «\(label)» for Claude in api."), "\(turn)")
+        #expect(notice.contains("not ask again before actions") == (label == lasting), "\(turn)")
+        #expect(pane.inputs.isEmpty, "the user can still say stop")
+        let pending = try #require(box.gate.pending)
+        #expect(pending.announced)
+        #expect(await box.perform(pending.action) == #"{"done":"Answered."}"#)
         #expect(pane.chosen == label, "\(turn)")
+    }
+    for (turn, option) in [("option 3", "no"), ("no", "3")] {
+        let pane = FakePermission()
+        let result = try await answer(await spoke(pane, turn), #"{"agent":"api","option":"\#(option)"}"#)
+        #expect(result["done"] as? String == "Answered.", "a no grants nothing: \(turn)")
+        #expect(pane.chosen == "No, and tell Claude what to do differently (esc)", "\(turn)")
     }
 }
 
@@ -405,10 +416,11 @@ private func spoke(_ pane: FakePane, _ turn: String) async -> AgentToolbox {
             ("Prune tags", "local only"),
         ], multi: true)
     let all = FakeClaudeAsk([risky])
-    let named = try await answer(
-        await spoke(all, "delete the old branches and prune tags"),
-        #"{"agent":"api","options":["delete old branches","prune tags"]}"#)
-    #expect(named["done"] as? String == "Answered.")
+    let agreed = await spoke(all, "delete the old branches and prune tags")
+    let named = try await answer(agreed, #"{"agent":"api","options":["delete old branches","prune tags"]}"#)
+    #expect(named["status"] as? String == "announced")
+    #expect(all.inputs.isEmpty)
+    _ = await agreed.perform(try #require(agreed.gate.pending).action)
     #expect(all.answered[0] == "Delete old branches, Prune tags")
 
     let one = FakeClaudeAsk([risky])
@@ -453,7 +465,8 @@ private func spoke(_ pane: FakePane, _ turn: String) async -> AgentToolbox {
     pane.status = "Running… (4s)"
     pane.focus = 1
     let result = try await answer(box, #"{"agent":"api","option":"1"}"#)
-    #expect(result["done"] as? String == "Answered.")
+    #expect(result["status"] as? String == "announced")
+    _ = await box.perform(try #require(box.gate.pending).action)
     #expect(pane.chosen == "Yes")
 
     let held = FakePermission()
@@ -494,4 +507,31 @@ func aCodexNoteTheUserInterruptsIsClearedAndNotSubmitted(_ input: FakeInput) asy
         return
     }
     #expect(pane.outcome == nil && pane.notes[0] == nil && !pane.notesFocus)
+}
+
+@MainActor
+@Test func anAnnouncedApprovalNeverAnswersThePromptThatFollows() async throws {
+    let permission = try fixture("claude-permission.screen.txt")
+    let shown = try #require(InteractivePrompt.read(permission))
+    let command = try #require(shown.context.first { permission.contains($0) })
+    let next = permission.replacingOccurrences(of: command, with: "rm -rf build")
+    #expect(InteractivePrompt.read(next)?.asks(shown.question) == true)
+    for call in [
+        ToolCall(id: "1", name: "answer_question", arguments: #"{"agent":"api","option":"1"}"#),
+        ToolCall(id: "1", name: "send_key", arguments: #"{"agent":"api","key":"enter"}"#),
+    ] {
+        let pane = FakeStatic(permission)
+        pane.listsScreen = true
+        let box = await cancellableToolbox(pane)
+        box.spokenTurns = ["approve it, the first one"]
+        box.noteUserTurn()
+        #expect(await box.call(call).contains("announced"), "\(call.name)")
+        let pending = try #require(box.gate.pending)
+        pane.text = next
+        #expect(await box.perform(pending).contains("no longer shows that question"))
+        #expect(pane.inputs.isEmpty)
+        pane.text = permission
+        _ = await box.perform(pending)
+        #expect(!pane.inputs.isEmpty)
+    }
 }

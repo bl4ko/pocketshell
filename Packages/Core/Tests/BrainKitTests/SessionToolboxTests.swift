@@ -550,9 +550,8 @@ private func object(_ json: String) -> [String: Any] {
 
 @Test func theBrainAcknowledgesActionsInAWordInsteadOfASummary() {
     let prompt = BrainPrompt.system(hostName: "h")
-    #expect(prompt.contains("say only a short acknowledgement: the done text of the tool result"))
+    #expect(prompt.contains("the app itself says the done text of the tool result"))
     #expect(prompt.contains("Never sum up what you did"))
-    #expect(!prompt.contains("what you sent."))
     #expect(AgentToolbox.done("Sent.") == #"{"done":"Sent."}"#)
     #expect(AgentToolbox.done("Opened.", ["opened": "shell_tab"]) == #"{"done":"Opened.","opened":"shell_tab"}"#)
     #expect(ViewAction.allCases.allSatisfy { $0.acknowledgement.split(separator: " ").count <= 3 })

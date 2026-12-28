@@ -377,13 +377,13 @@ private let longAnswer = """
     let present = Set(agents.map(\.id))
     let api = agents[0].id
     var tracker = ReplyTracker()
-    tracker.delivered(agentID: api, text: "2", isPrompt: false, at: 1)
+    tracker.delivered(agentID: api, text: "2", isPrompt: false, at: 1, date: .distantPast)
     agents[0].status = .idle
     #expect(tracker.update(agents, present: present).isEmpty)
     #expect(tracker.update(agents, present: present).isEmpty)
     #expect(!tracker.isTracking(api), "an answer the agent never worked on is not read")
 
-    tracker.delivered(agentID: api, text: "Run it", isPrompt: true, at: 2)
+    tracker.delivered(agentID: api, text: "Run it", isPrompt: true, at: 2, date: .distantPast)
     agents[0].status = .busy
     _ = tracker.update(agents, present: present)
     agents[0].status = .idle
@@ -393,7 +393,7 @@ private let longAnswer = """
     #expect(
         tracker.resolve(check, turns: nil) == .unread(AgentEvent(agentID: api, name: "Claude in api", kind: .done)))
 
-    tracker.delivered(agentID: api, text: "Run it", isPrompt: true, at: 3)
+    tracker.delivered(agentID: api, text: "Run it", isPrompt: true, at: 3, date: .distantPast)
     #expect(tracker.update([], present: []).isEmpty)
     #expect(!tracker.isTracking(api), "a closed agent is forgotten")
 }

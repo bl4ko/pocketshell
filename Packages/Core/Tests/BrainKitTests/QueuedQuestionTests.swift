@@ -46,8 +46,11 @@ private func answer(_ box: AgentToolbox, _ arguments: String) async throws -> [S
 @Test func aQueuedQuestionIsAnsweredWhileCodexKeepsWorking() async throws {
     let pane = FakeCodexQueue([access])
     let box = await toolbox(pane, turns: ["the first one"])
-    let result = try await answer(box, #"{"agent":"api","option":"1"}"#)
-    #expect(result["done"] as? String == "Answered." && result["next"] == nil)
+    let announced = try await answer(box, #"{"agent":"api","option":"1"}"#)
+    #expect(announced["status"] as? String == "announced", "it grants the deploy role")
+    #expect(pane.inputs.isEmpty)
+    let done = await box.perform(try #require(box.gate.pending).action)
+    #expect(AgentToolbox.acknowledgement(done) == "Answered." && !done.contains("next"))
     #expect(pane.answers == [access.title: "Yes, only the archive bucket"])
     #expect(pane.pressedKeys == ["S-Left", "Enter"])
     #expect(!pane.interrupted)
@@ -130,7 +133,7 @@ private func answer(_ box: AgentToolbox, _ arguments: String) async throws -> [S
     #expect(early["status"] as? String == "needs_confirmation", "the user has not heard it yet")
     box.noteUserTurn()
     let result = try await answer(box, #"{"agent":"api","option":"1"}"#)
-    #expect(result["done"] as? String == "Answered.")
+    #expect(result["status"] as? String == "announced")
 }
 
 @MainActor

@@ -2364,11 +2364,9 @@ final class SmokeUITests: XCTestCase {
         let question = app.staticTexts["voice.confirm.question"]
         func open(_ name: String) {
             say("open a shell tab called \(name)")
-            XCTAssertTrue(waitForLabel(question, containing: "Should I open a new shell tab?"))
-            XCTAssertFalse(tab(name).exists, "open waits for a spoken yes")
-            say("yes")
-            XCTAssertTrue(waitForLabel(caption, containing: "Done"))
+            XCTAssertTrue(waitForLabel(caption, containing: "Opened"))
             XCTAssertTrue(tab(name).waitForExistence(timeout: 10))
+            XCTAssertFalse(question.exists, "an order to open is not asked again")
         }
 
         open("voiceone")
@@ -2383,17 +2381,14 @@ final class SmokeUITests: XCTestCase {
             .completed, "the previous tab in the strip is shown")
 
         say("close the voicetwo tab")
-        XCTAssertTrue(waitForLabel(question, containing: "Should I close the voicetwo tab?"))
-        XCTAssertTrue(tab("voicetwo").exists, "close waits for a spoken yes")
-        say("yes")
-        XCTAssertTrue(waitForLabel(caption, containing: "Done"))
-        XCTAssertTrue(tab("voicetwo").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(waitForLabel(question, containing: "Closing the voicetwo tab."))
+        XCTAssertTrue(tab("voicetwo").exists, "the user can still say stop")
+        XCTAssertTrue(tab("voicetwo").waitForNonExistence(timeout: 15), "no yes is needed")
         XCTAssertTrue(tab("voiceone").exists)
 
         say("close the voiceone tab")
-        XCTAssertTrue(waitForLabel(question, containing: "Should I close the voiceone tab?"))
-        say("yes")
-        XCTAssertTrue(tab("voiceone").waitForNonExistence(timeout: 10))
+        XCTAssertTrue(waitForLabel(question, containing: "Closing the voiceone tab."))
+        XCTAssertTrue(tab("voiceone").waitForNonExistence(timeout: 15))
         app.buttons["voice.end"].tap()
     }
 

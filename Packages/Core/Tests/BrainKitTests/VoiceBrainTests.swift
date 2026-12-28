@@ -220,7 +220,7 @@ private func call(_ id: String, _ name: String, _ arguments: String = "{}") -> T
             .success([.text("Done."), .finished("stop")]),
         ]))
     await rig.brain.start()
-    rig.phrase("stop claude")
+    rig.phrase("claude is stuck")
     #expect(await eventually { rig.mouth.spoken.contains("Should I interrupt Claude in api?") })
     #expect(await eventually { rig.brain.phase == .listening })
     rig.phrase("Sorry, what is it doing?")
@@ -245,7 +245,7 @@ private func call(_ id: String, _ name: String, _ arguments: String = "{}") -> T
             .success([.text("Done, I stopped it."), .finished("stop")]),
         ]))
     await rig.brain.start()
-    rig.phrase("stop claude")
+    rig.phrase("claude is stuck")
     #expect(await eventually { rig.mouth.spoken.contains("Should I interrupt Claude in api?") })
     #expect(!rig.commands.contains { $0.contains("Escape") })
     #expect(rig.brain.toolbox.gate.pending != nil)
@@ -266,7 +266,7 @@ private func call(_ id: String, _ name: String, _ arguments: String = "{}") -> T
             .success([.text("Okay, I left it running."), .finished("stop")]),
         ]))
     await rig.brain.start()
-    rig.phrase("interrupt claude")
+    rig.phrase("claude takes too long")
     #expect(await eventually { rig.mouth.spoken.contains("Should I interrupt Claude in api?") })
     #expect(await eventually { rig.brain.phase == .listening })
     rig.phrase("what is it doing first")
@@ -841,7 +841,7 @@ private func showPrompt(_ rig: StagedRig) async {
 }
 
 @MainActor
-@Test func aPermissionOptionTheUserNamedIsAnsweredWithoutAskingAgain() async throws {
+@Test func aPermissionTheUserGrantedIsAnnouncedAndAnsweredWithoutAskingAgain() async throws {
     let rig = try await StagedRig(
         ScriptedModel([
             .success([
@@ -857,11 +857,143 @@ private func showPrompt(_ rig: StagedRig) async {
     #expect(await eventually { !rig.mouth.spoken.isEmpty })
     rig.mouth.settle()
     rig.ears.phrase("the first one")
+    #expect(await eventually { rig.brain.pendingConfirmation?.announced == true })
+    let notice = try #require(rig.brain.pendingConfirmation?.question)
+    #expect(await eventually { rig.mouth.spoken.last == notice })
+    #expect(!rig.commands.contains { $0.contains("agent send-keys 'w1:p3' enter") })
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    #expect(await eventually { rig.brain.phase == .listening })
+    rig.time += UserOrder.stopWindow
     #expect(await eventually { rig.model.requests.count == 2 })
     #expect(rig.commands.contains { $0.contains("agent send-keys 'w1:p3' enter") })
-    let result = try #require(rig.brain.conversation.messages.last { $0.role == .tool }?.content)
-    #expect(result.contains("Answered.") && !result.contains("needs_confirmation"))
+    #expect(await eventually { rig.mouth.streamed.hasSuffix("Answered. ") })
     #expect(rig.brain.toolbox.gate.pending == nil)
+}
+
+@MainActor
+@Test(arguments: ["3.", "no"])
+func aCorrectionInTheStopWindowPressesNothing(_ said: String) async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([
+                .toolCalls([call("c1", "answer_question", #"{"agent":"reviewer","option":"1"}"#)]),
+                .finished("tool_calls"),
+            ]),
+            .success([.text("Okay."), .finished("stop")]),
+        ]), herdrScreen: try fixture("claude-permission.screen.txt"))
+    rig.time = 1
+    #expect(await eventually { !rig.mouth.spoken.isEmpty })
+    rig.mouth.settle()
+    rig.ears.phrase("the first one")
+    #expect(await eventually { rig.brain.pendingConfirmation?.announced == true })
+    rig.mouth.hear(try #require(rig.brain.pendingConfirmation?.question))
+    rig.mouth.settle()
+    rig.ears.phrase(said)
+    #expect(await eventually { rig.model.requests.count == 2 })
+    rig.time += UserOrder.stopWindow + 1
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(!rig.commands.contains { $0.contains("send-keys") })
+}
+
+@MainActor
+@Test func aMessageIsNotTypedIntoAQuestionThatAppearedInTheStopWindow() async throws {
+    let pane = FakeStatic("> \n")
+    pane.listsScreen = true
+    let box = await cancellableToolbox(pane)
+    box.spokenTurns = ["tell claude to fix this"]
+    let send = ToolCall(
+        id: "1", name: "send_prompt", arguments: #"{"agent":"api","text":"Repair the queue.","gist":"Fix it."}"#)
+    #expect(await box.call(send).contains("announced"))
+    let pending = try #require(box.gate.pending)
+    pane.text = try fixture("claude-permission.screen.txt")
+    #expect(await box.perform(pending).contains("The message was not sent"))
+    #expect(pane.inputs.isEmpty)
+    pane.text = "> \n"
+    #expect(await box.perform(pending).contains("Sent."))
+}
+
+@MainActor
+@Test func anActionHeldByACancelledTurnIsDroppedBecauseNobodyHeardIt() async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([
+                .toolCalls([call("c1", "answer_question", #"{"agent":"reviewer","option":"1"}"#)]),
+                .finished("tool_calls"),
+            ]),
+            .success([.text("Okay."), .finished("stop")]),
+        ]), herdrScreen: try fixture("claude-permission.screen.txt"))
+    rig.time = 1
+    #expect(await eventually { !rig.mouth.spoken.isEmpty })
+    rig.mouth.settle()
+    var spoke = false
+    rig.onCommand = { [weak rig] command in
+        guard !spoke, command.contains("pane read 'w1:p3'") else { return }
+        spoke = true
+        rig?.ears.partial("and")
+    }
+    rig.ears.phrase("the first one")
+    #expect(await eventually { spoke })
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(rig.brain.toolbox.gate.pending == nil && rig.brain.pendingConfirmation == nil)
+}
+
+@MainActor
+@Test func aHesitationStartsTheStopWindowAgain() async throws {
+    let rig = try await composedRig()
+    #expect(await announced(rig))
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.time += UserOrder.stopWindow - 0.5
+    rig.ears.phrase("Well…")
+    #expect(await eventually { rig.brain.phase == .listening })
+    rig.time += 1
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty)
+    rig.time += UserOrder.stopWindow
+    #expect(await eventually { sentTexts(rig).count == 1 })
+}
+
+@MainActor
+@Test func aStopThatIsAlsoInTheAnnouncementIsNotTakenForEcho() async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([try sendCall(composed, gist: "Stop the test server."), .finished("tool_calls")]),
+            .success([.text("Okay."), .finished("stop")]),
+        ]))
+    rig.ears.phrase("tell claude to fix this")
+    #expect(await eventually { rig.brain.pendingConfirmation?.announced == true && !rig.mouth.spoken.isEmpty })
+    rig.mouth.hear(try #require(rig.mouth.spoken.last))
+    rig.ears.phrase("Stop.")
+    rig.mouth.settle()
+    #expect(await eventually { rig.brain.pendingConfirmation == nil })
+    rig.time += UserOrder.stopWindow + 1
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty)
+}
+
+@MainActor
+@Test func aTapOnTheCardDropsTheAnnouncedAnswer() async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([
+                .toolCalls([call("c1", "answer_question", #"{"agent":"reviewer","option":"1"}"#)]),
+                .finished("tool_calls"),
+            ])
+        ]), herdrScreen: try fixture("claude-permission.screen.txt"))
+    rig.time = 1
+    #expect(await eventually { !rig.mouth.spoken.isEmpty })
+    rig.mouth.settle()
+    rig.ears.phrase("the first one")
+    #expect(await eventually { rig.brain.pendingConfirmation?.announced == true })
+    rig.mouth.hear(try #require(rig.brain.pendingConfirmation?.question))
+    let card = try #require(rig.brain.waitingPrompts.first)
+    await rig.brain.answer(card, option: 1)
+    #expect(rig.brain.pendingConfirmation == nil && rig.brain.toolbox.gate.pending == nil)
+    let pressed = rig.commands.filter { $0.contains("send-keys") }.count
+    rig.time += UserOrder.stopWindow + 1
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(rig.commands.filter { $0.contains("send-keys") }.count == pressed, "the tap is the only answer")
 }
 
 @MainActor
@@ -906,7 +1038,7 @@ private func showPrompt(_ rig: StagedRig) async {
             .success([.text("Go on."), .finished("stop")]),
             .success([.text("Done."), .finished("stop")]),
         ]))
-    rig.ears.phrase("stop claude")
+    rig.ears.phrase("claude is stuck")
     #expect(await eventually { rig.model.requests.count == 1 && rig.brain.toolbox.gate.pending != nil })
     rig.ears.partial("uh")
     rig.ears.phrase("uh")
@@ -1089,8 +1221,9 @@ private let inventedPrompt =
     + "and manage them on the user's behalf."
 
 @MainActor
-private func sendCall(_ text: String) throws -> BrainStreamEvent {
-    let data = try JSONSerialization.data(withJSONObject: ["agent": "api", "text": text])
+private func sendCall(_ text: String, gist: String? = nil) throws -> BrainStreamEvent {
+    let data = try JSONSerialization.data(
+        withJSONObject: ["agent": "api", "text": text].merging(gist.map { ["gist": $0] } ?? [:]) { $1 })
     return .toolCalls([call("s1", "send_prompt", String(decoding: data, as: UTF8.self))])
 }
 
@@ -1099,24 +1232,292 @@ private func sentTexts(_ rig: StagedRig) -> [String] {
     rig.commands.filter { $0.contains("send-keys -t '%3' -l --") }
 }
 
+private let composed =
+    "Voice mode could not answer a question that Codex had queued: it said the agent was working and showed no "
+    + "question. Please fix this in PocketShell."
+private let gist = "Fix that queued questions cannot be answered."
+private let notice = "Telling Claude in api: \(gist)"
+
 @MainActor
-@Test func anExpandedPromptIsHeldAndReadBackInsteadOfSent() async throws {
+private func announced(_ rig: StagedRig, times: Int = 1) async -> Bool {
+    let spoken = await eventually {
+        rig.mouth.spoken.filter { $0 == notice }.count == times && rig.brain.pendingConfirmation != nil
+    }
+    try? await Task.sleep(for: .milliseconds(30))
+    return spoken
+}
+
+@MainActor
+private func composedRig(_ last: String = "Done.") async throws -> StagedRig {
     let rig = try await StagedRig(
         ScriptedModel([
-            .success([.text("Sending. "), try sendCall(inventedPrompt), .finished("tool_calls")]),
-            .success([.text("Decoy question that must never be spoken."), .finished("stop")]),
+            .success([try sendCall(composed, gist: gist), .finished("tool_calls")]),
+            .success([.text(last), .finished("stop")]),
         ]))
-    rig.ears.phrase("work in subagents")
-    let expectedQuestion = "I will send to Claude in api: \(inventedPrompt) Send it?"
-    #expect(await eventually { rig.mouth.spoken.contains(expectedQuestion) })
-    #expect(rig.model.requests.count == 1)
+    rig.ears.phrase("tell claude to fix this")
+    return rig
+}
+
+@MainActor
+@Test func aMessageTheBrainWroteIsAnnouncedInOneSentenceAndSentAfterTheStopWindow() async throws {
+    let rig = try await composedRig()
+    #expect(await announced(rig))
+    #expect(rig.brain.pendingSend == PendingSend(agentName: "Claude in api", text: composed))
+    rig.time = 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty, "the window opens only after the user heard the announcement")
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.time += UserOrder.stopWindow - 0.1
+    try await Task.sleep(for: .milliseconds(60))
     #expect(sentTexts(rig).isEmpty)
-    let result = try #require(rig.brain.conversation.messages.last { $0.role == .tool }?.content)
-    #expect(result.contains("needs_confirmation"))
-    #expect(result.contains(expectedQuestion))
-    #expect(rig.brain.pendingSend == PendingSend(agentName: "Claude in api", text: inventedPrompt))
-    #expect(rig.brain.pendingConfirmation?.question == expectedQuestion)
-    #expect(!rig.mouth.spoken.contains("Decoy question that must never be spoken."))
+    rig.time += 0.2
+    #expect(await eventually { sentTexts(rig).count == 1 })
+    #expect(sentTexts(rig).first?.contains("queued: it said the agent was working") == true)
+    #expect(await eventually { rig.model.requests.count == 2 && rig.mouth.finishes == 2 })
+    #expect(rig.mouth.streamed == "Sent. ", "the app says it, the model's Done. is not spoken on top")
+    #expect(rig.brain.pendingConfirmation == nil)
+    #expect(rig.model.requests.last?.last?.role == .user)
+}
+
+@MainActor
+@Test func aWordInTheStopWindowKeepsTheMessageFromBeingSent() async throws {
+    let rig = try await composedRig("Okay.")
+    #expect(await announced(rig))
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.time += 2
+    rig.ears.partial("wait")
+    rig.time += 5
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty, "the user is still speaking")
+    rig.ears.phrase("wait, not that one")
+    #expect(await eventually { rig.model.requests.count == 2 })
+    rig.time += 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty)
+    #expect(rig.brain.pendingConfirmation == nil)
+    #expect(rig.model.requests.last?.last?.content?.contains("Nothing was done") == true)
+}
+
+@MainActor
+@Test func anAnnouncementTheUserDidNotHearIsRepeatedAndNothingRunsMeanwhile() async throws {
+    let rig = try await composedRig()
+    #expect(await announced(rig))
+    rig.mouth.hear("Telling Claude")
+    rig.brain.audioInterrupted(true)
+    rig.time += 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty)
+    #expect(rig.mouth.spoken.filter { $0 == notice }.count == 1, "nothing is said into a lost audio session")
+    rig.brain.audioInterrupted(false)
+    #expect(await announced(rig, times: 2))
+    #expect(sentTexts(rig).isEmpty)
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.brain.setMuted(true)
+    rig.time += 10
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty, "a muted user cannot say stop")
+    rig.brain.setMuted(false)
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty, "the window starts again")
+    rig.time += UserOrder.stopWindow
+    #expect(await eventually { sentTexts(rig).count == 1 })
+}
+
+@MainActor
+@Test func anAnnouncementWhoseSoundStoppedHalfwayNeverStartsTheStopWindow() async throws {
+    let rig = try await composedRig()
+    #expect(await announced(rig))
+    rig.mouth.hear("Telling Claude in api:")
+    rig.mouth.settle()
+    #expect(await eventually { rig.brain.phase == .listening })
+    rig.time += UserOrder.stopWindow + 1
+    #expect(await announced(rig, times: 2), "it is said again")
+    #expect(sentTexts(rig).isEmpty)
+}
+
+@MainActor
+@Test func anAnnouncementCutByTheUserIsNotTakenAsHeardAndIsSaidAgain() async throws {
+    let rig = try await composedRig()
+    #expect(await announced(rig))
+    rig.mouth.hear(notice)
+    rig.ears.partial("uh")
+    #expect(rig.mouth.stops == 1)
+    rig.ears.phrase("uh")
+    #expect(await eventually { rig.brain.phase == .listening })
+    rig.time += UserOrder.stopWindow + 1
+    #expect(await announced(rig, times: 2))
+    #expect(sentTexts(rig).isEmpty)
+}
+
+@MainActor
+@Test(arguments: ["https://example.com/a", "my__file"])
+func anAnnouncementWithTextTheVoiceCleansStillOpensTheStopWindow(_ end: String) async throws {
+    let gist = "Look at \(end)"
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([try sendCall(composed, gist: gist), .finished("tool_calls")]),
+            .success([.text("Done."), .finished("stop")]),
+        ]))
+    rig.ears.phrase("tell claude to fix this")
+    #expect(await eventually { rig.brain.pendingConfirmation?.announced == true && !rig.mouth.spoken.isEmpty })
+    rig.mouth.hear(try #require(rig.mouth.spoken.last))
+    rig.mouth.settle()
+    rig.time += UserOrder.stopWindow
+    #expect(await eventually { sentTexts(rig).count == 1 })
+}
+
+@MainActor
+private final class ManualTime {
+    var now: TimeInterval = 0
+}
+
+@MainActor
+@Test(arguments: [true, false])
+func onlyTheUserSpeakingStopsAConfirmedMenuAnswer(_ userSpeaks: Bool) async throws {
+    let pane = FakeClaudeAsk([
+        .init(
+            header: "Cleanup", text: "What should the cleanup do?",
+            options: [("Delete old branches", ""), ("Keep the tags", ""), ("Force push main", "")], multi: true)
+    ])
+    pane.listsScreen = true
+    let box = await cancellableToolbox(pane)
+    let ears = RecordingEars()
+    let mouth = StagedMouth()
+    let time = ManualTime()
+    let brain = VoiceBrain(
+        hostID: "host-1", hostName: "devbox", ears: ears, mouth: mouth,
+        model: ScriptedModel([.success([.text("Okay."), .finished("stop")])]), toolbox: box,
+        pollInterval: .seconds(60), tickInterval: .milliseconds(10), clock: { time.now })
+    await brain.start()
+    time.now = 1
+    defer { brain.end() }
+    #expect(await eventually { mouth.spoken.count == 1 })
+    mouth.settle()
+    box.spokenTurns = ["pick whatever you like"]
+    let held = await box.call(
+        call("1", "answer_question", #"{"options":["1","3"],"agent":"api"}"#))
+    #expect(held.contains("needs_confirmation"))
+    let others = try twoWaitingAgents()
+    pane.onInput = {
+        guard $0 == .key("Space") else { return }
+        if userSpeaks { ears.partial("stop") } else { brain.noteAgents(others) }
+    }
+    ears.phrase("yes")
+    #expect(await eventually { !pane.pressedKeys.isEmpty && box.drivenMenus.isEmpty })
+    #expect((pane.pressedKeys == ["Space"]) == userSpeaks)
+    #expect(pane.answered[0] == (userSpeaks ? "Delete old branches" : "Delete old branches, Force push main"))
+}
+
+@MainActor
+@Test func theResultOfAConfirmedActionNeverLandsBetweenToolCallsAndTheirResults() async throws {
+    let list = try fixture("list-agents.txt")
+    let closing = StreamGate()
+    var closes = 0
+    var closed = false
+    let box = AgentToolbox(
+        io: .init(
+            exec: { command in
+                if command.contains("send-keys") {
+                    closes += 1
+                    await closing.wait()
+                    closed = true
+                    return ""
+                }
+                if closes > 0, !closed {
+                    closing.open()
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                return command.contains("list-panes") ? list : ""
+            }, focus: { _ in true }, sleep: { _ in }))
+    await box.listAgents()
+    let ears = RecordingEars()
+    let mouth = StagedMouth()
+    let model = ScriptedModel([
+        .success([.toolCalls([call("c1", "list_agents", "{}")]), .finished("tool_calls")]),
+        .success([.text("Two are idle."), .finished("stop")]),
+    ])
+    let brain = VoiceBrain(
+        hostID: "host-1", hostName: "devbox", ears: ears, mouth: mouth, model: model, toolbox: box,
+        pollInterval: .seconds(60), tickInterval: .milliseconds(10), clock: { 0 })
+    await brain.start()
+    defer { brain.end() }
+    box.spokenTurns = ["check api"]
+    #expect(await box.call(call("1", "close_agent", #"{"agent":"api"}"#)).contains("needs_confirmation"))
+    ears.phrase("yes")
+    #expect(await eventually { closes == 1 })
+    ears.partial("what are")
+    ears.phrase("what are the others doing")
+    #expect(await eventually { closed && mouth.finishes == 2 })
+    let messages = try #require(model.requests.last)
+    let calls = try #require(messages.firstIndex { !$0.toolCalls.isEmpty })
+    #expect(messages[calls + 1].role == .tool)
+    ears.phrase("thanks")
+    #expect(
+        await eventually {
+            brain.conversation.messages.contains { $0.content?.hasPrefix("[app: The user confirmed") == true }
+        })
+}
+
+@MainActor
+@Test func anotherAgentsNewsWaitsUntilTheStopWindowIsOver() async throws {
+    let rig = try await composedRig()
+    #expect(await announced(rig))
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    var agents = HostAgents.parse(try fixture("list-agents.txt"))
+    agents[1].status = .busy
+    rig.brain.noteAgents(agents)
+    rig.brain.noteAgents(agents)
+    agents[1].status = .idle
+    rig.brain.noteAgents(agents)
+    rig.brain.noteAgents(agents)
+    rig.time += UserOrder.stopWindow - 0.5
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(rig.mouth.spoken.last == notice, "news would hide the user's chance to say stop")
+    rig.time += 1
+    #expect(await eventually { sentTexts(rig).count == 1 && rig.mouth.finishes == 2 })
+    #expect(await eventually { rig.brain.phase == .speaking })
+    rig.mouth.settle()
+    rig.time += 5
+    #expect(await eventually { rig.mouth.spoken.last?.contains("finished") == true })
+}
+
+@MainActor
+@Test func aWrittenMessageWithoutAGistOrWithAnUnsaidRiskIsNotAnnounced() async throws {
+    let rig = try await StagedRig(ScriptedModel([.success([.text("Okay."), .finished("stop")])]))
+    let toolbox = rig.brain.toolbox
+    toolbox.spokenTurns = ["work in subagents"]
+    guard case .toolCalls(let bare) = try sendCall(inventedPrompt),
+        case .toolCalls(let risky) = try sendCall("Fix it, then push and release it.", gist: "Fix it and ship it.")
+    else { return }
+    #expect(await toolbox.call(bare[0]).contains("Pass gist"))
+    #expect(toolbox.gate.pending == nil)
+    #expect(await toolbox.call(risky[0]).contains("needs_confirmation"))
+    #expect(toolbox.gate.pending?.announced == false)
+    #expect(toolbox.gate.pending?.question.contains("push and release") == true)
+    #expect(sentTexts(rig).isEmpty)
+}
+
+@MainActor
+@Test func theAcknowledgementDoesNotWaitForTheModel() async throws {
+    let gate = StreamGate()
+    let open = StreamGate()
+    open.open()
+    let rig = try await StagedRig(
+        ScriptedModel(
+            [
+                .success([try sendCall("Run the tests."), .finished("tool_calls")]),
+                .success([.text("Sent. "), .text("Two others still wait."), .finished("stop")]),
+            ], gates: [open, gate]))
+    rig.ears.phrase("tell claude to run the tests")
+    #expect(await eventually { rig.mouth.streamed == "Sent. " })
+    #expect(rig.mouth.finishes == 1, "the second model round has not answered")
+    gate.open()
+    #expect(await eventually { rig.mouth.finishes == 2 })
+    #expect(rig.mouth.streamed.hasSuffix("Two others still wait."))
 }
 
 @MainActor
@@ -1155,27 +1556,27 @@ private func sentTexts(_ rig: StagedRig) -> [String] {
 }
 
 @MainActor
-@Test func aYesAfterTheReadBackSendsTheExactHeldTextAndANoDropsIt() async throws {
+@Test func aYesInTheStopWindowSendsTheExactTextAtOnceAndANoDropsIt() async throws {
     let rig = try await StagedRig(
         ScriptedModel(
             [
-                .success([.text("Sending. "), try sendCall(inventedPrompt), .finished("tool_calls")]),
+                .success([.text("Sending. "), try sendCall(composed, gist: gist), .finished("tool_calls")]),
                 .success([.text("Sent."), .finished("stop")]),
-                .success([.text("Sending. "), try sendCall(inventedPrompt), .finished("tool_calls")]),
+                .success([.text("Sending. "), try sendCall(composed, gist: gist), .finished("tool_calls")]),
                 .success([.text("Okay, not sent."), .finished("stop")]),
             ], delay: .milliseconds(20)))
-    rig.ears.phrase("work in subagents")
+    rig.ears.phrase("tell claude to fix this")
     #expect(
         await eventually { rig.model.requests.count == 1 && rig.brain.pendingSend != nil && !rig.mouth.spoken.isEmpty })
     rig.mouth.settle()
     rig.ears.phrase("yes send it")
     #expect(await eventually { sentTexts(rig).count == 1 })
-    #expect(sentTexts(rig).first?.contains(inventedPrompt.replacingOccurrences(of: "'", with: "'\\''")) == true)
+    #expect(sentTexts(rig).first?.contains(composed) == true)
     #expect(await eventually { rig.brain.pendingSend == nil })
 
     #expect(await eventually { rig.model.requests.count == 2 && rig.mouth.finishes == 2 })
     rig.mouth.settle()
-    rig.ears.phrase("work in subagents")
+    rig.ears.phrase("tell claude to fix this")
     #expect(await eventually { rig.model.requests.count == 3 && rig.brain.pendingSend != nil })
     rig.mouth.settle()
     rig.ears.phrase("no")
@@ -1183,7 +1584,7 @@ private func sentTexts(_ rig: StagedRig) -> [String] {
     #expect(sentTexts(rig).count == 1)
     #expect(rig.brain.pendingSend == nil)
     let note = try #require(rig.model.requests.last?.last?.content)
-    #expect(note.contains("did not confirm"))
+    #expect(note.contains("spoke before this ran"))
 }
 
 @MainActor
@@ -1229,12 +1630,12 @@ private func sentTexts(_ rig: StagedRig) -> [String] {
     defer { try? FileManager.default.removeItem(at: root) }
     let rig = try await StagedRig(
         ScriptedModel([
-            .success([.text("Sending. "), try sendCall(inventedPrompt), .finished("tool_calls")]),
+            .success([.text("Sending. "), try sendCall(composed, gist: gist), .finished("tool_calls")]),
             .success([.text("Sent."), .finished("stop")]),
         ]))
     let log = ConversationLog(store: ConversationLogStore(directory: root), hostID: "host-1")
     rig.brain.log = log
-    rig.ears.phrase("work in subagents", start: 1, end: 2)
+    rig.ears.phrase("tell claude to fix this", start: 1, end: 2)
     #expect(await eventually { rig.brain.pendingSend != nil && !rig.mouth.spoken.isEmpty })
     rig.mouth.settle()
     rig.ears.phrase("yes send it")
@@ -1252,15 +1653,15 @@ private func sentTexts(_ rig: StagedRig) -> [String] {
             "user_phrase", "turn", "request", "reply", "tool_call", "confirmation", "spoken",
             "user_phrase", "turn", "sent", "confirmation", "request", "reply", "heard", "session_end",
         ])
-    #expect(shown[0]["text"] as? String == "work in subagents")
+    #expect(shown[0]["text"] as? String == "tell claude to fix this")
     #expect((shown[2]["notes"] as? [String])?.first?.hasPrefix(AgentToolbox.snapshotPrefix) == true)
     #expect(shown[3]["tool_calls"] as? [String] == ["send_prompt"])
     #expect(shown[4]["name"] as? String == "send_prompt")
-    #expect((shown[4]["result"] as? String)?.contains("needs_confirmation") == true)
+    #expect((shown[4]["result"] as? String)?.contains("announced") == true)
     #expect(shown[5]["state"] as? String == "held")
-    #expect((shown[5]["action"] as? String)?.contains(inventedPrompt) == true)
-    #expect((shown[6]["text"] as? String)?.contains(inventedPrompt) == true)
-    #expect(shown[9]["text"] as? String == inventedPrompt)
+    #expect((shown[5]["action"] as? String)?.contains(composed) == true)
+    #expect(shown[6]["text"] as? String == notice)
+    #expect(shown[9]["text"] as? String == composed)
     #expect(shown[10]["state"] as? String == "accepted")
     #expect(shown[10]["by"] as? String == "voice")
     #expect(shown[13]["text"] as? String == "")

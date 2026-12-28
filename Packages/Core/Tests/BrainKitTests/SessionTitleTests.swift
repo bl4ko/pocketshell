@@ -1,4 +1,5 @@
 import Foundation
+import Models
 import Testing
 
 @testable import BrainKit
@@ -74,4 +75,11 @@ func resolvedID(_ name: String, in sessions: [BrainSession]) -> String? {
     #expect(window["name"] as? String == "QBIT-FIX")
     #expect(window["aka"] as? String == "web|tools")
     #expect(window["number"] as? Int == 2)
+}
+
+@Test func aTitleLosesItsBlinkingStatusPrefix() {
+    for raw in ["[ ! ] Action Required | RELEASE-NOTES", "[ . ] Action Required | RELEASE-NOTES"] {
+        #expect(SessionTitle.clean(raw) == "RELEASE-NOTES")
+    }
+    #expect(SessionTitle.clean("[wip] api") == "[wip] api")
 }

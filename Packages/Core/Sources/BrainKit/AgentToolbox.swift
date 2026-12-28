@@ -92,13 +92,8 @@ public final class AgentToolbox {
         case "send_prompt":
             let text = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return Self.error("text is empty") }
-            return await withAgent(name) { agent in
-                let action = AgentAction.sendPrompt(agentID: agent.id, text: text)
-                if let turns = self.spokenTurns, !PromptFidelity.isVerbatim(text, turns: turns) {
-                    return await self.hold(action, question: PromptFidelity.readBack(text, agent: agent.spokenName))
-                }
-                return await self.request(action, agent: agent)
-            }
+            let gist = (arguments["gist"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return await withAgent(name) { await self.sendPrompt(text, gist: gist, to: $0) }
         case "answer_question":
             return await withAgent(name) { await self.answerQuestion($0, arguments) }
         case "send_key":
@@ -125,7 +120,9 @@ public final class AgentToolbox {
         case "start_agent":
             let kind = AgentKind(rawValue: (arguments["kind"] as? String ?? "claude").lowercased()) ?? .claude
             let directory = (arguments["directory"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            return await request(.start(kind: kind, directory: directory), agent: nil)
+            if let missing = missingKind(kind) { return missing }
+            let start = AgentAction.start(kind: kind, directory: directory)
+            return ordersStart(kind.rawValue) ? await perform(start) : await request(start, agent: nil)
         case "close_agent":
             return await withAgent(name) { await self.request(.close(agentID: $0.id), agent: $0) }
         case "get_model":
@@ -140,6 +137,25 @@ public final class AgentToolbox {
             }
             return await settle(sessions.call(call) { await self.listAgents() })
         }
+    }
+
+    // Every permission prompt asks "Do you want to proceed?", so the whole prompt must still be the one the user heard.
+    public func perform(_ pending: PendingConfirmation) async -> String {
+        if let expected = pending.prompt, let agent = agents.first(where: { $0.id == Self.agentID(pending.action) }) {
+            let screen = await io.exec(AgentControl.screenCommand(agent))
+            guard let shown = screen.flatMap(InteractivePrompt.read), shown.sameContent(expected) else {
+                return Self.error("\(agent.spokenName) no longer shows that question. Nothing was pressed.")
+            }
+        }
+        if case .sendPrompt(let id, _) = pending.action, let agent = agents.first(where: { $0.id == id }),
+            let screen = await io.exec(AgentControl.screenCommand(agent)),
+            let shown = InteractivePrompt.read(screen), shown.queued == nil
+        {
+            return Self.error(
+                "\(agent.spokenName) asks a question now: «\(shown.question)». The message was not sent. Tell the user."
+            )
+        }
+        return await perform(pending.action)
     }
 
     public func perform(_ action: AgentAction) async -> String {
@@ -215,13 +231,24 @@ public final class AgentToolbox {
 
     func request(_ action: AgentAction, agent: BrainAgent?, screen: String? = nil) async -> String {
         if let question = SafetyPolicy.question(for: action, agent: agent, screen: screen) {
-            return await hold(action, question: question)
+            let prompt = Self.answersPrompt(action) ? screen.flatMap(InteractivePrompt.read) : nil
+            if let notice = notice(for: action, agent: agent), prompt != nil || !Self.answersPrompt(action) {
+                return announce(action, notice, prompt: prompt)
+            }
+            return await hold(action, question: question, prompt: prompt)
         }
         return await perform(action)
     }
 
-    func hold(_ action: AgentAction, question: String) async -> String {
-        gate.hold(action, question: question)
+    private static func answersPrompt(_ action: AgentAction) -> Bool {
+        switch action {
+        case .answer, .choose, .key(_, .enter): true
+        default: false
+        }
+    }
+
+    func hold(_ action: AgentAction, question: String, prompt: InteractivePrompt? = nil) async -> String {
+        gate.hold(action, question: question, prompt: prompt)
         let instruction =
             question.hasPrefix(PromptFidelity.readBackPrefix)
             ? "This is not the user's own words. Say the question word for word, then wait. Do not call the tool again."
@@ -232,8 +259,25 @@ public final class AgentToolbox {
     private func settle(_ outcome: SessionToolbox.Outcome) async -> String {
         switch outcome {
         case .done(let result): result
-        case .confirm(let action, let question): await hold(.session(action), question: question)
+        case .confirm(let action, let question): await confirm(action, question: question)
         }
+    }
+
+    private func confirm(_ action: SessionAction, question: String) async -> String {
+        if case .create(let new) = action {
+            if let kind = new.agent, let missing = missingKind(kind) { return missing }
+            if new.agent == nil, ordersStart(nil), !UserOrder.namesPlace(in: spokenTurns ?? []) {
+                return Self.error("The user did not say what to open. Ask only: Claude, Codex, or a plain shell?")
+            }
+            if ordersStart(new.agent?.rawValue) { return await perform(.session(action)) }
+        }
+        if let notice = notice(for: action) { return announce(.session(action), notice) }
+        return await hold(.session(action), question: question)
+    }
+
+    private func missingKind(_ kind: AgentKind) -> String? {
+        guard ordersStart(nil), !ordersStart(kind.rawValue) else { return nil }
+        return Self.error("The user did not say which agent. Ask only: Claude or Codex?")
     }
 
     private func withAgent(_ name: String?, _ body: (BrainAgent) async -> String) async -> String {
@@ -391,15 +435,22 @@ public final class AgentToolbox {
             ]),
         tool(
             "send_prompt",
-            "Type the user's own words into an agent's input box and submit them. Text that is not near verbatim is "
-                + "read back to the user first.",
+            "Send a message to an agent. A simple instruction goes in the user's own words and is sent at once. When "
+                + "the user asks you to pass on something you discussed (\"tell Claude to fix this\"), write the "
+                + "message yourself and add gist: the app says the gist and sends the message unless the user stops it.",
             [
                 "agent": agentParameter,
                 "text": .object([
                     "type": "string",
                     "description": .string(
-                        "The user's words: drop only fillers and the addressing part (\"tell Claude to\"), fix "
-                            + "obvious speech recognition errors. Never add goals, context, a prefix, or paraphrase."),
+                        "Either the user's words, without fillers and the addressing part (\"tell Claude to\"), or a "
+                            + "clear message you wrote: what happened, which agent or feature, what the user wants. "
+                            + "Only facts from this conversation, never goals or requirements the user did not "
+                            + "mention, never a list of the user's earlier sentences."),
+                ]),
+                "gist": .object([
+                    "type": "string",
+                    "description": "Required for a message you wrote: what it asks, spoken, at most 20 words.",
                 ]),
             ],
             required: ["text"]),

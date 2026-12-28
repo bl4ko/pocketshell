@@ -7,6 +7,7 @@ public enum SessionTitle {
     public static func clean(_ raw: String?, host: String? = nil, cwd: String? = nil) -> String? {
         guard let raw else { return nil }
         var title = Substring(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        title = title.trimmingPrefix(/\[\s*[^\p{L}\p{N}\s\]]?\s*\]\s*(Action Required\s*\|\s*)?/)
         title = title.drop { !$0.isLetter && !$0.isNumber && !keptLeading.contains($0) }
         var text = title.trimmingCharacters(in: .whitespaces)
         if let folder = cwd.map({ ($0 as NSString).lastPathComponent }), !folder.isEmpty, text.hasSuffix(" | \(folder)")

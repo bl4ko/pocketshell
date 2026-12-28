@@ -178,6 +178,66 @@ final class NotificationRoutingUITests: XCTestCase {
         assertTerminalHeaderReadable(app)
         openSwitcher(app)
         assertHeadersAligned(app)
+        assertSearchHintInsideTheField(app)
+        assertTabDescriptionsComplete(app, count: 1)
+
+        app.buttons["switcher-new-tab"].tap()
+        let plainShell = app.buttons["session-plain-shell"]
+        XCTAssertTrue(plainShell.waitForExistence(timeout: 5))
+        plainShell.tap()
+        XCTAssertTrue(plainShell.waitForNonExistence(timeout: 5))
+        openSwitcher(app)
+        assertHeadersAligned(app)
+        assertTabDescriptionsComplete(app, count: 2)
+        let status = app.descendants(matching: .any)["session-connection-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertLessThan(glyphs(status.screenshot().image).map(\.height).max() ?? .infinity, 32)
+    }
+
+    private func assertSearchHintInsideTheField(_ app: XCUIApplication) {
+        let search = app.searchFields["Search tabs, sessions, windows"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let middle = search.frame.height / 2
+        let letters = glyphs(search.screenshot().image).filter { $0.minY < middle && $0.maxY > middle }
+        let hintEnd = letters.map(\.maxX).max() ?? .infinity
+        XCTAssertGreaterThanOrEqual(search.frame.width - hintEnd, 16)
+        XCTAssertLessThan(search.frame.height, 60)
+    }
+
+    private func assertTabDescriptionsComplete(_ app: XCUIApplication, count: Int) {
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'switcher-tab-'"))
+        XCTAssertTrue(cards.element(boundBy: count - 1).waitForExistence(timeout: 5))
+        XCTAssertEqual(cards.count, count)
+        let window = app.windows.firstMatch.frame
+        for card in cards.allElementsBoundByIndex {
+            XCTAssertTrue(window.contains(card.frame), "\(card.frame) in \(window)")
+            let letters = glyphs(card.screenshot().image).filter { $0.height < 20 }
+            let name = letters.max { $0.height < $1.height } ?? .null
+            let description = letters.filter { $0.minY > name.maxY }
+            let dots = 2
+            XCTAssertGreaterThanOrEqual(description.count, "plainshellnotmux".count + dots, "\(description)")
+        }
+    }
+
+    private func glyphs(_ image: UIImage) -> [CGRect] {
+        var (inked, width, height) = ink(image)
+        var boxes: [CGRect] = []
+        for start in inked.indices where inked[start] {
+            var box = CGRect.null
+            var stack = [start]
+            inked[start] = false
+            while let pixel = stack.popLast() {
+                let (x, y) = (pixel % width, pixel / width)
+                box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
+                for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                where (0..<width).contains(nx) && (0..<height).contains(ny) && inked[ny * width + nx] {
+                    inked[ny * width + nx] = false
+                    stack.append(ny * width + nx)
+                }
+            }
+            boxes.append(box.applying(CGAffineTransform(scaleX: 1 / image.scale, y: 1 / image.scale)))
+        }
+        return boxes
     }
 
     func testTerminalHeadersShowTheHostNameAtTheDefaultText() {
@@ -215,7 +275,13 @@ final class NotificationRoutingUITests: XCTestCase {
     }
 
     private func inkRuns(_ image: UIImage) -> Int {
-        guard let source = image.cgImage else { return 0 }
+        let (inked, width, height) = ink(image)
+        let columns = (0..<width).map { x in (0..<height).contains { inked[$0 * width + x] } }
+        return columns.indices.count { columns[$0] && ($0 == 0 || !columns[$0 - 1]) }
+    }
+
+    private func ink(_ image: UIImage) -> (inked: [Bool], width: Int, height: Int) {
+        guard let source = image.cgImage else { return ([], 0, 0) }
         let width = source.width
         let height = source.height
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
@@ -223,12 +289,10 @@ final class NotificationRoutingUITests: XCTestCase {
             data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         context?.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let inked = (0..<width).map { x in
-            (0..<height).contains { y in
-                (0..<3).contains { abs(Int(bytes[(y * width + x) * 4 + $0]) - Int(bytes[$0])) > 60 }
-            }
+        let inked = (0..<width * height).map { pixel in
+            (0..<3).contains { abs(Int(bytes[pixel * 4 + $0]) - Int(bytes[$0])) > 60 }
         }
-        return inked.indices.count { inked[$0] && ($0 == 0 || !inked[$0 - 1]) }
+        return (inked, width, height)
     }
 
     func testHostChoiceAtTheLargestTextCancelsAndOpensHerdr() {

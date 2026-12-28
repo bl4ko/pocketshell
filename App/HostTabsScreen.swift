@@ -1522,6 +1522,7 @@ struct TmuxJumpSheet: View {
     @State private var searchPresented = false
     @State private var detent = PresentationDetent.large
     @AppStorage(AppSettings.tmuxTabsExpandedKey) private var tabsExpanded = true
+    @AppStorage(AppSettings.uiScaleKey) private var uiScale = 1.0
 
     let controller: ConnectionController?
     var tabItems: [TabJumpItem] = []
@@ -1724,6 +1725,7 @@ struct TmuxJumpSheet: View {
             }
             .paperScreen()
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private func newWindowButton(_ session: String) -> some View {
@@ -1774,7 +1776,7 @@ struct TmuxJumpSheet: View {
                                     .font(PocketshellTheme.mono(8, weight: .bold))
                                     .foregroundStyle(PocketshellTheme.muted)
                                     .accessibilityIdentifier("tab-group-\(group.name)")
-                                HStack(spacing: 10) {
+                                HStack(alignment: .top, spacing: 10) {
                                     ForEach(group.items) { item in
                                         TimelineView(.periodic(from: .now, by: 2)) { _ in tabCard(item) }
                                             .draggable(item.id.uuidString)
@@ -1922,13 +1924,13 @@ struct TmuxJumpSheet: View {
                     Text(item.record.attachmentLabel)
                         .font(PocketshellTheme.mono(8))
                         .foregroundStyle(PocketshellTheme.muted)
-                        .lineLimit(1)
+                        .lineLimit(uiScale > 1 ? 2 : 1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(7)
                 .background(PocketshellTheme.surface)
             }
-            .frame(width: 128)
+            .frame(width: uiScale > 1 ? 160 : 128)
             .clipShape(RoundedRectangle(cornerRadius: 9))
             .overlay {
                 RoundedRectangle(cornerRadius: 9)
@@ -1969,6 +1971,7 @@ struct TmuxJumpSheet: View {
             {
                 Text("IN \"\(tab.label.uppercased())\"")
                     .font(PocketshellTheme.mono(8.5, weight: .bold))
+                    .lineLimit(uiScale > 1 ? 1 : nil)
                     .foregroundStyle(item.status == .waiting ? PocketshellTheme.accentDark : PocketshellTheme.muted)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)

@@ -7,6 +7,7 @@ final class SmokeUITests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
+        HostTunnel.startIfNeeded()
         app = XCUIApplication()
         app.launchEnvironment["PS_UI_TEST"] = "1"
         app.launchEnvironment["PS_UI_TEST_RESET_TABS"] = "1"
@@ -124,6 +125,10 @@ final class SmokeUITests: XCTestCase {
                 hosts: [], voice: ["pocketshell.brainBaseURL": cloudEndpoint, "pocketshell.speechMouth": "soniox"])
         }
         app.launch()
+    }
+
+    override func tearDown() async throws {
+        if testRun?.totalFailureCount != 0 { attachScreenshot("failure") }
     }
 
     func testAddHostAndRunExecSnippet() throws {
@@ -541,7 +546,7 @@ final class SmokeUITests: XCTestCase {
 
     func testHerdrSelectDragCopiesOnlyThePane() throws {
         let terminal = try openHerdrSelectionFixture()
-        UIPasteboard.general.string = ""
+        withPasteboard { $0.string = "" }
         let clipboard = app.buttons["terminal.clipboard"]
         XCTAssertTrue(clipboard.waitForExistence(timeout: 5))
         clipboard.press(forDuration: 1)
@@ -561,7 +566,7 @@ final class SmokeUITests: XCTestCase {
 
     func testHerdrLongPressSelectsOneWordAndCopies() throws {
         let terminal = try openHerdrSelectionFixture()
-        UIPasteboard.general.string = ""
+        withPasteboard { $0.string = "" }
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).press(forDuration: 0.8)
         let copied = readPasteboardAllowingPaste()
         XCTAssertNotNil(copied.wholeMatch(of: /LEFTPANE[0-9]+/), copied)
@@ -585,7 +590,7 @@ final class SmokeUITests: XCTestCase {
 
     func testHerdrLongPressAndDragCopiesOnlyTheStartingPane() throws {
         let terminal = try openHerdrSelectionFixture()
-        UIPasteboard.general.string = ""
+        withPasteboard { $0.string = "" }
         let word = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.30))
         let end = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.40))
         word.press(forDuration: 0.8, thenDragTo: end)
@@ -618,7 +623,7 @@ final class SmokeUITests: XCTestCase {
         let resizes = terminal.label
         let terminalTop = terminal.frame.minY
         keyboardButton.tap()
-        terminal.typeText(" ")
+        type(" ", into: terminal)
         for cycle in 0..<3 {
             if cycle > 0 { keyboardButton.tap() }
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
@@ -737,13 +742,13 @@ final class SmokeUITests: XCTestCase {
             .completed, "the toolbar never rode up with the keyboard")
         XCTAssertEqual(contentMotion.label, "0", "a caret near the top slid the tmux content off screen")
 
-        terminal.typeText("seq 1 200\n")
+        type("seq 1 200\n", into: terminal)
         sleep(2)
         XCTAssertGreaterThan(
             Int(contentMotion.value as? String ?? "") ?? 0, 100, "a caret near the bottom must slide above the keyboard"
         )
 
-        terminal.typeText("clear\n")
+        type("clear\n", into: terminal)
         sleep(2)
         XCTAssertEqual(contentMotion.value as? String, "0", "the slide must give the top back once the caret moves up")
         keyboardButton.tap()
@@ -784,8 +789,8 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.tap()
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText("printf '\\033[?1000h'; sleep 12; printf '\\033[?1000l'\n")
+        waitForShownKeyboard(terminal)
+        type("printf '\\033[?1000h'; sleep 12; printf '\\033[?1000l'\n", into: terminal)
         sleep(1)
         app.buttons["terminal.keyboard"].tap()
         XCTAssertTrue(app.keyboards.element.waitForNonExistence(timeout: 5))
@@ -836,8 +841,8 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         let fullHeight = terminal.frame.height
         terminal.tap()
-        terminal.typeText(" ")
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        type(" ", into: terminal)
+        waitForShownKeyboard(terminal)
         let typingHeight = terminal.frame.height
         let shift = app.buttons["terminal.arrowShift"]
         toggle.tap()
@@ -867,7 +872,7 @@ final class SmokeUITests: XCTestCase {
         add(screenshot)
         app.buttons["shortcuts.close"].tap()
         XCTAssertTrue(shift.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        waitForShownKeyboard(terminal)
         XCTAssertEqual(terminal.frame.height, typingHeight, accuracy: 0.5)
         app.buttons["terminal.keyboard"].tap()
         XCTAssertTrue(app.keyboards.element.waitForNonExistence(timeout: 5))
@@ -884,10 +889,10 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.tap()
-        terminal.typeText("\u{03}")
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        type("\u{03}", into: terminal)
+        waitForShownKeyboard(terminal)
 
-        terminal.typeText("'\(fixture)'\n")
+        type("'\(fixture)'\n", into: terminal)
         let arrows = app.buttons["terminal.arrowShift"]
         XCTAssertTrue(arrows.waitForExistence(timeout: 10))
         XCTAssertTrue(app.keyboards.element.waitForNonExistence(timeout: 5))
@@ -895,9 +900,9 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(arrows.exists)
         app.buttons["terminal.enter"].tap()
         XCTAssertTrue(arrows.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        waitForShownKeyboard(terminal)
 
-        terminal.typeText("'\(fixture)'\n")
+        type("'\(fixture)'\n", into: terminal)
         XCTAssertTrue(arrows.waitForExistence(timeout: 10))
         app.buttons["shortcuts.close"].tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
@@ -915,10 +920,11 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.tap()
-        terminal.typeText("\u{03}")
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        type("\u{03}", into: terminal)
+        waitForShownKeyboard(terminal)
 
-        terminal.typeText("'\(fixture)' pinned\n")
+        // The fixture reads its size once, so it starts after the typed text's keyboard motion.
+        type("sleep 2; '\(fixture)' pinned\n", into: terminal)
         let arrows = app.buttons["terminal.arrowShift"]
         XCTAssertTrue(arrows.waitForExistence(timeout: 10))
         for _ in 0..<20 {
@@ -952,11 +958,11 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(attach.isEnabled)
 
         let capture = "/tmp/psh-attachment-path-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: capture) }
+        defer { HostFiles.remove(capture) }
         let terminal = app.textViews["terminal.view"]
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText("printf '%s' ")
+        type("printf '%s' ", into: terminal)
         attach.tap()
         XCTAssertTrue(chooseFile.waitForExistence(timeout: 5), app.debugDescription)
         chooseFile.tap()
@@ -968,9 +974,9 @@ final class SmokeUITests: XCTestCase {
             let local = app.cells["DOC.sidebar.item.On My iPhone"]
             if local.exists { local.tap() }
             if !file.waitForExistence(timeout: 3) {
-                let folder = app.staticTexts["pocketshell"].firstMatch
+                let folder = app.cells.matching(NSPredicate(format: "label BEGINSWITH 'pocketshell,'")).firstMatch
                 XCTAssertTrue(folder.waitForExistence(timeout: 5), app.debugDescription)
-                folder.tap()
+                folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
             }
         }
         XCTAssertTrue(file.waitForExistence(timeout: 5), app.debugDescription)
@@ -981,18 +987,17 @@ final class SmokeUITests: XCTestCase {
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: imported, object: nil)], timeout: 15), .completed)
         terminal.tap()
-        terminal.typeText(" > '\(capture)'\n")
+        type(" > '\(capture)'\n", into: terminal)
         let captured = NSPredicate { _, _ in
-            FileManager.default.contents(atPath: capture)?.isEmpty == false
+            HostFiles.contents(capture)?.isEmpty == false
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: captured, object: nil)], timeout: 5), .completed)
-        let path = try XCTUnwrap(
-            FileManager.default.contents(atPath: capture).flatMap { String(data: $0, encoding: .utf8) })
+        let path = try XCTUnwrap(HostFiles.text(capture))
         XCTAssertTrue(path.hasPrefix("/tmp/psh-"))
         XCTAssertEqual(URL(fileURLWithPath: path).lastPathComponent, "pocketshell-attachment-test.txt")
-        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "pocketshell-file-attachment\n")
-        try FileManager.default.removeItem(at: URL(fileURLWithPath: path).deletingLastPathComponent())
+        XCTAssertEqual(HostFiles.text(path), "pocketshell-file-attachment\n")
+        HostFiles.remove(URL(fileURLWithPath: path).deletingLastPathComponent().path)
     }
 
     func testSkipPermissionsResumesTheSameClaudeSession() throws {
@@ -1004,14 +1009,14 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         let session = "11111111-2222-3333-4444-555555555555"
         let log = "/tmp/psh-fake-claude-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: log) }
+        defer { HostFiles.remove(log) }
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText(
-            "export PATH=\(fake):$PATH PSH_FAKE_CLAUDE_LOG=\(log); cd \(fake) && claude --session-id \(session) --model opus\n"
-        )
+        type(
+            "export PATH=\(fake):$PATH PSH_FAKE_CLAUDE_LOG=\(log); cd \(fake) && claude --session-id \(session) --model opus\n",
+            into: terminal)
         let lines = {
-            (try? String(contentsOfFile: log, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+            HostFiles.text(log)?.split(separator: "\n").map(String.init) ?? []
         }
         let started = NSPredicate { _, _ in lines().count == 1 }
         XCTAssertEqual(
@@ -1066,37 +1071,35 @@ final class SmokeUITests: XCTestCase {
         let attach = app.buttons["terminal.attach"]
         XCTAssertTrue(attach.waitForExistence(timeout: 10))
         let capture = "/tmp/psh-camera-path-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: capture) }
+        defer { HostFiles.remove(capture) }
         let terminal = app.textViews["terminal.view"]
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText("printf '%s' '")
+        type("printf '%s' '", into: terminal)
         attach.tap()
         let takePhoto = app.buttons["terminal.camera"]
         XCTAssertTrue(takePhoto.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["terminal.chooseFile"].exists)
-        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? [])
+        let before = HostFiles.names(in: "/tmp")
         takePhoto.tap()
         let uploaded = NSPredicate { _, _ in
-            ((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? []).contains {
+            HostFiles.names(in: "/tmp").contains {
                 $0.hasPrefix("psh-") && $0.hasSuffix(".jpg") && !before.contains($0)
             }
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: uploaded, object: nil)], timeout: 15), .completed)
         terminal.tap()
-        terminal.typeText("' > '\(capture)'\n")
+        type("' > '\(capture)'\n", into: terminal)
         let captured = NSPredicate { _, _ in
-            FileManager.default.contents(atPath: capture)?.isEmpty == false
+            HostFiles.contents(capture)?.isEmpty == false
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: captured, object: nil)], timeout: 10), .completed)
-        let path = try XCTUnwrap(
-            FileManager.default.contents(atPath: capture).flatMap { String(data: $0, encoding: .utf8) }
-        )
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let path = try XCTUnwrap(HostFiles.text(capture))
+        defer { HostFiles.remove(path) }
         XCTAssertTrue(path.hasPrefix("/tmp/psh-") && path.hasSuffix(".jpg"), path)
-        let jpeg = try Data(contentsOf: URL(fileURLWithPath: path))
+        let jpeg = try XCTUnwrap(HostFiles.contents(path))
         XCTAssertTrue(jpeg.starts(with: [0xFF, 0xD8, 0xFF]))
     }
 
@@ -1108,48 +1111,69 @@ final class SmokeUITests: XCTestCase {
         let attach = app.buttons["terminal.attach"]
         XCTAssertTrue(attach.waitForExistence(timeout: 10))
         let capture = "/tmp/psh-library-path-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: capture) }
+        defer { HostFiles.remove(capture) }
         let terminal = app.textViews["terminal.view"]
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText("printf '%s' '")
+        type("printf '%s' '", into: terminal)
         attach.tap()
         let library = app.buttons["terminal.photoLibrary"]
         XCTAssertTrue(library.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["terminal.chooseFile"].exists)
         library.tap()
         let photos = app.images.matching(identifier: "PXGGridLayout-Info")
+        if !photos.element(boundBy: 1).waitForExistence(timeout: 5) {
+            app.buttons["Cancel"].firstMatch.tap()
+            try savePhotos()
+            attach.tap()
+            library.tap()
+        }
         XCTAssertTrue(photos.element(boundBy: 1).waitForExistence(timeout: 15), app.debugDescription)
-        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? [])
+        let before = HostFiles.names(in: "/tmp")
         for index in 0..<2 {
             photos.element(boundBy: index).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         app.buttons["Done"].firstMatch.tap()
         var uploads: [String] = []
         let uploaded = NSPredicate { _, _ in
-            uploads = ((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? []).filter {
+            uploads = HostFiles.names(in: "/tmp").filter {
                 $0.hasPrefix("psh-") && $0.hasSuffix(".jpg") && !before.contains($0)
             }
             return uploads.count == 2
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: uploaded, object: nil)], timeout: 20), .completed)
-        defer { for name in uploads { try? FileManager.default.removeItem(atPath: "/tmp/" + name) } }
+        defer { for name in uploads { HostFiles.remove("/tmp/" + name) } }
         terminal.tap()
-        terminal.typeText("' > '\(capture)'\n")
+        type("' > '\(capture)'\n", into: terminal)
         let captured = NSPredicate { _, _ in
-            FileManager.default.contents(atPath: capture)?.isEmpty == false
+            HostFiles.contents(capture)?.isEmpty == false
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: captured, object: nil)], timeout: 10), .completed)
-        let paths = try XCTUnwrap(
-            FileManager.default.contents(atPath: capture).flatMap { String(data: $0, encoding: .utf8) }
-        ).components(separatedBy: " ")
+        let paths = try XCTUnwrap(HostFiles.text(capture)).components(separatedBy: " ")
         XCTAssertEqual(paths.count, uploads.count)
         XCTAssertEqual(Set(paths), Set(uploads.map { "/tmp/" + $0 }))
         for path in paths {
-            XCTAssertTrue(try Data(contentsOf: URL(fileURLWithPath: path)).starts(with: [0xFF, 0xD8, 0xFF]), path)
+            XCTAssertTrue(try XCTUnwrap(HostFiles.contents(path)).starts(with: [0xFF, 0xD8, 0xFF]), path)
         }
+    }
+
+    /// The simulator comes with photos; a phone can have none.
+    private func savePhotos() throws {
+        let environment = ProcessInfo.processInfo.environment
+        let server = try XCTUnwrap(environment["PS_TEST_FILES_URL"].flatMap(URL.init(string:)))
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        for name in ["orange", "blue"] {
+            safari.open(server.appending(path: "photo/\(name).png"))
+            let image = safari.images.firstMatch
+            XCTAssertTrue(image.waitForExistence(timeout: 10), safari.debugDescription)
+            image.press(forDuration: 1.2)
+            let save = safari.buttons["Save to Photos"].firstMatch
+            XCTAssertTrue(save.waitForExistence(timeout: 5), safari.debugDescription)
+            save.tap()
+        }
+        returnToApp()
     }
 
     func testTopBarButtonsHaveNoAdaptiveGlass() throws {
@@ -1192,20 +1216,20 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         let terminal = app.textViews["terminal.view"]
         terminal.tap()
-        terminal.typeText(" ")
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        type(" ", into: terminal)
+        waitForShownKeyboard(terminal)
         let typingHeight = terminal.frame.height
 
         let enter = app.buttons["terminal.enter"]
         XCTAssertTrue(enter.isHittable)
         XCTAssertFalse(app.buttons["terminal.prefix"].exists)
         let path = "/tmp/psh-enter-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        terminal.typeText("\u{03}printf toolbar-enter > \(path)")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        defer { HostFiles.remove(path) }
+        type("\u{03}printf toolbar-enter > \(path)", into: terminal)
+        XCTAssertNil(HostFiles.contents(path))
         enter.tap()
         let entered = NSPredicate { _, _ in
-            (try? String(contentsOfFile: path, encoding: .utf8)) == "toolbar-enter"
+            HostFiles.text(path) == "toolbar-enter"
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: entered, object: nil)], timeout: 10), .completed)
@@ -1261,7 +1285,7 @@ final class SmokeUITests: XCTestCase {
 
         app.buttons["shortcuts.close"].tap()
         XCTAssertTrue(shell.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        waitForShownKeyboard(terminal)
         let restored = NSPredicate { _, _ in
             toggle.isHittable && toggle.frame.maxY <= self.app.keyboards.element.frame.minY + 5
         }
@@ -1287,21 +1311,22 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.tap()
         let path = "/tmp/psh-cursor-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        terminal.typeText(
+        defer { HostFiles.remove(path) }
+        type(
             "stty -icanon -echo; /usr/bin/perl -e '$SIG{ALRM}=sub{exit}; alarm 8; "
-                + "open my $f, \">\", \"\(path)\"; while (sysread STDIN, my $b, 256) { print $f $b; }'; stty sane\n")
+                + "open my $f, \">\", \"\(path)\"; while (sysread STDIN, my $b, 256) { print $f $b; }'; stty sane\n",
+            into: terminal)
         sleep(2)
         let start = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
         let end = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.4))
         start.press(forDuration: 0.6, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
 
         let finished = NSPredicate { _, _ in
-            (try? Data(contentsOf: URL(fileURLWithPath: path)).isEmpty) == false
+            HostFiles.contents(path)?.isEmpty == false
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: finished, object: nil)], timeout: 10), .completed)
-        let bytes = try Data(contentsOf: URL(fileURLWithPath: path))
+        let bytes = try XCTUnwrap(HostFiles.contents(path))
         XCTAssertTrue(bytes == Data("\u{1b}[C".utf8) || bytes == Data("\u{1b}OC".utf8))
         let indicator = app.staticTexts["terminal.cursorGesture"]
         XCTAssertFalse(indicator.isHittable)
@@ -1838,7 +1863,7 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 5))
         terminal.tap()
-        terminal.typeText("i=0; while [ $i -lt 600 ]; do echo history-$i; i=$((i+1)); done\n")
+        type("i=0; while [ $i -lt 600 ]; do echo history-$i; i=$((i+1)); done\n", into: terminal)
         sleep(2)
         let compactHeight = terminal.frame.height
         XCTAssertEqual(terminal.value as? String, "bottom")
@@ -1888,7 +1913,7 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         let close = app.buttons["shortcuts.close"]
         terminal.tap()
-        terminal.typeText(" ")
+        type(" ", into: terminal)
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
         sleep(1)
         let toolbarY = toggle.frame.minY
@@ -1987,7 +2012,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 5))
         let contentMotion = app.otherElements["keyboard.content"]
         terminal.tap()
-        terminal.typeText("tput smcup; clear; echo FULLSCREEN; read x; tput rmcup\n")
+        type("tput smcup; clear; echo FULLSCREEN; read x; tput rmcup\n", into: terminal)
         sleep(1)
         for _ in 0..<2 {
             keyboardButton.tap()
@@ -1995,7 +2020,7 @@ final class SmokeUITests: XCTestCase {
         }
         XCTAssertEqual(contentMotion.label, "0", "full-screen app content moved with the keyboard")
 
-        terminal.typeText("\n")
+        type("\n", into: terminal)
         sleep(1)
         for _ in 0..<2 {
             keyboardButton.tap()
@@ -2036,6 +2061,43 @@ final class SmokeUITests: XCTestCase {
         XCTAssertLessThanOrEqual(Set(heights).count, 2, "terminal resized gradually: \(heights)")
     }
 
+    /// The keyboard exists while it still slides in, and a tap on a moving toolbar key misses.
+    private func waitForShownKeyboard(_ terminal: XCUIElement) {
+        let keyboard = app.keyboards.element
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let button = app.buttons["terminal.keyboard"]
+        let settled = NSPredicate { _, _ in
+            terminal.frame.minY > 0 && abs(terminal.frame.maxY - button.frame.minY) < 20
+                && button.frame.maxY <= keyboard.frame.minY + 5
+        }
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 5), .completed)
+    }
+
+    /// A phone takes typed text for a hardware keyboard and moves its own off screen for about a second.
+    private func type(_ text: String, into terminal: XCUIElement) {
+        terminal.typeText(text)
+        #if !targetEnvironment(simulator)
+            sleep(1)
+            for _ in 0..<15 {
+                guard let frame = try? app.keyboards.element.snapshot().frame, frame.maxY > app.frame.maxY else {
+                    break
+                }
+                usleep(200_000)
+            }
+            let key = app.buttons["terminal.keyboard"]
+            if key.exists { waitUntilStill(key) }
+        #endif
+    }
+
+    private func waitUntilStill(_ element: XCUIElement) {
+        var last = CGRect.null
+        for _ in 0..<50 where element.frame != last {
+            last = element.frame
+            usleep(100_000)
+        }
+    }
+
     private func waitForKeyboardLayout(_ terminal: XCUIElement, button: XCUIElement) {
         let settled = NSPredicate { _, _ in abs(terminal.frame.maxY - button.frame.minY) < 20 }
         let wait = XCTNSPredicateExpectation(predicate: settled, object: nil)
@@ -2052,7 +2114,7 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 5))
         terminal.tap()
-        terminal.typeText(" ")
+        type(" ", into: terminal)
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
         sleep(1)
         for _ in 0..<3 {
@@ -2087,7 +2149,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 5))
         let fullHeight = terminal.frame.height
         terminal.tap()
-        terminal.typeText(" ")
+        type(" ", into: terminal)
         let visibleKeyboard = NSPredicate { _, _ in
             self.app.keyboards.element.exists && self.app.keyboards.element.isHittable
         }
@@ -2097,6 +2159,7 @@ final class SmokeUITests: XCTestCase {
         else {
             throw XCTSkip("no software keyboard on this simulator")
         }
+        waitForShownKeyboard(terminal)
         let shown = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shown.name = "terminal-with-software-keyboard"
         shown.lifetime = .keepAlways
@@ -2138,13 +2201,13 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         let log = "/tmp/psh-unsent-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: log) }
+        defer { HostFiles.remove(log) }
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText(
+        type(
             #"r=$(printf '\342\224\200%.0s' $(seq 1 30)); clear; printf '%s\n\342\235\257 half written prompt\n%s\n' $r $r; cat > "#
-                + log + "\n")
-        terminal.typeText("stale")
+                + log + "\n", into: terminal)
+        type("stale", into: terminal)
 
         let field = openComposer()
         expectation(for: NSPredicate(format: "value == 'half written prompt'"), evaluatedWith: field)
@@ -2152,15 +2215,15 @@ final class SmokeUITests: XCTestCase {
 
         app.buttons["composer.send"].tap()
         let written = NSPredicate { _, _ in
-            (try? String(contentsOfFile: log, encoding: .utf8)) == "half written prompt\n"
+            HostFiles.text(log) == "half written prompt\n"
         }
         let result = XCTWaiter.wait(
             for: [XCTNSPredicateExpectation(predicate: written, object: nil)], timeout: 10)
         XCTAssertEqual(
             result, .completed,
-            "the box must be cleared before the draft: \((try? String(contentsOfFile: log, encoding: .utf8)) ?? "nil")")
+            "the box must be cleared before the draft: \(HostFiles.text(log) ?? "nil")")
         app.buttons["composer.close"].tap()
-        terminal.typeText("\u{03}")
+        type("\u{03}", into: terminal)
     }
 
     func testComposerSendsAPromptAndKeepsTheDraftAcrossNavigation() throws {
@@ -2227,6 +2290,7 @@ final class SmokeUITests: XCTestCase {
     private func tapVoiceToggle() {
         let voice = app.buttons["terminal.voice"]
         XCTAssertTrue(voice.waitForExistence(timeout: 10))
+        waitUntilStill(voice)
         voice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
@@ -2240,21 +2304,22 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         let session = "psh-ask-\(UUID().uuidString.prefix(8))"
         let log = "\(fake)/psh-ask-\(UUID().uuidString).log"
-        defer { try? FileManager.default.removeItem(atPath: log) }
+        defer { HostFiles.remove(log) }
         let tmux = "PATH=$PATH:/opt/homebrew/bin:/usr/local/bin tmux"
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText(
-            "\(tmux) new-session -d -s \(session) -x 100 -y 30 'PSH_FAKE_CLAUDE_LOG=\(log) \(fake)/claude --psh-ask'\n")
+        type(
+            "\(tmux) new-session -d -s \(session) -x 100 -y 30 'PSH_FAKE_CLAUDE_LOG=\(log) \(fake)/claude --psh-ask'\n",
+            into: terminal)
         let lines = {
-            (try? String(contentsOfFile: log, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+            HostFiles.text(log)?.split(separator: "\n").map(String.init) ?? []
         }
         let started = NSPredicate { _, _ in lines().count == 1 }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: started, object: nil)], timeout: 10), .completed)
         defer {
             terminal.tap()
-            terminal.typeText("\(tmux) kill-session -t \(session)\n")
+            type("\(tmux) kill-session -t \(session)\n", into: terminal)
         }
 
         tapVoiceToggle()
@@ -2330,9 +2395,8 @@ final class SmokeUITests: XCTestCase {
 
         if let logs = ProcessInfo.processInfo.environment["PS_TEST_VOICE_LOGS"] {
             let mirrored = NSPredicate { _, _ in
-                let files = FileManager.default.enumerator(atPath: logs)?.allObjects as? [String] ?? []
-                return files.filter { $0.hasSuffix(".jsonl") }.contains { file in
-                    let text = (try? String(contentsOfFile: logs + "/" + file, encoding: .utf8)) ?? ""
+                HostFiles.names(in: logs).filter { $0.hasSuffix(".jsonl") }.contains { file in
+                    let text = HostFiles.text(logs + "/" + file) ?? ""
                     return text.contains(#""type":"session_start""#) && text.contains("what are my agents doing")
                         && text.contains(#""type":"session_end""#)
                 }
@@ -2401,7 +2465,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        terminal.typeText("i=0; while [ $i -lt 400 ]; do echo brain-view-$i; i=$((i+1)); done\n")
+        type("i=0; while [ $i -lt 400 ]; do echo brain-view-$i; i=$((i+1)); done\n", into: terminal)
         XCTAssertTrue(waitForValue(terminal, "bottom"))
 
         tapVoiceToggle()
@@ -2926,7 +2990,7 @@ final class SmokeUITests: XCTestCase {
             app.terminate()
             app.launchArguments = [
                 "-pocketshell.terminalTheme", theme, "-pocketshell.uiScale", scale,
-                "-pocketshell.brainBaseURL", "", "-pocketshell.pushRelayURL", "",
+                "-pocketshell.brainBaseURL", "",
             ]
             app.launch()
             app.buttons["Settings"].tap()
@@ -3339,59 +3403,58 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(clipboard.waitForExistence(timeout: 10))
         let terminal = app.textViews["terminal.view"]
         terminal.tap()
-        terminal.typeText("\u{03}")
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        type("\u{03}", into: terminal)
+        waitForShownKeyboard(terminal)
         keepScreenshot("toolbar-paste-button")
 
         let textPath = "/tmp/psh-paste-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: textPath) }
-        UIPasteboard.general.string = "printf toolbar-paste > \(textPath)"
+        defer { HostFiles.remove(textPath) }
+        withPasteboard { $0.string = "printf toolbar-paste > \(textPath)" }
         clipboard.press(forDuration: 0.25)
         assertNoPastePrompt()
         app.buttons["terminal.enter"].tap()
         let pasted = NSPredicate { _, _ in
-            (try? String(contentsOfFile: textPath, encoding: .utf8)) == "toolbar-paste"
+            HostFiles.text(textPath) == "toolbar-paste"
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pasted, object: nil)], timeout: 10), .completed)
 
         let capture = "/tmp/psh-paste-path-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: capture) }
-        UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+        defer { HostFiles.remove(capture) }
+        let orange = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
             UIColor.orange.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
         }
-        terminal.typeText("printf '%s' '")
-        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? [])
+        withPasteboard { $0.image = orange }
+        type("printf '%s' '", into: terminal)
+        let before = HostFiles.names(in: "/tmp")
         clipboard.press(forDuration: 0.25)
         assertNoPastePrompt()
         let uploaded = NSPredicate { _, _ in
-            ((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? []).contains {
+            HostFiles.names(in: "/tmp").contains {
                 $0.hasPrefix("psh-") && $0.hasSuffix(".jpg") && !before.contains($0)
             }
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: uploaded, object: nil)], timeout: 15), .completed)
-        terminal.typeText("' > '\(capture)'\n")
+        type("' > '\(capture)'\n", into: terminal)
         let captured = NSPredicate { _, _ in
-            FileManager.default.contents(atPath: capture)?.isEmpty == false
+            HostFiles.contents(capture)?.isEmpty == false
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: captured, object: nil)], timeout: 10), .completed)
-        let path = try XCTUnwrap(
-            FileManager.default.contents(atPath: capture).flatMap { String(data: $0, encoding: .utf8) }
-        )
-        defer { try? FileManager.default.removeItem(atPath: path) }
+        let path = try XCTUnwrap(HostFiles.text(capture))
+        defer { HostFiles.remove(path) }
         XCTAssertTrue(path.hasPrefix("/tmp/psh-") && path.hasSuffix(".jpg"), path)
 
-        let uploads = Set((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? [])
+        let uploads = HostFiles.names(in: "/tmp")
         clipboard.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Select text"].waitForExistence(timeout: 5))
         assertNoPastePrompt()
         app.buttons["Copy selection"].tap()
         sleep(2)
         XCTAssertEqual(
-            Set((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? []).filter {
+            HostFiles.names(in: "/tmp").filter {
                 $0.hasPrefix("psh-") && $0.hasSuffix(".jpg")
             },
             uploads.filter { $0.hasPrefix("psh-") && $0.hasSuffix(".jpg") },
@@ -3416,10 +3479,8 @@ final class SmokeUITests: XCTestCase {
             XCTAssertGreaterThan(enter.frame.minX, keyboard.frame.maxX, "\(theme): Enter is not the rightmost key")
             XCTAssertEqual(enter.frame.maxX, app.frame.maxX - 6, accuracy: 2, "\(theme): Enter is not at the edge")
             for pasteboard in ["empty", "text"] {
-                if pasteboard == "empty" {
-                    UIPasteboard.general.items = []
-                } else {
-                    UIPasteboard.general.string = "toolbar-paste-key"
+                withPasteboard {
+                    if pasteboard == "empty" { $0.items = [] } else { $0.string = "toolbar-paste-key" }
                 }
                 sleep(1)
                 let shot = XCUIScreen.main.screenshot()
@@ -3496,13 +3557,13 @@ final class SmokeUITests: XCTestCase {
         let terminal = app.textViews["terminal.view"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.tap()
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
+        waitForShownKeyboard(terminal)
         // A single tap at the focused caret opens Paste without copying a prompt word.
-        terminal.typeText("clear; PS1='$ ' /bin/sh -i\n")
+        type("clear; PS1='$ ' /bin/sh -i\n", into: terminal)
         sleep(1)
         let path = "/tmp/psh-edit-paste-\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        UIPasteboard.general.string = "printf edit-paste > \(path)"
+        defer { HostFiles.remove(path) }
+        withPasteboard { $0.string = "printf edit-paste > \(path)" }
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.02)).tap()
         let paste = app.menuItems["Paste"].firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
@@ -3510,7 +3571,7 @@ final class SmokeUITests: XCTestCase {
         assertNoPastePrompt()
         app.buttons["terminal.enter"].tap()
         let pasted = NSPredicate { _, _ in
-            (try? String(contentsOfFile: path, encoding: .utf8)) == "edit-paste"
+            HostFiles.text(path) == "edit-paste"
         }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pasted, object: nil)], timeout: 10), .completed)
@@ -3530,15 +3591,35 @@ final class SmokeUITests: XCTestCase {
 
     private func readPasteboardAllowingPaste() -> String {
         nonisolated(unsafe) var text = ""
-        let read = expectation(description: "pasteboard read")
-        DispatchQueue.global().async {
-            text = UIPasteboard.general.string ?? ""
-            read.fulfill()
+        withPasteboard { _ in
+            let read = expectation(description: "pasteboard read")
+            DispatchQueue.global().async {
+                text = UIPasteboard.general.string ?? ""
+                read.fulfill()
+            }
+            let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+            if allow.waitForExistence(timeout: 5) { allow.tap() }
+            wait(for: [read], timeout: 10)
         }
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
-        wait(for: [read], timeout: 10)
         return text
+    }
+
+    /// A phone gives the pasteboard only to the app in front, and the test runner normally is not.
+    private func withPasteboard(_ use: (UIPasteboard) -> Void) {
+        #if targetEnvironment(simulator)
+            use(.general)
+        #else
+            XCUIApplication(bundleIdentifier: Bundle.main.bundleIdentifier!).activate()
+            use(.general)
+            returnToApp()
+        #endif
+    }
+
+    /// `activate` returns while iOS still slides the app in, so a tap lands on moving content.
+    private func returnToApp() {
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        sleep(1)
     }
 
     private func dismissSessionPicker() {

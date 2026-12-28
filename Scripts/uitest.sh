@@ -1,15 +1,26 @@
 #!/bin/sh
+# uitest.sh [xcodebuild arguments]   the UI tests on the simulator
+# uitest.sh --phone COMMAND...       the same test servers for a reserved USB phone (IOS_UDID), then COMMAND
 set -eu
 
+PHONE=
+if [ "${1:-}" = --phone ]; then
+    shift
+    PHONE=${IOS_UDID:?no reserved phone}
+fi
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$(mktemp -d)
 . "$REPO/Scripts/uitest-wait.sh"
 if [ -n "${PS_TEST_PORT_RANGE:-}" ]; then
     PORT=${PS_TEST_PORT:-$(pick_port)}
     BRAIN_PORT=${PS_TEST_BRAIN_PORT:-$(pick_port "$PORT")}
+    FILES_PORT=$(pick_port "$PORT" "$BRAIN_PORT")
+    TUNNEL_PORT=$(pick_port "$PORT" "$BRAIN_PORT" "$FILES_PORT")
 else
     PORT=${PS_TEST_PORT:-24222}
     BRAIN_PORT=${PS_TEST_BRAIN_PORT:-24223}
+    FILES_PORT=24224
+    TUNNEL_PORT=24225
 fi
 SIM=${PS_TEST_SIM:-iPhone 17}
 TMUX_SESSION="psh-uitest-$$"
@@ -33,6 +44,8 @@ cleanup() {
         done
     fi
     kill "${WATCHDOG_PID:-}" 2>/dev/null || true
+    kill "${TUNNEL_PID:-}" 2>/dev/null || true
+    kill "${FILES_PID:-}" 2>/dev/null || true
     kill "${BRAIN_PID:-}" 2>/dev/null || true
     pkill -f "mock-brain.py $BRAIN_PORT" 2>/dev/null || true
     kill "${SSHD_PID:-}" 2>/dev/null || true
@@ -85,6 +98,12 @@ wait_reachable sshd "$PORT" "$SSHD_PID" || exit 1
 uv run --no-project --quiet "$REPO/Scripts/mock-brain.py" "$BRAIN_PORT" psh-test-key &
 BRAIN_PID=$!
 wait_reachable "mock brain" "$BRAIN_PORT" "$BRAIN_PID" 150 || exit 1
+
+PS_TEST_FILES_KEY=$(openssl rand -hex 16)
+export PS_TEST_FILES_KEY
+/usr/bin/python3 -I "$REPO/Scripts/uitest-files.py" "$FILES_PORT" /tmp "$DIR" &
+FILES_PID=$!
+wait_reachable "test files" "$FILES_PORT" "$FILES_PID" || exit 1
 
 tmux new-session -d -s "$TMUX_SESSION" -n pshwin
 cat > "$DIR/codex.c" << 'EOF'
@@ -301,6 +320,32 @@ if command -v herdr >/dev/null; then
     herdr_select pane run w1:p2 'clear; for i in $(seq 1 40); do echo RIGHTPANE$i; done' >/dev/null
 fi
 
+export TEST_RUNNER_PS_TEST_KEY="$RAW" \
+    TEST_RUNNER_PS_TEST_PORT="$PORT" \
+    TEST_RUNNER_PS_TEST_USER="$(whoami)" \
+    TEST_RUNNER_PS_TEST_TMUX="$TMUX_SESSION" \
+    TEST_RUNNER_PS_TEST_STATUS_STABLE="$STATUS_STABLE" \
+    TEST_RUNNER_PS_TEST_STATUS_CHURN="$STATUS_CHURN" \
+    TEST_RUNNER_PS_TEST_STATUS_GAP="$STATUS_GAP" \
+    TEST_RUNNER_PS_TEST_FLICKER="$FLICKER_SESSION" \
+    TEST_RUNNER_PS_TEST_KBSLIDE="$KBSLIDE_SESSION" \
+    TEST_RUNNER_PS_TEST_ARROW_PROMPT="$DIR/arrow-prompt" \
+    TEST_RUNNER_PS_TEST_HERDR_SELECT="$HERDR_SELECT" \
+    TEST_RUNNER_PS_TEST_FAKE_AGENT="$DIR/fakeagent" \
+    TEST_RUNNER_PS_TEST_BRAIN_URL="http://127.0.0.1:$BRAIN_PORT/v1" \
+    TEST_RUNNER_PS_TEST_BRAIN_KEY="psh-test-key" \
+    TEST_RUNNER_PS_TEST_FILES_URL="http://127.0.0.1:$FILES_PORT" \
+    TEST_RUNNER_PS_TEST_FILES_KEY="$PS_TEST_FILES_KEY" \
+    TEST_RUNNER_PS_TEST_VOICE_LOGS="$VOICE_LOGS"
+
+if [ -n "$PHONE" ]; then
+    export TEST_RUNNER_PS_TEST_TUNNEL="$TUNNEL_PORT,$PORT,$BRAIN_PORT,$FILES_PORT"
+    /usr/bin/python3 -I "$REPO/Scripts/uitest-tunnel.py" "$PHONE" "$TUNNEL_PORT" "$PORT" "$BRAIN_PORT" "$FILES_PORT" &
+    TUNNEL_PID=$!
+    "$@"
+    exit
+fi
+
 cd "$REPO"
 PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os "${PS_TEST_SIM_OS:-}" '
     [.devices | to_entries | sort_by(.key) | reverse[]
@@ -338,21 +383,6 @@ xcrun simctl uninstall "$UDID" com.bl4ko.pocketshell 2>/dev/null || true
 if [ "$#" -eq 0 ]; then
     set -- "-only-testing:pocketshellUITests"
 fi
-TEST_RUNNER_PS_TEST_KEY="$RAW" \
-TEST_RUNNER_PS_TEST_PORT="$PORT" \
-TEST_RUNNER_PS_TEST_USER="$(whoami)" \
-TEST_RUNNER_PS_TEST_TMUX="$TMUX_SESSION" \
-TEST_RUNNER_PS_TEST_STATUS_STABLE="$STATUS_STABLE" \
-TEST_RUNNER_PS_TEST_STATUS_CHURN="$STATUS_CHURN" \
-TEST_RUNNER_PS_TEST_STATUS_GAP="$STATUS_GAP" \
-TEST_RUNNER_PS_TEST_FLICKER="$FLICKER_SESSION" \
-TEST_RUNNER_PS_TEST_KBSLIDE="$KBSLIDE_SESSION" \
-TEST_RUNNER_PS_TEST_ARROW_PROMPT="$DIR/arrow-prompt" \
-TEST_RUNNER_PS_TEST_HERDR_SELECT="$HERDR_SELECT" \
-TEST_RUNNER_PS_TEST_FAKE_AGENT="$DIR/fakeagent" \
-TEST_RUNNER_PS_TEST_BRAIN_URL="http://127.0.0.1:$BRAIN_PORT/v1" \
-TEST_RUNNER_PS_TEST_BRAIN_KEY="psh-test-key" \
-TEST_RUNNER_PS_TEST_VOICE_LOGS="$VOICE_LOGS" \
 xcodebuild test \
   -scheme pocketshell \
   -derivedDataPath "${PS_TEST_DERIVED:-$HOME/Library/Developer/Xcode/DerivedData/pocketshell-uitest}" \

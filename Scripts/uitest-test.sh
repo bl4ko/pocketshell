@@ -9,7 +9,7 @@ trap '[ -z "$srv" ] || { kill "$srv"; wait "$srv"; } 2>/dev/null || true; rm -rf
 
 test_port() {
     if [ -n "${PS_TEST_PORT_RANGE:-}" ]; then
-        pick_port
+        pick_port "$@"
     else
         python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
     fi
@@ -45,3 +45,15 @@ signal.pause()
 srv=$!
 for _ in $(seq 1 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
 wait_reachable sshd "$(cat "$tmp/port")" "$srv" 10
+
+while read -r name reason; do
+    method=${name#pocketshellUITests/SmokeUITests/}
+    if [ -z "$reason" ] || ! grep -q "func $method()" UITests/SmokeUITests.swift; then
+        echo "Scripts/uitest-simulator-only: no test or no reason: $name" >&2
+        exit 1
+    fi
+done < Scripts/uitest-simulator-only
+
+files_port=$(test_port)
+echo_port=$(test_port "$files_port")
+python3 -I Scripts/uitest-servers-test.py "$files_port" "$echo_port"

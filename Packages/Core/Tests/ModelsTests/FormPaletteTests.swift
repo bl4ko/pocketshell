@@ -32,3 +32,32 @@ func formHintIsReadableOnSettingsRowsWhereTheSystemPlaceholderIsNot(theme: Termi
     #expect(try contrast(hint, settings.row) >= 4.5)
     #expect(try contrast(settings.placeholder, settings.row) < 4.5)
 }
+
+@Test(arguments: TerminalTheme.all)
+func pageNoteIsReadableAndUnlikeTheMainText(theme: TerminalTheme) throws {
+    let palette = FormPalette(theme: theme)
+    let light = theme.lightChrome
+    let note = try contrast(palette.note, theme.appBackground)
+    #expect(note >= 4.5)
+    #expect(try contrast(light ? "000000" : "ffffff", theme.appBackground) >= note * 1.5)
+    if light {
+        let hint = try contrast(palette.hint, theme.appBackground)
+        #expect(note >= hint * 1.5)
+    }
+}
+
+@Test(arguments: TerminalTheme.all.filter(\.lightChrome))
+func systemSecondaryIsTooFaintForAPageNoteInLightThemes(theme: TerminalTheme) throws {
+    #expect(try contrast("858487", theme.appBackground) < 4.5)
+    #expect(try contrast("7d7a7b", "f3f0ed") < 4.5)
+}
+
+@Test func darkThemesKeepTheSystemSecondaryForPageNotes() {
+    let drawn = [
+        "Default": "8d8d93", "Dracula": "9d9ea9", "Catppuccin Mocha": "9999a5", "Nord": "9fa2ad",
+        "Gruvbox Dark": "9d9da3", "Solarized Dark": "8d9ea9", "Tokyo Night": "9798a2",
+        "Tokyo Night Storm": "9b9dab", "Tokyo Night Moon": "9b9ba9",
+    ]
+    let dark = TerminalTheme.all.filter { !$0.lightChrome }
+    #expect(Dictionary(uniqueKeysWithValues: dark.map { ($0.name, FormPalette(theme: $0).note) }) == drawn)
+}

@@ -2859,11 +2859,7 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func choose(_ option: String, in picker: XCUIElement) {
-        let bar = app.navigationBars.firstMatch
-        for _ in 0..<3 where picker.frame.minY < bar.frame.maxY + 8 {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 160)))
-        }
+        moveBelowTitleBar(picker)
         picker.tap()
         let item = app.buttons.matching(
             NSPredicate(format: "label == %@ AND identifier != %@", option, picker.identifier)
@@ -2871,6 +2867,14 @@ final class SmokeUITests: XCTestCase {
         .firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         item.tap()
+    }
+
+    private func moveBelowTitleBar(_ element: XCUIElement) {
+        let bar = app.navigationBars.firstMatch
+        for _ in 0..<3 where element.frame.minY < bar.frame.maxY + 8 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 160)))
+        }
     }
 
     private func waitForSetting(_ element: XCUIElement, showing text: String) -> Bool {
@@ -2922,6 +2926,41 @@ final class SmokeUITests: XCTestCase {
             }
         }
         settingsElement(app.buttons["settings.theme.Default"]).tap()
+    }
+
+    func testSettingsTitlesAndNotesAreReadableAfterAThemeChange() {
+        app.buttons["Settings"].tap()
+        settingsElement(app.buttons["settings.theme.Default"]).tap()
+        settingsElement(app.buttons["settings.theme.Pocketshell"], up: false).tap()
+        for text in [
+            "App + terminal theme", "Credential sync uses", "Push notifications", "The pairing secret stays",
+            "Times each voice turn", "Each voice session", "Speech", "Voice brain", "Locks the app",
+            "Security",
+        ] {
+            assertReadableNote(settingsElement(note(text), up: false), text)
+        }
+        let voice = settingsField("settings.speech.voice")
+        let mouth = settingsField("settings.speech.mouth", up: false)
+        choose("Soniox", in: mouth)
+        XCTAssertTrue(waitForSetting(voice, showing: "Hazel"))
+        voice.tap()
+        assertReadableNote(settingsElement(note("voices.note")), "voices.note")
+        app.navigationBars.buttons.firstMatch.tap()
+        choose("On device", in: mouth)
+        settingsElement(app.buttons["settings.theme.Default"]).tap()
+    }
+
+    private func note(_ text: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ OR identifier == %@", text, text)).firstMatch
+    }
+
+    private func assertReadableNote(
+        _ note: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        moveBelowTitleBar(note)
+        let contrast = textContrast(note)
+        XCTAssertGreaterThanOrEqual(contrast, 4.5, text, file: file, line: line)
+        XCTAssertLessThan(contrast, 12, "\(text) looks like main text", file: file, line: line)
     }
 
     private func settingsField(_ id: String, up: Bool = true) -> XCUIElement {

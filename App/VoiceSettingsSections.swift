@@ -77,9 +77,9 @@ struct VoiceSettingsSections: View {
             )
             .accessibilityIdentifier("settings.brain.readReplies")
         } header: {
-            Text("Voice brain")
+            Text("Voice brain").pageNote()
         } footer: {
-            VoiceSyncNote(text: "Any OpenAI-compatible Chat Completions endpoint.")
+            VoiceSyncNote(text: "Any OpenAI-compatible Chat Completions endpoint.").pageNote()
         }
     }
 
@@ -120,12 +120,14 @@ struct VoiceSettingsSections: View {
                 .onAppear { mic.refresh() }
             #endif
         } header: {
-            Text("Speech")
+            Text("Speech").pageNote()
         } footer: {
             Text(
                 mouth.wrappedValue == .soniox || ears.wrappedValue == .soniox
                     ? "Soniox streams audio to soniox.com and bills per use. Without a key, on-device speech is used."
-                    : "On-device speech needs no key. Add voices in Settings, Accessibility, Spoken Content.")
+                    : "On-device speech needs no key. Add voices in Settings, Accessibility, Spoken Content."
+            )
+            .pageNote()
         }
     }
 
@@ -143,11 +145,13 @@ struct VoiceSettingsSections: View {
             }
             .accessibilityIdentifier("settings.logs.delete")
         } header: {
-            Text("Conversation logs")
+            Text("Conversation logs").pageNote()
         } footer: {
             Text(
                 "Each voice session is saved on this device for 30 days and copied to "
-                    + "~/.local/share/pocketshell/voice-logs on the host. Keys are never saved.")
+                    + "~/.local/share/pocketshell/voice-logs on the host. Keys are never saved."
+            )
+            .pageNote()
         }
     }
 
@@ -169,9 +173,9 @@ struct VoiceSettingsSections: View {
             }
             .accessibilityIdentifier("settings.benchmark.clear")
         } header: {
-            Text("Benchmark")
+            Text("Benchmark").pageNote()
         } footer: {
-            Text("Times each voice turn. Saved audio stays on this device until you export it.")
+            Text("Times each voice turn. Saved audio stays on this device until you export it.").pageNote()
         }
     }
 

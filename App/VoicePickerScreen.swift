@@ -92,10 +92,11 @@ private struct SonioxVoiceList: View {
                         .accessibilityIdentifier("voices.empty")
                 }
             } header: {
-                Text(shown.count == 1 ? "1 voice" : "\(shown.count) voices")
+                Text(shown.count == 1 ? "1 voice" : "\(shown.count) voices").pageNote()
             } footer: {
                 Text(note ?? "Tap a voice to select it and hear it. Soniox bills the first preview of each voice.")
                     .accessibilityIdentifier("voices.note")
+                    .pageNote()
             }
         }
         .searchable(
@@ -135,7 +136,7 @@ private struct SystemVoiceList: View {
                         selected: voice.id == selected)
                 }
             } footer: {
-                Text("Add voices in iOS Settings, Accessibility, Spoken Content.")
+                Text("Add voices in iOS Settings, Accessibility, Spoken Content.").pageNote()
             }
         }
         .onAppear { voices = SpeechVoices.ranked(SpeechVoices.installed()) }

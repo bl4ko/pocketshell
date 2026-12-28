@@ -61,6 +61,21 @@ extension View {
     }
 }
 
+private struct PageNote: ViewModifier {
+    @AppStorage(AppSettings.terminalThemeKey) private var themeName = TerminalTheme.defaultTheme.name
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(Color(hexRGB: FormPalette(theme: .named(themeName)).note))
+    }
+}
+
+extension View {
+    /// Section titles and notes on the page background.
+    func pageNote() -> some View {
+        modifier(PageNote())
+    }
+}
+
 struct HostnameField: View {
     @Binding var hostname: String
     @FocusState private var focused: Bool

@@ -323,7 +323,8 @@ public enum SafetyPolicy {
             return "Should I start a new \(kind.displayName) session"
                 + (directory.map { " in \(($0 as NSString).lastPathComponent)" } ?? "") + "?"
         case .close:
-            return "Should I close \(name)?"
+            return agent?.status == .busy
+                ? "\(name) is working right now. Should I close it anyway?" : "Should I close \(name)?"
         case .session:
             return nil
         }

@@ -63,21 +63,33 @@ public enum UserOrder {
         return sentences + [(clauses, false)]
     }
 
-    static func names(_ agent: BrainAgent, among agents: [BrainAgent], in turn: String) -> Bool {
+    /// `pool` holds the agents the order can be about: "interrupt it" means the only one that works.
+    static func names(
+        _ agent: BrainAgent, among agents: [BrainAgent], pool: (BrainAgent) -> Bool = { _ in true }, in turn: String
+    ) -> Bool {
         let key = AgentResolver.normalize(turn)
         let score = AgentResolver.score(key, agent)
-        let rival = agents.filter { $0.id != agent.id }.map { AgentResolver.score(key, $0) }.max() ?? 0
-        return score > rival || (rival == 0 && (agent.isCurrent || agents.count == 1))
+        let others = agents.filter { $0.id != agent.id }
+        let rival = others.map { AgentResolver.score(key, $0) }.max() ?? 0
+        return score > rival
+            || (score == rival && (meansCurrent(turn) ? agent.isCurrent : !others.contains(where: pool)))
     }
 
-    static func names(_ session: BrainSession, among sessions: [BrainSession], in turn: String) -> Bool {
-        let said = Set(PromptFidelity.words(turn))
+    static func names(
+        _ session: BrainSession, among others: [BrainSession], pool: (BrainSession) -> Bool, undoable: Bool,
+        in turn: String
+    ) -> Bool {
+        var said = Set(PromptFidelity.words(turn))
+        if turn.firstMatch(of: /(?i)\b(1|(tab|window|pane|workspace|number) one)\b/) == nil { said.remove("1") }
         func score(_ session: BrainSession) -> Int {
             Set(PromptFidelity.words(session.spokenName)).subtracting(places).intersection(said).count
         }
         let own = score(session)
-        let rival = sessions.filter { $0.id != session.id }.map(score).max() ?? 0
-        return own > rival || (rival == 0 && session.isCurrent)
+        let rival = others.map(score).max() ?? 0
+        if own > rival { return true }
+        guard own == rival else { return false }
+        if meansCurrent(turn) { return session.isCurrent }
+        return !others.contains(where: pool) || (session.isCurrent && undoable && rival == 0)
     }
 
     static func namesKind(_ kind: String, in turn: String) -> Bool {
@@ -140,7 +152,17 @@ extension AgentToolbox {
     private var lastTurn: String? { spokenTurns?.last }
 
     func notice(for action: AgentAction, agent: BrainAgent?) -> String? {
-        guard let turn = lastTurn, let agent, UserOrder.names(agent, among: agents, in: turn) else { return nil }
+        guard let turn = lastTurn, let agent else { return nil }
+        let named = UserOrder.names(
+            agent, among: agents,
+            pool: { other in
+                switch action {
+                case .key(_, .enter): other.status == .waiting
+                case .key: other.status == .busy
+                default: true
+                }
+            }, in: turn)
+        guard named else { return nil }
         let name = agent.spokenName
         switch action {
         case .close where UserOrder.gives(.close, in: turn): return "Closing \(name)."
@@ -154,27 +176,37 @@ extension AgentToolbox {
 
     func notice(for action: SessionAction) -> String? {
         guard let turn = lastTurn, let sessions else { return nil }
-        func target(_ id: String?) -> String? {
+        func target(
+            _ id: String?, undoable: Bool = false, typing: Bool = false,
+            among pool: (BrainSession) -> Bool = { _ in true }
+        ) -> String? {
             let all = sessions.sessions
-            guard let session = all.first(where: { $0.id == id }), UserOrder.names(session, among: all, in: turn)
-            else { return nil }
+            guard let session = all.first(where: { $0.id == id }) else { return nil }
+            let own = sessions.terminal(session, typing: typing)
+            let others = all.filter { sessions.terminal($0, typing: typing) != own }
+            guard UserOrder.names(session, among: others, pool: pool, undoable: undoable, in: turn) else { return nil }
             return session.spokenName
         }
         switch action {
         case .close(let id) where UserOrder.gives(.close, in: turn):
+            guard let session = sessions.sessions.first(where: { $0.id == id }) else { return nil }
+            let noun = session.kind == .tmuxSession && UserOrder.meansCurrent(turn) ? "tmux" : session.kind.noun
+            if sessions.endsMoreThanShown(session), !ConfirmationGate.words(turn).contains(noun) { return nil }
             return target(id).map { "Closing the \($0)." }
         case .skipPermissions(let id) where UserOrder.gives(.skipPermissions, in: turn):
-            return target(id).map { "Turning off permission prompts in the \($0)." }
+            return target(id, among: { $0.agent != nil }).map { "Turning off permission prompts in the \($0)." }
         case .key(let id, .esc) where UserOrder.gives(.interrupt, in: turn),
             .key(let id, .ctrlC) where UserOrder.gives(.interrupt, in: turn):
-            return target(id).map { "Interrupting the \($0)." }
+            return target(id, typing: true, among: { $0.agent != nil && $0.status == .busy }).map {
+                "Interrupting the \($0)."
+            }
         case .send(let id, let text, let enter)
         where UserOrder.gives(.type, in: turn) && PromptFidelity.isVerbatim(text, turns: [turn]):
-            return target(id).map { "\(enter ? "Running" : "Typing") «\(text)» in the \($0)." }
+            return target(id, undoable: true).map { "\(enter ? "Running" : "Typing") «\(text)» in the \($0)." }
         case .snippet(let name, let id) where UserOrder.gives(.run, in: turn):
             guard !Set(PromptFidelity.content(name)).isDisjoint(with: PromptFidelity.content(turn)) else { return nil }
             guard let id else { return "Running the snippet \(name)." }
-            return target(id).map { "Running the snippet \(name) in the \($0)." }
+            return target(id, undoable: true).map { "Running the snippet \(name) in the \($0)." }
         default: return nil
         }
     }

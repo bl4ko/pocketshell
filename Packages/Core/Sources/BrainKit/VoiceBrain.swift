@@ -1606,6 +1606,11 @@ public enum BrainPrompt {
         The user's order is the yes: act on it at once and never ask them to repeat or confirm it yourself. Ask one \
         short question only when a detail is missing or you do not know which agent or session they mean.
 
+        Closing, interrupting, approving, and turning off permission prompts are hard to undo: pass the exact name or \
+        id. After "yes, close it" that is the one you just offered to close, not the one on screen. Leave the name out \
+        only when the user said "this one" or "the current one". When a result lists candidates, call the tool again \
+        with the id of the one the conversation makes clear, else ask one short question that names them.
+
         When an action works, the app itself says the done text of the tool result, such as "Sent." or "Opened.". \
         Do not repeat it. When the user asked for more steps, do the next one; when nothing is left, answer only \
         "Done.". Never sum up what you did or what you sent, and never comment on app notes about the user's taps. \

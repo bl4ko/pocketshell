@@ -1806,11 +1806,12 @@ func onlyTheUserSpeakingStopsAConfirmedMenuAnswer(_ userSpeaks: Bool) async thro
     rig.ears.phrase("check api")
     #expect(
         await eventually {
-            rig.brain.pendingConfirmation != nil && rig.mouth.spoken.contains("Should I close Claude in api?")
+            rig.brain.pendingConfirmation != nil
+                && rig.mouth.spoken.contains("Claude in api is working right now. Should I close it anyway?")
         })
     #expect(rig.model.requests.count == 1)
     #expect(rig.brain.pendingSend == nil)
-    #expect(rig.brain.caption?.text == "Should I close Claude in api?")
+    #expect(rig.brain.caption?.text == "Claude in api is working right now. Should I close it anyway?")
     await rig.brain.resolvePendingConfirmation(confirm: false)
     #expect(rig.brain.pendingConfirmation == nil)
 }

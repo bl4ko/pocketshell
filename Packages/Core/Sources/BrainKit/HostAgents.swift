@@ -55,6 +55,19 @@ public struct BrainAgent: Equatable, Sendable, Identifiable {
             ? kind.displayName : "\(kind.displayName) in \(place)"
     }
 
+    /// The kind and the first words of a long title, as many as no other agent's name contains.
+    func shortName(among agents: [BrainAgent], _ elsewhere: [OtherAgent] = []) -> String {
+        let words = AgentResolver.normalize(title ?? "").split(separator: " ")
+        let others = (agents.filter { $0.id != id }.map(\.spokenName) + elsewhere.map(\.spokenName))
+            .map { " \(AgentResolver.normalize($0)) " }
+        for count in 2..<max(2, words.count) {
+            let start = words.prefix(count).joined(separator: " ")
+            guard !others.contains(where: { $0.contains(" \(start) ") }) else { continue }
+            return "\(kind.displayName) \(start)"
+        }
+        return spokenName
+    }
+
     public var activityStatus: AgentStatus {
         switch status {
         case .busy: .busy

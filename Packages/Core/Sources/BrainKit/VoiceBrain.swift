@@ -58,6 +58,7 @@ public final class VoiceBrain: ObservableObject {
     public var readsReplies = true
     public var log: ConversationLog?
 
+    public var unsent: UnsentMessages?
     public weak var live: (any LiveTalker)? {
         didSet { live?.onDelegation = { [weak self] in self?.delegated() } }
     }
@@ -130,6 +131,7 @@ public final class VoiceBrain: ObservableObject {
         static let overlap: TimeInterval = 0.5
 
         let pending: PendingConfirmation
+        let began: TimeInterval
         var heard = ""
         /// From when an answer counts. The live voice reports the text after its end, the on-device voice at its start.
         var done: TimeInterval?
@@ -190,6 +192,7 @@ public final class VoiceBrain: ObservableObject {
             self?.detail = "Sent to \(agent.spokenName): \(text)"
             self?.delivered(agent.id, text: text, isPrompt: true)
             self?.record(.sent(agent: agent.spokenName, text: text))
+            self?.unsent?.delivered(text, to: agent, hostID: hostID)
         }
     }
 
@@ -218,7 +221,10 @@ public final class VoiceBrain: ObservableObject {
         pendingSend = nil
         pendingConfirmation = nil
         answered = [:]
-        notes = []
+        notes = (unsent?.on(hostID) ?? []).map {
+            "[app: This message to \($0.agentName) was not sent when an earlier voice call ended: «\($0.text)». A card "
+                + "on the screen offers it after the call. Send it only if the user asks, with exactly this text.]"
+        }
         driving = [:]
         replyTracker = ReplyTracker()
         replyOffer = nil
@@ -271,9 +277,7 @@ public final class VoiceBrain: ObservableObject {
 
     public func end(reason: String = "ended") {
         guard mode != .off else { return }
-        if let held = toolbox.gate.pending {
-            record(.confirmation(.dropped, question: held.question, action: Self.describe(held.action)))
-        }
+        keepUnsent()
         mode = .off
         menuAnswer?.cancel()
         turnTask?.cancel()
@@ -287,7 +291,7 @@ public final class VoiceBrain: ObservableObject {
         ears.stop()
         audio.stop()
         inputMute?.stop()
-        toolbox.gate.cancel()
+        toolbox.gate = ConfirmationGate()
         closeStopWindow()
         conversation.touch(now())
         store?.save(conversation)
@@ -303,6 +307,20 @@ public final class VoiceBrain: ObservableObject {
         outputLevel = 0
         record(.sessionEnd(reason: reason))
         onEnded?()
+    }
+
+    private func keepUnsent() {
+        for held in [toolbox.gate.pending].compactMap({ $0 }) + toolbox.gate.waiting {
+            var kept = false
+            if case .sendPrompt(let id, let text) = held.action, let unsent,
+                let agent = toolbox.agents.first(where: { $0.id == id })
+            {
+                unsent.add(UnsentMessage(hostID: hostID, agent: agent, text: text))
+                kept = true
+            }
+            record(
+                .confirmation(kept ? .kept : .dropped, question: held.question, action: Self.describe(held.action)))
+        }
     }
 
     public func notice(_ text: String) {
@@ -389,8 +407,7 @@ public final class VoiceBrain: ObservableObject {
             Set(listed.filter { $0.status == .waiting || driving[$0.id] != nil || tapped.contains($0.id) }.map(\.id)))
         let held = Set(events.held.map(\.agentID))
         guard waitingPrompts.allSatisfy({ held.contains($0.agentID) }), driving.isEmpty, tapped.isEmpty,
-            pendingSend == nil,
-            pendingConfirmation == nil, events.releaseHeld()
+            toolbox.gate.pending == nil, events.releaseHeld()
         else { return }
         feed(.promptReleased)
     }
@@ -713,6 +730,21 @@ public final class VoiceBrain: ObservableObject {
             return
         }
         var said: String?
+        let refused = toolbox.gate.dropRefused(text)
+        if !refused.isEmpty {
+            said = Self.notSent
+            let questions = refused.map { "\"\($0.question)\"" }.joined(separator: ", ")
+            notes.append(
+                "[app: Not sent, as the user asks now: \(questions). The app says \"\(Self.notSent)\", do not repeat it.]"
+            )
+            for held in refused {
+                record(
+                    .confirmation(
+                        .declined, question: held.question, action: Self.describe(held.action), by: "voice"))
+            }
+        } else if toolbox.gate.pending == nil, offer == nil, !askedSomething, ConfirmationGate.refuses(text) {
+            toolbox.gate.raise(latest: true)
+        }
         let unheard = toolbox.gate.pending.map { !wasHeard($0, before: start) } ?? false
         if unheard, let pending = toolbox.gate.pending, confirms(text) {
             appendUser(
@@ -734,6 +766,14 @@ public final class VoiceBrain: ObservableObject {
             return
         }
         closeStopWindow()
+        if !toolbox.gate.waiting.isEmpty {
+            notes.append(
+                "[app: Not sent yet: "
+                    + toolbox.gate.waiting.map { "\"\($0.question)\"" }.joined(separator: ", ")
+                    + ". The app says it again after your answer and then sends it. Do not mention it and do not send "
+                    + "it again. Only if the user changes it, call send_prompt with the whole new text. If the user no "
+                    + "longer wants it, call cancel_message.]")
+        }
         switch resolution {
         case .confirmed(let pending):
             let result = await carryOut(pending)
@@ -754,8 +794,18 @@ public final class VoiceBrain: ObservableObject {
                     .declined, question: pending.question, action: Self.describe(pending.action), by: "voice"))
             let why =
                 pending.announced ? "spoke before this ran" : unheard ? "had not heard this" : "did not confirm"
-            appendUser("\(text)\n\n[app: The user \(why): \"\(pending.question)\". Nothing was done.]")
+            var outcome = "Nothing was done."
+            if case .sendPrompt = pending.action {
+                said = Self.notSent
+                outcome += " The app says \"\(Self.notSent)\", do not repeat it."
+            }
+            appendUser("\(text)\n\n[app: The user \(why): \"\(pending.question)\". \(outcome)]")
             noteUtterance(text)
+        case .kept(let pending):
+            record(.confirmation(.kept, question: pending.question, action: Self.describe(pending.action), by: "voice"))
+            appendUser(text)
+            noteUtterance(text)
+            turnText = text
         case .none:
             appendUser(text)
             noteUtterance(text)
@@ -766,6 +816,13 @@ public final class VoiceBrain: ObservableObject {
         finish(id)
     }
 
+    /// The user's next "no" or "yes" may answer a newer question than a waiting message.
+    private var askedSomething: Bool {
+        let reply = conversation.messages.last { $0.role == .assistant && $0.content?.isEmpty == false }?.content ?? ""
+        return machine.promptOpen || replyOffer != nil
+            || (reply.hasSuffix("?") && !toolbox.gate.waiting.contains { $0.question == reply })
+    }
+
     private func confirms(_ text: String) -> Bool {
         var gate = toolbox.gate
         if case .confirmed = gate.resolve(userTurn: text) { return true }
@@ -773,12 +830,12 @@ public final class VoiceBrain: ObservableObject {
     }
 
     private func wasHeard(_ pending: PendingConfirmation, before start: TimeInterval) -> Bool {
-        guard live != nil else { return true }
+        guard live != nil else { return heldSpeech.map { $0.pending != pending || start >= $0.began } ?? true }
         return heldSpeech?.pending == pending && heldSpeech?.isAnswered(from: start) == true
     }
 
     private func sayHeld(_ pending: PendingConfirmation) {
-        heldSpeech = HeldSpeech(pending: pending)
+        heldSpeech = HeldSpeech(pending: pending, began: clock())
         record(.spoken(.prompt, text: pending.question))
         caption = Caption(.brain, pending.question)
         mouth.speak(pending.question)
@@ -831,6 +888,7 @@ public final class VoiceBrain: ObservableObject {
 
     private func advanceStopWindow() {
         guard let window = stopWindow else {
+            announceWaitingMessage()
             repeatUnheardQuestion()
             return
         }
@@ -856,6 +914,16 @@ public final class VoiceBrain: ObservableObject {
             turnActive = true
             turnTask = Task { [weak self] in await self?.run(pending, id: id) }
         }
+    }
+
+    private func announceWaitingMessage() {
+        guard mode == .conversing, machine.phase == .listening, !interrupted, !muted, !turnActive, !mouth.isSpeaking,
+            !machine.promptOpen,
+            machine.quiet(at: clock()) >= (askedSomething ? TurnTaking.offerSilence : TurnTaking.proactiveSilence),
+            let message = toolbox.gate.raise()
+        else { return }
+        refreshPendingSend()
+        openStopWindow(message)
     }
 
     // The live voice can say other words than the question, or the user can cut it.
@@ -902,7 +970,7 @@ public final class VoiceBrain: ObservableObject {
                 streamingReply = acknowledged
                 mouth.stream(acknowledged + " ", reply: segment)
                 if quiet {
-                    live?.chime()
+                    if acknowledged != Self.notSent { live?.chime() }
                     mouth.finish()
                 }
             }
@@ -986,7 +1054,11 @@ public final class VoiceBrain: ObservableObject {
                 logHold(after: held)
                 guard id == turnID, !Task.isCancelled else {
                     // Nobody heard its question, so a later yes to something else must not run it.
-                    if let unheard = toolbox.gate.pending, unheard != held { toolbox.gate.cancel() }
+                    if let unheard = toolbox.gate.pending, unheard != held { toolbox.gate.setAside() }
+                    if !isOn {
+                        keepUnsent()
+                        toolbox.gate = ConfirmationGate()
+                    }
                     refreshPendingSend()
                     return
                 }
@@ -1015,6 +1087,7 @@ public final class VoiceBrain: ObservableObject {
     static let handedOverNote =
         "[app: The live voice does not answer this and waits for you. Act on the user's last words, answer them, or "
         + "ask one short question.]"
+    static let notSent = "Not sent."
     static let backchannels: Set<String> = [
         "mm", "mhm", "mmhm", "hm", "hmm", "uh", "huh", "yeah", "yep", "right", "okay", "ok", "sure", "cool", "nice",
     ]
@@ -1100,11 +1173,12 @@ public final class VoiceBrain: ObservableObject {
     }
 
     public func resolvePendingSend(send: Bool) async {
-        guard let pending = toolbox.gate.pending, case .sendPrompt = pending.action else { return }
+        guard let pending = heldAction, case .sendPrompt = pending.action else { return }
         await resolvePendingConfirmation(confirm: send)
     }
 
     public func resolvePendingConfirmation(confirm: Bool) async {
+        toolbox.gate.raise()
         guard let pending = toolbox.gate.pending else { return }
         toolbox.gate.cancel()
         closeStopWindow()
@@ -1133,8 +1207,10 @@ public final class VoiceBrain: ObservableObject {
         Array(userUtterances.suffix(4))
     }
 
+    private var heldAction: PendingConfirmation? { toolbox.gate.pending ?? toolbox.gate.waiting.first }
+
     private func refreshPendingSend() {
-        let pending = toolbox.gate.pending
+        let pending = heldAction
         if pendingConfirmation != pending { pendingConfirmation = pending }
         guard let pending, case .sendPrompt(let id, let text) = pending.action else {
             if pendingSend != nil { pendingSend = nil }
@@ -1145,7 +1221,8 @@ public final class VoiceBrain: ObservableObject {
     }
 
     private func drivenAgent(_ call: ToolCall) -> String? {
-        guard !["list_agents", "list_sessions", "view", ConversationRecall.name].contains(call.name) else {
+        guard !["list_agents", "list_sessions", "view", "cancel_message", ConversationRecall.name].contains(call.name)
+        else {
             return nil
         }
         let arguments = call.argumentObject
@@ -1524,7 +1601,7 @@ public enum BrainPrompt {
         a clear message that the agent understands without having heard this conversation: what happened, which \
         agent or feature it is about, and what the user wants. Use only facts from this conversation. Never add \
         goals or requirements the user did not mention, and never string the user's sentences together. Pass gist \
-        with it: what the message asks, in at most twenty spoken words.
+        with it: what the message asks, in at most eight spoken words, without the agent's name.
 
         The user's order is the yes: act on it at once and never ask them to repeat or confirm it yourself. Ask one \
         short question only when a detail is missing or you do not know which agent or session they mean.

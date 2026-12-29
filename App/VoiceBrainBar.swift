@@ -298,6 +298,67 @@ private struct VoicePendingSendCard: View {
     }
 }
 
+struct UnsentMessageCard: View {
+    let hostID: String
+    let onSend: (UnsentMessage) async -> String?
+    @ObservedObject var unsent = BrainSettings.unsentMessages
+    @State private var sending = false
+    @State private var expanded = false
+    @State private var failure: String?
+
+    var body: some View {
+        if let message = unsent.on(hostID).first {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Not sent to \(message.agentName)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(PocketshellTheme.accentDark)
+                    .lineLimit(1)
+                Text(message.text)
+                    .font(.callout)
+                    .foregroundStyle(PocketshellTheme.ink)
+                    .lineLimit(expanded ? 14 : 3)
+                    .onTapGesture { expanded.toggle() }
+                    .accessibilityIdentifier("voice.unsent.text")
+                if let failure {
+                    Text(failure)
+                        .font(.caption)
+                        .foregroundStyle(PocketshellTheme.secondary)
+                        .lineLimit(2)
+                        .accessibilityIdentifier("voice.unsent.failure")
+                }
+                HStack(spacing: 10) {
+                    Button("Send") {
+                        sending = true
+                        Task {
+                            failure = await onSend(message)
+                            sending = false
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("voice.unsent.send")
+                    Button("Discard") {
+                        failure = nil
+                        unsent.remove(message.id)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("voice.unsent.discard")
+                }
+                .font(.callout.weight(.semibold))
+                .controlSize(.small)
+                .tint(PocketshellTheme.accent)
+                .disabled(sending)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PocketshellTheme.surface)
+            .overlay(alignment: .top) { Rectangle().fill(PocketshellTheme.divider).frame(height: 1) }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("voice.unsent")
+        }
+    }
+}
+
 private struct VoicePendingConfirmationStrip: View {
     let pending: PendingConfirmation
     let onResolve: (Bool) -> Void

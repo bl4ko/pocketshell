@@ -1,3 +1,4 @@
+import BrainKit
 import KeyKit
 import Models
 import SwiftUI
@@ -7,6 +8,7 @@ struct HostsListView: View {
     @EnvironmentObject var monitor: SessionMonitor
     @AppStorage(AppSettings.terminalThemeKey) private var themeName = TerminalTheme.defaultTheme.name
     @ObservedObject private var router = NotificationRouter.shared
+    @ObservedObject private var unsent = BrainSettings.unsentMessages
     @State private var path = NavigationPath()
     @State private var editingHost: HostConfig?
     @State private var addingHost = false
@@ -320,6 +322,15 @@ struct HostsListView: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(PocketshellTheme.accentBorder))
                     }
+                }
+                let unsentCount = unsent.on(host.id.uuidString).count
+                if unsentCount > 0 {
+                    Label(
+                        unsentCount == 1 ? "1 voice message not sent" : "\(unsentCount) voice messages not sent",
+                        systemImage: "exclamationmark.bubble"
+                    )
+                    .font(PocketshellTheme.mono(12, weight: .semibold))
+                    .foregroundStyle(PocketshellTheme.accentDark)
                 }
                 let attention =
                     attentionRows(host: host, records: displayRecords, windows: windows)

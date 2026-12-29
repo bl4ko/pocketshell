@@ -29,7 +29,7 @@ public enum ConversationEvent: Equatable, Sendable {
     }
 
     public enum Confirmation: String, Sendable {
-        case held, accepted, declined, dropped
+        case held, accepted, declined, dropped, kept
     }
 
     case sessionStart(ConversationSessionInfo)

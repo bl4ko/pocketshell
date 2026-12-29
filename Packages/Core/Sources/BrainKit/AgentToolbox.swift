@@ -133,6 +133,9 @@ public final class AgentToolbox {
             }
         case "focus_agent":
             return await withAgent(name) { await self.request(.focus(agentID: $0.id), agent: $0) }
+        case "cancel_message":
+            guard !gate.dropWaiting().isEmpty else { return Self.error("No message is held.") }
+            return Self.done(VoiceBrain.notSent)
         case "unsent_prompt":
             return await withAgent(name) { agent in
                 guard let text = await self.unsentPrompt(for: agent) else {
@@ -271,12 +274,14 @@ public final class AgentToolbox {
     }
 
     func hold(_ action: AgentAction, question: String, prompt: InteractivePrompt? = nil) async -> String {
-        gate.hold(action, question: question, prompt: prompt)
+        let replaced = gate.hold(action, question: question, prompt: prompt)
         let instruction =
             question.hasPrefix(PromptFidelity.readBackPrefix)
             ? "This is not the user's own words. Say the question word for word, then wait. Do not call the tool again."
             : "Ask the user this question and wait. Do not call the tool again."
-        return Self.json(["status": "needs_confirmation", "question": question, "instruction": instruction])
+        return Self.noting(
+            replaced,
+            in: Self.json(["status": "needs_confirmation", "question": question, "instruction": instruction]))
     }
 
     private func settle(_ outcome: SessionToolbox.Outcome) async -> String {
@@ -511,7 +516,8 @@ public final class AgentToolbox {
                 ]),
                 "gist": .object([
                     "type": "string",
-                    "description": "Required for a message you wrote: what it asks, spoken, at most 20 words.",
+                    "description":
+                        "Required for a message you wrote: what it asks, spoken, at most 8 words, without the agent's name.",
                 ]),
             ],
             required: ["text"]),
@@ -552,6 +558,7 @@ public final class AgentToolbox {
         tool(
             "unsent_prompt", "Read the text typed in an agent's input box that was not sent yet.",
             ["agent": agentParameter]),
+        tool("cancel_message", "Drop the messages that an app note lists as not sent yet.", [:]),
         tool(
             "start_agent", "Start a new Claude or Codex session in a new tmux window.",
             [

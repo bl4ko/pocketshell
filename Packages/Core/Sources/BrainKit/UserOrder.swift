@@ -47,7 +47,7 @@ public enum UserOrder {
         return ordered
     }
 
-    private static func sentences(_ turn: String) -> [(clauses: [[String]], isQuestion: Bool)] {
+    static func sentences(_ turn: String) -> [(clauses: [[String]], isQuestion: Bool)] {
         var sentences: [(clauses: [[String]], isQuestion: Bool)] = []
         var clauses: [[String]] = [[]]
         for token in turn.split(whereSeparator: \.isWhitespace) {
@@ -107,7 +107,7 @@ public enum UserOrder {
     private static let requests: [[String]] = [
         ["can", "you"], ["could", "you"], ["would", "you"], ["will", "you"],
     ]
-    private static let leads: [[String]] =
+    static let leads: [[String]] =
         requests
         + [
             "i want you to", "i need you to", "i'd like you to", "i want to", "i'd like to", "i told you to",

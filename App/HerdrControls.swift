@@ -55,6 +55,7 @@ extension ConnectionController {
 
     func focusHerdrWorkspace(_ workspaceID: String) async {
         guard let own = herdrTarget?.session else { return }
+        guard phase == .attached else { return presetHerdr(session: own, workspaceID: workspaceID) }
         _ = await jumpOwnHerdr(own, Herdr.focusWorkspaceCommand(session: own, workspaceID: workspaceID))
     }
 

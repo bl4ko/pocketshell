@@ -40,12 +40,14 @@
 
     public final class PCM16Resampler: @unchecked Sendable {
         public static let sampleRate: Double = 16000
-        public let format = AVAudioFormat(
-            commonFormat: .pcmFormatInt16, sampleRate: PCM16Resampler.sampleRate, channels: 1, interleaved: true)!
+        public let format: AVAudioFormat
         private let lock = NSLock()
         private var converter: AVAudioConverter?
 
-        public init() {}
+        public init(sampleRate: Double = PCM16Resampler.sampleRate) {
+            format = AVAudioFormat(
+                commonFormat: .pcmFormatInt16, sampleRate: sampleRate, channels: 1, interleaved: true)!
+        }
 
         public func convert(_ buffer: AVAudioPCMBuffer) -> Data? {
             lock.withLock {

@@ -172,13 +172,15 @@
         }
         public var contextualStrings: [String] = ["Claude", "Codex", "Herdr", "tmux"]
         private let audio: DuplexAudio
+        private let flushAfter: TimeInterval?
         private let gate = EarsGate()
         private var listenTask: Task<Void, Never>?
         private var flush: (@Sendable () async -> Void)?
         private var finish: (@Sendable () async -> Void)?
 
-        public init(audio: DuplexAudio) {
+        public init(audio: DuplexAudio, flushAfter: TimeInterval? = nil) {
             self.audio = audio
+            self.flushAfter = flushAfter
         }
 
         public func start() async throws {
@@ -191,8 +193,11 @@
             let stream = try await SpeechStream.make(contextualStrings: contextualStrings)
             let gate = gate
             gate.paused = muted
+            let quiet = flushAfter.map { QuietWatch(after: $0) }
             audio.setSink { buffer in
-                if !gate.paused { stream.append(buffer) }
+                guard !gate.paused else { return }
+                stream.append(buffer)
+                if quiet?.append(buffer) == true { Task { await stream.flush() } }
             }
             audio.onInputLevel = { [weak self] level in
                 guard let self, !self.muted else { return }
@@ -200,15 +205,11 @@
             }
             flush = { await stream.flush() }
             finish = { await stream.finish() }
+            let flushes = flushAfter != nil
             listenTask = Task { [weak self] in
+                var repair = PhraseRepair(isOn: flushes)
                 do {
-                    for try await event in stream.events {
-                        switch event {
-                        case .partial(let text): self?.onEvent?(.partial(text))
-                        case .phrase(let text): self?.onEvent?(.phrase(text))
-                        case .spoken(let start, let end): self?.onEvent?(.spoken(start: start, end: end))
-                        }
-                    }
+                    for try await event in stream.events { self?.onEvent?(repair.event(event)) }
                 } catch {
                     if !Task.isCancelled { self?.onEvent?(.failed(error.localizedDescription)) }
                 }

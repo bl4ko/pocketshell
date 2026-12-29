@@ -188,6 +188,7 @@ public struct OpenAIChatClient: BrainModel {
     public var apiKey: String
     public var model: String
     public var timeout: TimeInterval
+    public var effort: String?
     let session: URLSession
 
     public init(baseURL: URL, apiKey: String, model: String, timeout: TimeInterval = 20, session: URLSession = .shared)
@@ -213,7 +214,8 @@ public struct OpenAIChatClient: BrainModel {
         if !apiKey.isEmpty { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        request.httpBody = try encoder.encode(ChatRequest(model: model, messages: messages, tools: tools))
+        request.httpBody = try encoder.encode(
+            ChatRequest(model: model, messages: messages, tools: tools, effort: effort))
         return request
     }
 

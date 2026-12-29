@@ -25,7 +25,7 @@ public struct ConversationSessionInfo: Equatable, Sendable {
 
 public enum ConversationEvent: Equatable, Sendable {
     public enum Spoken: String, Sendable {
-        case filler, announcement, prompt, reply
+        case filler, announcement, prompt, reply, live
     }
 
     public enum Confirmation: String, Sendable {

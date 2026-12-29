@@ -17,6 +17,8 @@ struct VoiceSettingsSections: View {
     @AppStorage(BrainSettings.saveAudioKey) private var saveAudio = false
     @AppStorage(BrainSettings.readRepliesKey) private var readReplies = ""
     @AppStorage(BrainSettings.logsKey) private var logsRaw = ""
+    @AppStorage(BrainSettings.liveVoiceKey) private var liveVoice = ""
+    @State private var openAIKeySaved = BrainSettings.openAIKey != nil
     @State private var brainKeySaved = PasswordVault.get(account: BrainSettings.apiKeyAccount) != nil
     @State private var sonioxKeySaved = BrainSettings.sonioxKey != nil
     @State private var systemVoices: [VoiceChoice] = []
@@ -29,6 +31,7 @@ struct VoiceSettingsSections: View {
         Group {
             brainSection
             speechSection
+            liveSection
             logsSection
             benchmarkSection
         }
@@ -39,6 +42,7 @@ struct VoiceSettingsSections: View {
         .onReceive(store.voice.$keysRevision) { _ in
             brainKeySaved = PasswordVault.get(account: BrainSettings.apiKeyAccount) != nil
             sonioxKeySaved = BrainSettings.sonioxKey != nil
+            openAIKeySaved = BrainSettings.openAIKey != nil
         }
         .sheet(item: $shared) { file in ActivitySheet(url: file.url) }
     }
@@ -55,6 +59,28 @@ struct VoiceSettingsSections: View {
                 SpeechProvider(rawValue: mouthRaw) ?? SpeechSelection.defaultProvider(hasSonioxKey: sonioxKeySaved)
             },
             set: { mouthRaw = $0.rawValue })
+    }
+
+    private var liveSection: some View {
+        Section {
+            Toggle(
+                "Live voice",
+                isOn: Binding(get: { liveVoice == "on" }, set: { liveVoice = $0 ? "on" : "off" })
+            )
+            .accessibilityIdentifier("settings.live.on")
+            KeychainKeyRow(
+                title: "OpenAI key", account: BrainSettings.openAIKeyAccount, saved: $openAIKeySaved,
+                id: "settings.live.key")
+        } header: {
+            Text("Live voice (beta)").pageNote()
+        } footer: {
+            VoiceSyncNote(
+                text: liveVoice == "on" && !openAIKeySaved
+                    ? "Add an OpenAI key to use it. Until then voice mode uses the Speech settings above."
+                    : "Talks through OpenAI and bills by the minute. The voice brain above still does the work. "
+                        + "Without a connection, the on-device voice takes over."
+            ).pageNote()
+        }
     }
 
     private var brainSection: some View {

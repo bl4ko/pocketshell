@@ -2720,6 +2720,13 @@ final class SmokeUITests: XCTestCase {
         choose("On device", in: ears)
         XCTAssertTrue(waitForSetting(ears, showing: "On device"))
 
+        let liveKey = app.descendants(matching: .any)["settings.live.key"]
+        for _ in 0..<4 where !(liveKey.exists && liveKey.isHittable) {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(liveKey.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.switches["settings.live.on"].value as? String, "0", "the beta is off by default")
+
         let exportAudio = app.buttons["settings.benchmark.exportAudio"]
         for _ in 0..<4 where !(exportAudio.exists && exportAudio.isHittable) {
             app.swipeUp()

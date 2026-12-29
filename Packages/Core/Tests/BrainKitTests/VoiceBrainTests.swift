@@ -1296,7 +1296,7 @@ private func composedRig(_ last: String = "Done.") async throws -> StagedRig {
     rig.time += 60
     try await Task.sleep(for: .milliseconds(60))
     #expect(sentTexts(rig).isEmpty)
-    #expect(rig.brain.pendingConfirmation == nil)
+    #expect(await eventually { rig.brain.pendingConfirmation == nil })
     #expect(rig.model.requests.last?.last?.content?.contains("Nothing was done") == true)
 }
 

@@ -126,7 +126,7 @@ public final class FallbackMouth: VoiceMouth {
         switch event {
         case .started, .idle:
             settle()
-        case .upcoming, .heard, .level:
+        case .upcoming, .heard, .saying, .said, .level:
             onEvent?(event)
         }
     }

@@ -1406,6 +1406,173 @@ private func composedRig(_ last: String = "Done.") async throws -> StagedRig {
     #expect(rig.model.requests.last?.last?.content?.contains("Nothing was done") == true)
 }
 
+private let otherThreads = "Okay, let's, uh, let's check other, uh, threads."
+
+@MainActor
+@Test func aMessageOutlastsUnrelatedWordsAndIsSentOnlyAfterItIsAnnouncedAgain() async throws {
+    let rig = try await composedRig("Two others are idle.")
+    #expect(await announced(rig))
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.time += 1
+    rig.ears.phrase(otherThreads)
+    #expect(await eventually { rig.model.requests.count == 2 && rig.mouth.finishes == 2 })
+    #expect(rig.model.requests.last?.contains { $0.content?.contains("Not sent yet: \"\(notice)\"") == true } == true)
+    #expect(rig.brain.pendingSend?.text == composed, "the card stays")
+    rig.mouth.settle()
+    #expect(await eventually { rig.brain.phase == .listening })
+    rig.time += TurnTaking.proactiveSilence
+    #expect(await announced(rig, times: 2))
+    rig.time += 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty, "the user has not heard it again yet")
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.time += UserOrder.stopWindow
+    #expect(await eventually { sentTexts(rig).count == 1 })
+}
+
+@MainActor
+@Test(arguments: ["Yes.", "No."])
+func anAnswerToANewerQuestionNeitherSendsNorDropsAWaitingMessage(_ answer: String) async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([try sendCall(composed, gist: gist), .finished("tool_calls")]),
+            .success([.text("Two others are idle. Should I read them?"), .finished("stop")]),
+            .success([.text("Okay."), .finished("stop")]),
+        ]))
+    rig.ears.phrase("tell claude to fix this")
+    #expect(await announced(rig))
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.ears.phrase(otherThreads)
+    #expect(await eventually { rig.mouth.finishes == 2 })
+    rig.mouth.settle()
+    rig.time += TurnTaking.proactiveSilence
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(rig.mouth.spoken.filter { $0 == notice }.count == 1, "the user still has time to answer")
+    rig.ears.phrase(answer)
+    #expect(await eventually { rig.model.requests.count == 3 && rig.mouth.finishes == 3 })
+    #expect(sentTexts(rig).isEmpty)
+    #expect(rig.brain.pendingSend?.text == composed)
+}
+
+@MainActor
+@Test func theModelCanDropAWaitingMessageTheUserNoLongerWants() async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([try sendCall(composed, gist: gist), .finished("tool_calls")]),
+            .success([.toolCalls([call("s2", "cancel_message", "{}")]), .finished("tool_calls")]),
+            .success([.text("Done."), .finished("stop")]),
+        ]))
+    rig.ears.phrase("tell claude to fix this")
+    #expect(await announced(rig))
+    rig.mouth.settle()
+    rig.ears.phrase("I will write to them myself")
+    #expect(await eventually { rig.model.requests.count == 3 && rig.brain.pendingSend == nil })
+    #expect(await eventually { rig.mouth.streamed.contains("Not sent.") })
+    rig.time += 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty)
+}
+
+@MainActor
+@Test func aRefusalThatNamesTheMessageDropsItWhateverTheBrainAskedLast() async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([try sendCall(composed, gist: gist), .finished("tool_calls")]),
+            .success([.text("Two others are idle. Should I read them?"), .finished("stop")]),
+            .success([.text("Okay."), .finished("stop")]),
+        ]))
+    rig.ears.phrase("tell claude to fix this")
+    #expect(await announced(rig))
+    rig.mouth.settle()
+    rig.ears.phrase(otherThreads)
+    #expect(await eventually { rig.mouth.finishes == 2 })
+    rig.mouth.settle()
+    rig.ears.phrase("Don't send that message to Claude.")
+    #expect(await eventually { rig.mouth.finishes == 3 })
+    #expect(rig.mouth.streamed.contains("Not sent."))
+    #expect(rig.brain.pendingSend == nil)
+    rig.time += 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(rig.mouth.spoken.filter { $0 == notice }.count == 1)
+    #expect(sentTexts(rig).isEmpty)
+}
+
+@MainActor
+@Test func aYesSpokenBeforeTheAnnouncementBeganDoesNotSendTheMessage() async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([.success([try sendCall(composed, gist: gist), .finished("tool_calls")])]))
+    rig.time = 10
+    rig.ears.phrase("tell claude to fix this")
+    #expect(await announced(rig))
+    rig.ears.phrase("yes", start: 9, end: 9.5)
+    #expect(
+        await eventually { rig.brain.conversation.messages.contains { $0.content?.contains("had not heard") == true } })
+    #expect(sentTexts(rig).isEmpty)
+    #expect(rig.brain.pendingSend?.text == composed)
+}
+
+@MainActor
+@Test func aRefusalDropsAWaitingMessageAndTheAppSaysSo() async throws {
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([try sendCall(composed, gist: gist), .finished("tool_calls")]),
+            .success([.text("Two others are idle."), .finished("stop")]),
+            .success([.text("Okay."), .finished("stop")]),
+        ]))
+    rig.ears.phrase("tell claude to fix this")
+    #expect(await announced(rig))
+    rig.mouth.settle()
+    rig.ears.phrase(otherThreads)
+    #expect(await eventually { rig.mouth.finishes == 2 })
+    rig.ears.phrase("don't send that message")
+    #expect(await eventually { rig.model.requests.count == 3 && rig.mouth.finishes == 3 })
+    #expect(rig.mouth.streamed.contains("Not sent."))
+    #expect(rig.brain.pendingSend == nil)
+    rig.mouth.settle()
+    rig.time += 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(rig.mouth.spoken.filter { $0 == notice }.count == 1)
+    #expect(sentTexts(rig).isEmpty)
+}
+
+@MainActor
+@Test func aMessageHeldWhenVoiceModeEndsStaysAsACardAndIsNeverSentByItself() async throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("unsent-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let unsent = UnsentMessages(file: file)
+    let rig = try await composedRig()
+    rig.brain.unsent = unsent
+    #expect(await announced(rig))
+    rig.mouth.hear(notice)
+    rig.brain.end(reason: "left host screen")
+    rig.time += 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty)
+    let message = try #require(UnsentMessages(file: file).on("host-1").first, "it survives the app")
+    #expect(message.agentName == "Claude in api" && message.text == composed)
+
+    unsent.add(UnsentMessage(hostID: "host-1", agent: try #require(rig.brain.toolbox.agents.first), text: composed))
+    #expect(unsent.all.count == 1, "the same message again is one card")
+
+    #expect(await rig.brain.toolbox.send(message) == nil)
+    #expect(sentTexts(rig).count == 1)
+    #expect(unsent.all.isEmpty)
+}
+
+@MainActor
+@Test func anUnsentMessageIsNotSentToAnotherAgentInTheSamePane() async throws {
+    let rig = try await StagedRig(ScriptedModel([]))
+    var agent = try #require(rig.brain.toolbox.agents.first { $0.spokenName == "Claude in api" })
+    agent.cwd = "/srv/other"
+    agent.title = "Another task"
+    let message = UnsentMessage(hostID: "host-1", agent: agent, text: composed)
+    #expect(await rig.brain.toolbox.send(message) == "Could not find Claude Another task where it was.")
+    #expect(sentTexts(rig).isEmpty)
+}
+
 @MainActor
 @Test func anAnnouncementTheUserDidNotHearIsRepeatedAndNothingRunsMeanwhile() async throws {
     let rig = try await composedRig()

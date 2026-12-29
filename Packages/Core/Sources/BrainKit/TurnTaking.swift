@@ -54,6 +54,8 @@ public struct TurnTaking: Equatable, Sendable {
     public private(set) var offerOpen = false
     public var holding = false
 
+    func quiet(at now: TimeInterval) -> TimeInterval { now - lastActivity }
+
     public init(now: TimeInterval) {
         lastActivity = now
     }

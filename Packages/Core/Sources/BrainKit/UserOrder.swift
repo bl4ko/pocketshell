@@ -189,20 +189,38 @@ extension AgentToolbox {
     }
 
     func announce(_ action: AgentAction, _ notice: String, prompt: InteractivePrompt? = nil) -> String {
-        gate.hold(action, question: notice, announced: true, prompt: prompt)
-        return Self.json([
-            "status": "announced", "announcement": notice,
-            "instruction": "The app says this now and does it a moment later unless the user stops it. Do not call "
-                + "the tool again.",
-        ])
+        let replaced = gate.hold(action, question: notice, announced: true, prompt: prompt)
+        return Self.noting(
+            replaced,
+            in: Self.json([
+                "status": "announced", "announcement": notice,
+                "instruction": "The app says this now and does it a moment later unless the user stops it. Do not call "
+                    + "the tool again.",
+            ]))
+    }
+
+    static func noting(_ replaced: [String], in result: String) -> String {
+        guard !replaced.isEmpty,
+            var object = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any]
+        else { return result }
+        object["replaced_unsent"] = replaced
+        object["replaced_note"] =
+            "These earlier messages were not sent, because this one replaced them. If the user still wants them too, "
+            + "send one message with both parts."
+        return json(object)
     }
 
     func sendPrompt(_ text: String, gist: String?, to agent: BrainAgent) async -> String {
         let action = AgentAction.sendPrompt(agentID: agent.id, text: text)
         guard let turns = spokenTurns else { return await request(action, agent: agent) }
+        let name = agent.shortName(among: agents, others.agents)
         if PromptFidelity.isVerbatim(text, turns: turns) {
-            guard SafetyPolicy.mentionsRisk(text) else { return await request(action, agent: agent) }
-            return announce(action, PromptFidelity.notice(text, agent: agent.spokenName))
+            guard SafetyPolicy.mentionsRisk(text) else {
+                let result = await request(action, agent: agent)
+                guard Self.failure(result) == nil else { return result }
+                return Self.noting(gate.withdrawMessages(replacedBy: action), in: result)
+            }
+            return announce(action, PromptFidelity.notice(text, agent: name))
         }
         guard let gist, !gist.isEmpty else {
             return Self.error(
@@ -210,8 +228,8 @@ extension AgentToolbox {
         }
         let unsaid = SafetyPolicy.risks(in: text).subtracting(SafetyPolicy.risks(in: turns.joined(separator: " ")))
         guard unsaid.isEmpty else {
-            return await hold(action, question: PromptFidelity.riskQuestion(gist, unsaid, agent: agent.spokenName))
+            return await hold(action, question: PromptFidelity.riskQuestion(gist, unsaid, agent: name))
         }
-        return announce(action, PromptFidelity.notice(gist, agent: agent.spokenName))
+        return announce(action, PromptFidelity.notice(gist, agent: name))
     }
 }

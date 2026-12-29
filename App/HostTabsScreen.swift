@@ -114,7 +114,8 @@ struct HostTabsScreen: View {
                         quickReplyOptions: tabQuickReplies[tab.id] ?? [],
                         onQuickReply: { tabQuickReplies[tab.id] = [] },
                         voiceBrain: voiceBrain,
-                        onVoiceBrain: toggleVoiceBrain
+                        onVoiceBrain: toggleVoiceBrain,
+                        onSendUnsent: { await VoiceBrainSession.send($0, io: brainIO) }
                     )
                     .opacity(tab.id == selectedTab ? 1 : 0)
                     .allowsHitTesting(tab.id == selectedTab)
@@ -604,13 +605,17 @@ struct HostTabsScreen: View {
         }
         voiceBrain.start(
             host: host,
-            io: AgentToolbox.IO(
-                exec: { await brainExec($0) },
-                focus: { await focusAgent($0) },
-                current: { brainTarget },
-                tmuxSession: { host.tmuxSession ?? activeController?.tmuxTarget?.session }),
+            io: brainIO,
             sessions: brainSessions,
             onDictation: dictate)
+    }
+
+    private var brainIO: AgentToolbox.IO {
+        AgentToolbox.IO(
+            exec: { await brainExec($0) },
+            focus: { await focusAgent($0) },
+            current: { brainTarget },
+            tmuxSession: { host.tmuxSession ?? activeController?.tmuxTarget?.session })
     }
 
     private var brainSessions: SessionToolbox.IO {

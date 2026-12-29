@@ -8,6 +8,7 @@ final class HerdrState: ObservableObject {
     @Published var snapshot: HerdrSnapshot?
     @Published var others: HerdrFleet.Others?
     let zoom: HerdrZoomKeeper
+    let screen = HerdrScreen()
     var collapsedSidebarKeys: [UInt8]?
     var othersInFlight: Set<String> = []
     var scrollLines: Int?
@@ -35,29 +36,58 @@ final class HerdrState: ObservableObject {
 }
 
 extension ConnectionController {
-    func focusHerdrPane(_ paneID: String) async -> Bool {
-        guard let snapshot = await cachedHerdrSnapshot(),
-            await herdrExec({ Herdr.focusCommand(session: $0, paneID: paneID, in: snapshot) }) != nil
-        else { return false }
-        await settleHerdrZoom()
-        return true
+    /// Focuses something on `target` and leaves this tab showing it. Says when the target needs a tab of its own.
+    func jumpHerdr(to target: HerdrServer, _ command: String) async -> HerdrScreen.Jump {
+        let before = herdrServer
+        let result = await herdr.screen.jump(
+            to: target, command, exec: { [weak self] in await self?.run($0) },
+            reattach: { [weak self] in await self?.reattachHerdr() ?? false })
+        if let before { await followHerdrScreen(from: before) }
+        if result == .shown { await settleHerdrZoom() }
+        return result
     }
 
-    func focusHerdrTab(id tabID: String) async -> Bool {
-        guard await herdrExec({ Herdr.focusTabCommand(session: $0, tabID: tabID) }) != nil else { return false }
-        await settleHerdrZoom()
-        return true
+    /// A tab that is not connected yet starts on its own server anyway.
+    func showOwnHerdr() async -> Bool {
+        guard phase == .attached, let own = herdrTarget?.session else { return true }
+        return await jumpOwnHerdr(own, ":")
     }
 
-    func jumpToHerdrWorkspace(_ workspaceID: String) async -> Bool {
-        guard await herdrExec({ Herdr.focusWorkspaceCommand(session: $0, workspaceID: workspaceID) }) != nil
+    func focusHerdrWorkspace(_ workspaceID: String) async {
+        guard let own = herdrTarget?.session else { return }
+        _ = await jumpOwnHerdr(own, Herdr.focusWorkspaceCommand(session: own, workspaceID: workspaceID))
+    }
+
+    func focusOwnHerdrPane(_ paneID: String) async -> Bool {
+        guard await showOwnHerdr(), let own = herdrTarget?.session, let snapshot = await currentHerdrSnapshot()
         else { return false }
-        await settleHerdrZoom()
-        return true
+        return await jumpHerdr(to: own, Herdr.focusCommand(session: own, paneID: paneID, in: snapshot)) == .shown
+    }
+
+    private func jumpOwnHerdr(_ own: HerdrServer, _ command: String) async -> Bool {
+        guard case .failed(let message) = await jumpHerdr(to: own, command) else { return true }
+        herdrSetupWarning = message
+        return false
+    }
+
+    /// The client moved to another machine: what PocketShell zoomed on the old one must not stay zoomed.
+    func followHerdrScreen(from old: HerdrServer) async {
+        guard let shown = herdrServer, shown.key != old.key else { return }
+        resetHerdrSnapshot()
+        if !herdr.zoom.owned(session: old).isEmpty {
+            await herdr.zoom.release(session: old, exec: herdrZoomExec)
+        }
+        await herdr.zoom.settle(session: shown, exec: herdrZoomExec)
+    }
+
+    func resetHerdrSnapshot() {
+        herdr.snapshot = nil
+        herdr.snapshotHash = nil
+        herdr.snapshotUpdatedAt = nil
     }
 
     func setHerdrFocusMode(_ on: Bool) async {
-        if let session = herdrTarget?.session {
+        if let session = herdrServer {
             await herdr.zoom.setFocusMode(on, session: session, exec: herdrZoomExec)
         }
         if on {
@@ -83,7 +113,7 @@ extension ConnectionController {
 
     func settleHerdrZoom() async {
         let fresh = await currentHerdrSnapshot()
-        if let session = herdrTarget?.session {
+        if let session = herdrServer {
             await herdr.zoom.settle(session: session, snapshot: fresh, exec: herdrZoomExec)
         }
         if herdr.focusMode {
@@ -92,7 +122,7 @@ extension ConnectionController {
     }
 
     func releaseHerdrZoomInBackground() {
-        guard let session = herdrTarget?.session, !herdr.zoom.owned(session: session).isEmpty else { return }
+        guard let session = herdrServer, !herdr.zoom.owned(session: session).isEmpty else { return }
         let keepAlive = BackgroundKeepAlive()
         keepAlive.begin()
         Task {
@@ -102,7 +132,7 @@ extension ConnectionController {
     }
 
     func refreshHerdrOthers(local: HerdrServer) async {
-        guard let current = herdrTarget?.session, ProcessInfo.processInfo.environment["PS_UI_TEST"] != "1" else {
+        guard let current = herdrServer, ProcessInfo.processInfo.environment["PS_UI_TEST"] != "1" else {
             return
         }
         let exec: @Sendable (String) async -> String? = { [weak self] command in

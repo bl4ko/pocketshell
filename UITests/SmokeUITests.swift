@@ -3342,6 +3342,48 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(plus.waitForExistence(timeout: 5))
     }
 
+    /// The Herdr client of a tab can switch to a saved machine by itself. Picking the tab's own session again has to
+    /// bring it back, not only focus something behind it.
+    func testZHerdrTabComesBackFromAnotherMachine() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let session = environment["PS_TEST_HERDR_SELECT"], !session.isEmpty,
+            let farMachine = environment["PS_TEST_HERDR_FAR"]
+        else {
+            throw XCTSkip("PS_TEST_HERDR_SELECT not set; Herdr machine test skipped")
+        }
+        let terminal = try openHerdrSelectionFixture()
+        let switcher = app.buttons["herdr-switcher"]
+        let done = app.buttons["herdr-switcher-done"]
+        let far = app.navigationBars.staticTexts["psh-uitest-far"]
+        switcher.tap()
+        XCTAssertTrue(app.buttons["herdr-pane-w1:p4"].waitForExistence(timeout: 10))
+        XCTAssertFalse(far.exists)
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+
+        app.buttons["terminal.keyboard"].tap()
+        type("sh '\(farMachine)'\n", into: terminal)
+        sleep(2)
+        switcher.tap()
+        XCTAssertTrue(far.waitForExistence(timeout: 20), "the controls must follow the machine on screen")
+        XCTAssertFalse(app.buttons["herdr-pane-w1:p4"].exists)
+        keepScreenshot("herdr-far-machine")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+
+        app.buttons["new-tab"].tap()
+        let row = app.buttons[session].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+        sleep(3)
+        XCTAssertFalse(app.descendants(matching: .any)["terminal-tab-2"].exists, "the same tab must come back")
+        switcher.tap()
+        XCTAssertTrue(app.buttons["herdr-pane-w1:p4"].waitForExistence(timeout: 20), "the tab did not come back")
+        XCTAssertFalse(far.exists)
+        keepScreenshot("herdr-own-machine")
+    }
+
     private func keepScreenshot(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name

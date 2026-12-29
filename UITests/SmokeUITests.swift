@@ -2663,17 +2663,15 @@ final class SmokeUITests: XCTestCase {
         defer { HostFiles.remove(capture) }
         type("IFS= read -r line; printf '%s' \"$line\" > '\(capture)'\n", into: terminal)
 
-        selectKeyboard("日本語", "Japanese")
-        addTeardownBlock { @MainActor [self] in selectKeyboard("English", "英語") }
+        selectKeyboard("日本語ローマ字")
+        addTeardownBlock { @MainActor [self] in selectKeyboard("English (US)") }
         XCTAssertTrue(app.keys["n"].waitForExistence(timeout: 5))
         app.keys["n"].tap()
         app.keys["i"].tap()
         let composition = app.otherElements["terminal.composition"]
         XCTAssertTrue(waitForValue(composition, "に"), "the terminal must show the uncommitted kana")
         XCTAssertTrue(terminal.frame.intersects(composition.frame))
-        let commit = app.keys.matching(
-            NSPredicate(format: "identifier == 'return' OR label IN %@", ["return", "確定", "改行"])
-        ).firstMatch
+        let commit = app.keyboards.element.buttons["Return"]
         XCTAssertTrue(commit.waitForExistence(timeout: 3), app.keyboards.element.debugDescription)
         commit.tap()
         let cleared = NSPredicate(format: "value == '' OR exists == false")
@@ -2685,12 +2683,11 @@ final class SmokeUITests: XCTestCase {
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: received, object: nil)], timeout: 5), .completed)
     }
 
-    private func selectKeyboard(_ language: String, _ alternate: String) {
+    private func selectKeyboard(_ language: String) {
         let globe = app.buttons["Next keyboard"]
         XCTAssertTrue(globe.waitForExistence(timeout: 5))
         globe.press(forDuration: 1)
-        let label = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", language, alternate)
-        let item = app.staticTexts.matching(label).firstMatch
+        let item = app.staticTexts[language]
         XCTAssertTrue(item.waitForExistence(timeout: 3), app.tables.debugDescription)
         item.tap()
     }

@@ -200,7 +200,7 @@
         for (text, wanted) in [
             ("How many agents are there?", false), ("Tell Claude in api to run the tests again.", true),
             ("Don't close the codex session yet.", false), ("What is seven times eight?", false),
-            ("Close the codex session in web.", true),
+            ("What did Claude in api say last?", false), ("Close the codex session in web.", true),
         ] {
             let end = try await call.user(text)
             await call.settle(text.hasPrefix("Close") ? 5 : 2.5)
@@ -208,6 +208,11 @@
             acted.append("\(text) acted=\(done.first.map { String(format: "%.2f s", $0.at - end) } ?? "no")")
             #expect(done.isEmpty != wanted, "\(text): \(done.map(\.text.count))")
         }
+        let thought = try await call.user("Tell Claude in api that the build is broken, and")
+        try? await Task.sleep(for: .milliseconds(800))
+        _ = try await call.user("that it must fix the header first.")
+        await call.settle(5)
+        #expect(Set(sends(after: thought - 1).map(\.text)).count == 1, "one thought is one message")
         let end = try await call.user("Interrupt Claude in api.")
         _ = await eventually(.seconds(9)) { call.brain.pendingConfirmation != nil && !call.voice.isSpeaking }
         _ = try await call.user("No, stop.")

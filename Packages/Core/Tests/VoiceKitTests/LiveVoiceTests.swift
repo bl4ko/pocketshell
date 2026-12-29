@@ -184,6 +184,101 @@ private final class LiveRig {
 }
 
 @MainActor
+@Test func whenTheAppAnswersTheVoicesOwnWordsStopAndOnlyTheTextIsHeard() async {
+    let rig = LiveRig()
+    await rig.start()
+    await rig.say("Which one")
+    rig.voice.isYielding = true
+    #expect(rig.log.events.suffix(2) == [.said("Which one…"), .idle])
+    #expect(await eventually { rig.read == [LiveVoice.stopTalking] })
+    rig.voice.stream("The header is fixed.", reply: 2)
+    rig.voice.finish()
+    let played = rig.line.scheduled.count
+    rig.push(["type": "session.output_transcript.delta", "delta": " do you mean?"])
+    rig.sound(0.5)
+    #expect(await eventually { rig.voice.silence == 0 })
+    try? await Task.sleep(for: .milliseconds(40))
+    #expect(rig.read.count == 1, "the text waits until the voice stopped")
+    rig.quiet(0.7)
+    #expect(await eventually { rig.read.last == GPTLive.read("The header is fixed.") })
+    #expect(rig.line.scheduled.count == played)
+    await rig.say("The header is fixed.")
+    await rig.playOut()
+    #expect(await eventually { rig.log.heard(2) == "The header is fixed. " })
+    #expect(await eventually { !rig.voice.isSpeaking })
+    let events = rig.log.events.count
+    rig.push(["type": "session.output_transcript.delta", "delta": "Anything else?"])
+    rig.sound(0.5)
+    #expect(await eventually { rig.voice.silence == 0 })
+    #expect(rig.log.events.count == events, "a sentence after the answer is not heard either")
+    rig.quiet(0.7)
+    #expect(await eventually { rig.voice.silence > 0.65 })
+    rig.voice.isYielding = false
+    await rig.say("You are welcome.")
+    await rig.playOut()
+    #expect(await eventually { rig.log.events.contains(.said("You are welcome.")) })
+}
+
+@MainActor
+@Test func ownWordsThatOnlyEndLikeTheAnnouncementAreNotHeardAsIt() async {
+    let text = "Closing Claude in api."
+    for (pause, isSpoken) in [(0.0, false), (0.5, true), (1.6, false), (1.6, true)] {
+        let rig = LiveRig()
+        await rig.start()
+        rig.voice.isYielding = true
+        if isSpoken {
+            rig.sound(0.4)
+            #expect(await eventually { rig.voice.silence == 0 })
+            rig.quiet(pause)
+            #expect(await eventually { rig.voice.silence > pause - 0.05 })
+        }
+        rig.push(["type": "session.output_transcript.delta", "delta": " I am not"])
+        #expect(await eventually { rig.read == [LiveVoice.stopTalking] })
+        rig.voice.speak(text)
+        rig.quiet(isSpoken ? 0.1 : pause)
+        try? await Task.sleep(for: .milliseconds(60))
+        rig.sound(0.4)
+        rig.push(["type": "session.output_transcript.delta", "delta": " closing Claude in api."])
+        rig.sound(2)
+        #expect(await eventually { rig.voice.silence == 0 })
+        try? await Task.sleep(for: .milliseconds(60))
+        await rig.playOut()
+        rig.time += LiveVoice.settleTimeout
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(!rig.log.events.contains { if case .heard = $0 { true } else { false } }, "\(pause) \(isSpoken)")
+    }
+}
+
+@MainActor
+@Test func anOwnWordWhoseSoundIsStillToComeIsNotLostWhenTheTextGoesOut() async {
+    for isCut in [true, false] {
+        let rig = LiveRig()
+        await rig.start()
+        await rig.say("Right.")
+        rig.quiet(1)
+        #expect(await eventually { rig.voice.silence > 0.95 })
+        rig.push(["type": "session.output_transcript.delta", "delta": " Not"])
+        #expect(await eventually { rig.log.events.last == .saying(" Not") })
+        rig.line.playAll()
+        try? await Task.sleep(for: .milliseconds(20))
+        rig.voice.isYielding = isCut
+        rig.voice.speak("Closing Claude in api.")
+        rig.time += LiveVoice.segmentGap + 0.1
+        rig.quiet(0.6)
+        #expect(await eventually { rig.read.last == GPTLive.read("Closing Claude in api.") })
+        rig.sound(0.2)
+        rig.push(["type": "session.output_transcript.delta", "delta": " closing Claude in api."])
+        rig.sound(2)
+        #expect(await eventually { rig.voice.silence == 0 })
+        try? await Task.sleep(for: .milliseconds(60))
+        await rig.playOut()
+        rig.time += LiveVoice.settleTimeout
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(!rig.log.events.contains { if case .heard = $0 { true } else { false } }, "\(isCut)")
+    }
+}
+
+@MainActor
 @Test func aTextWaitsUntilTheVoiceEndedItsOwnWords() async {
     let rig = LiveRig()
     await rig.start()

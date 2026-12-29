@@ -3,7 +3,7 @@ set -eu
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SIM=${PS_TEST_SIM:-iPhone 17 Pro}
-. "$REPO/Scripts/test-host.sh"
+. "$REPO/Scripts/uitest-host.sh"
 reserve_test_host --simulator "$SIM" "$REPO/Scripts/unittest-ios.sh" "$@"
 BUILD=${PS_BUILD_DIR:-$REPO/DerivedData}
 PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os "${PS_TEST_SIM_OS:-}" '

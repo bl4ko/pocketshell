@@ -10,7 +10,7 @@ if [ "${1:-}" = --phone ]; then
 fi
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SIM=${PS_TEST_SIM:-iPhone 17}
-. "$REPO/Scripts/test-host.sh"
+. "$REPO/Scripts/uitest-host.sh"
 if [ -z "$PHONE" ]; then
     reserve_test_host --simulator "$SIM" "$REPO/Scripts/uitest.sh" "$@"
 fi

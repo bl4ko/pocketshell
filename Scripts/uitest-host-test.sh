@@ -16,7 +16,7 @@ chmod +x "$tmp/olympus-ios-test"
 printf '#!/bin/sh\nexit 91\n' > "$tmp/xcrun"
 chmod +x "$tmp/xcrun"
 mkdir -p "$tmp/test repo/Scripts"
-cp Scripts/ci-gate.sh Scripts/uitest.sh Scripts/unittest-ios.sh Scripts/test-host.sh "$tmp/test repo/Scripts/"
+cp Scripts/ci-gate.sh Scripts/uitest.sh Scripts/unittest-ios.sh Scripts/uitest-host.sh "$tmp/test repo/Scripts/"
 cd "$tmp/test repo"
 export PS_BUILD_DIR="$tmp/build" TMPDIR="$tmp"
 export PATH="$tmp:$PATH" TRACE="$tmp/args" STATE=queue PS_TEST_SIM="test phone"
@@ -36,7 +36,7 @@ deferred Scripts/ci-gate.sh
 printf '%s\n' --supervise "$PWD/Scripts/ci-gate.sh" > "$tmp/want"
 diff -u "$tmp/want" "$TRACE"
 
-. Scripts/test-host.sh
+. Scripts/uitest-host.sh
 STATE=held
 unset IOS_SIM_UDID
 deferred Scripts/uitest.sh

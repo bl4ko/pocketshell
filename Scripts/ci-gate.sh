@@ -36,7 +36,7 @@ summary() {
 }
 
 if [ "${1:-}" != stop ]; then
-    . Scripts/test-host.sh
+    . Scripts/uitest-host.sh
     reserve_test_host --supervise "$PWD/Scripts/ci-gate.sh" "$@"
 fi
 

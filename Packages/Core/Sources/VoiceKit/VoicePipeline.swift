@@ -12,6 +12,8 @@ public enum MouthEvent: Equatable, Sendable {
     case started
     case upcoming(String)
     case heard(String, reply: Int?)
+    case saying(String)
+    case said(String)
     case idle
     case level(Float)
 }

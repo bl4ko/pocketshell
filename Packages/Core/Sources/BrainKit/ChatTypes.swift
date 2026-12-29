@@ -155,20 +155,23 @@ public struct ChatRequest: Encodable, Sendable {
     public var model: String
     public var messages: [ChatMessage]
     public var tools: [ToolDefinition]
+    public var effort: String?
 
-    public init(model: String, messages: [ChatMessage], tools: [ToolDefinition]) {
+    public init(model: String, messages: [ChatMessage], tools: [ToolDefinition], effort: String? = nil) {
         self.model = model
         self.messages = messages
         self.tools = tools
+        self.effort = effort
     }
 
-    enum CodingKeys: String, CodingKey { case model, messages, tools, stream }
+    enum CodingKeys: String, CodingKey { case model, messages, tools, stream, effort = "reasoning_effort" }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(model, forKey: .model)
         try container.encode(messages, forKey: .messages)
         try container.encode(true, forKey: .stream)
+        try container.encodeIfPresent(effort, forKey: .effort)
         if !tools.isEmpty { try container.encode(tools.map(\.wire), forKey: .tools) }
     }
 }

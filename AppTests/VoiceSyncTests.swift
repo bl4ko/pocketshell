@@ -43,6 +43,7 @@ struct VoiceSyncTests {
         BrainSettings.earsKey: "soniox", BrainSettings.mouthKey: "soniox",
         BrainSettings.sonioxVoiceKey: "Grace", BrainSettings.turnEndKey: "fast",
         BrainSettings.readRepliesKey: "off", BrainSettings.logsKey: "on",
+        BrainSettings.liveVoiceKey: "on",
     ]
     private let later = Date().addingTimeInterval(3600)
 
@@ -140,6 +141,17 @@ struct VoiceSyncTests {
 
         #expect(phone.sync.receive(keys: nil), "an older build dropped the block: upload it again")
         #expect(phone.keychain.items == [BrainSettings.sonioxKeyAccount: "secret-s"])
+    }
+
+    @Test func theLiveVoiceSwitchAndItsKeyReachTheOtherDevices() {
+        let phone = Device([BrainSettings.liveVoiceKey: "on"])
+        let pad = Device()
+        phone.sync.setKey("secret-o", account: BrainSettings.openAIKeyAccount)
+
+        pad.sync.receive(settings: phone.sync.settings())
+        pad.sync.receive(keys: phone.sync.keys())
+        #expect(pad.defaults.string(forKey: BrainSettings.liveVoiceKey) == "on")
+        #expect(pad.keychain.items == [BrainSettings.openAIKeyAccount: "secret-o"])
     }
 
     @Test func aDeviceWithoutKeysNeverRemovesTheCloudKeys() {

@@ -31,6 +31,10 @@
             tap.sink = sink
         }
 
+        public func setLiveSink(_ sink: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+            tap.live = sink
+        }
+
         public func setRecorder(_ recorder: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
             tap.recorder = recorder
         }
@@ -56,6 +60,7 @@
             engine.stop()
             tap.sink = nil
             tap.recorder = nil
+            tap.live = nil
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
 
@@ -163,7 +168,13 @@
         private let lock = NSLock()
         private var target: (@Sendable (AVAudioPCMBuffer) -> Void)?
         private var recording: (@Sendable (AVAudioPCMBuffer) -> Void)?
+        private var talking: (@Sendable (AVAudioPCMBuffer) -> Void)?
         private var count = 0
+
+        var live: (@Sendable (AVAudioPCMBuffer) -> Void)? {
+            get { lock.withLock { talking } }
+            set { lock.withLock { talking = newValue } }
+        }
 
         var sink: (@Sendable (AVAudioPCMBuffer) -> Void)? {
             get { lock.withLock { target } }
@@ -176,13 +187,11 @@
         }
 
         func append(_ buffer: AVAudioPCMBuffer) -> Float? {
-            let (sink, recorder, index) = lock.withLock {
-                () -> ((@Sendable (AVAudioPCMBuffer) -> Void)?, (@Sendable (AVAudioPCMBuffer) -> Void)?, Int) in
+            let (sinks, index) = lock.withLock { () -> ([@Sendable (AVAudioPCMBuffer) -> Void], Int) in
                 count += 1
-                return (target, recording, count)
+                return ([target, talking, recording].compactMap { $0 }, count)
             }
-            sink?(buffer)
-            recorder?(buffer)
+            for sink in sinks { sink(buffer) }
             guard index % 3 == 0, let samples = buffer.floatChannelData?[0] else { return nil }
             var peak: Float = 0
             for frame in 0..<Int(buffer.frameLength) { peak = max(peak, abs(samples[frame])) }

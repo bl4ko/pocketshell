@@ -22,22 +22,26 @@ public struct SonioxError: Error, Equatable, Sendable, LocalizedError {
     public var code: Int?
     public var type: String?
     public var message: String
+    public var service: String
 
-    public init(_ kind: Kind, code: Int? = nil, type: String? = nil, message: String) {
+    public init(
+        _ kind: Kind, code: Int? = nil, type: String? = nil, message: String, service: String = "Soniox"
+    ) {
         self.kind = kind
         self.code = code
         self.type = type
         self.message = message
+        self.service = service
     }
 
     public var errorDescription: String? { message }
 
     public var notice: String {
         switch kind {
-        case .auth: "Soniox rejected the API key"
-        case .timeout: "Soniox did not answer in time"
-        case .network: "Soniox is not reachable"
-        case .server: "Soniox error: \(message)"
+        case .auth: "\(service) rejected the API key"
+        case .timeout: "\(service) did not answer in time"
+        case .network: "\(service) is not reachable"
+        case .server: "\(service) error: \(message)"
         }
     }
 

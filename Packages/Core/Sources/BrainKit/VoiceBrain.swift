@@ -58,6 +58,10 @@ public final class VoiceBrain: ObservableObject {
     public var readsReplies = true
     public var log: ConversationLog?
 
+    public weak var live: (any LiveTalker)? {
+        didSet { live?.onDelegation = { [weak self] in self?.delegated() } }
+    }
+
     public let toolbox: AgentToolbox
     public let hostID: String
     public let hostName: String
@@ -104,12 +108,47 @@ public final class VoiceBrain: ObservableObject {
     private var telling: AgentReply?
     private var logNotes: [String] = []
     private var stopWindow: StopWindow?
+    private var heldSpeech: HeldSpeech?
+    private var phraseSince: TimeInterval?
     private var menuAnswer: Task<String, Never>?
+    private var saying = ""
+    private var handedOver = false
+    private var left: (text: String, at: TimeInterval)?
 
     private enum StopWindow: Equatable {
         case speaking(heard: String)
         case counting(until: TimeInterval)
         case cut(at: TimeInterval)
+    }
+
+    /// What the user heard of the question or announcement of the held action. The live voice talks on its own, so a
+    /// "yes" counts only after the whole text, and before the voice says something newer.
+    private struct HeldSpeech {
+        static let overlap: TimeInterval = 0.5
+
+        let pending: PendingConfirmation
+        var heard = ""
+        /// From when an answer counts. The live voice reports the text after its end, the on-device voice at its start.
+        var done: TimeInterval?
+        var newer: TimeInterval?
+
+        mutating func hear(_ text: String, at time: TimeInterval, lag: TimeInterval) {
+            guard done == nil else { return talk(at: time) }
+            heard += " " + text
+            func plain(_ text: String) -> String { AgentResolver.normalize(SpeechChunker.clean(text)) }
+            if plain(heard).hasSuffix(plain(pending.question)) {
+                done = lag > 0 ? time - lag - Self.overlap : time
+            }
+        }
+
+        mutating func talk(at time: TimeInterval) {
+            if done != nil, newer == nil { newer = time }
+        }
+
+        func isAnswered(from start: TimeInterval) -> Bool {
+            guard let done, start >= done else { return false }
+            return newer.map { start < $0 } ?? true
+        }
     }
 
     private struct Reply {
@@ -182,6 +221,9 @@ public final class VoiceBrain: ObservableObject {
         replyOffer = nil
         telling = nil
         stopWindow = nil
+        saying = ""
+        handedOver = false
+        left = nil
         ears.onEvent = { [weak self] in self?.hear($0) }
         mouth.onEvent = { [weak self] in self?.mouthChanged($0) }
         ears.muted = muted
@@ -231,6 +273,7 @@ public final class VoiceBrain: ObservableObject {
         menuAnswer?.cancel()
         turnTask?.cancel()
         turnTask = nil
+        live?.reportSpoken()
         sealTurn(speaking: mouth.isSpeaking)
         tickTask?.cancel()
         pollTask?.cancel()
@@ -273,6 +316,7 @@ public final class VoiceBrain: ObservableObject {
     private func applyMuted(_ on: Bool) {
         muted = on
         ears.muted = on
+        if case .dictation = mode {} else { live?.setMuted(on) }
         restartStopWindow()
         feed(.muted(on))
     }
@@ -332,6 +376,7 @@ public final class VoiceBrain: ObservableObject {
         if hasPrompt { feed(.promptQueued) }
         if hasOther { feed(.eventQueued) }
         askNextHeldPrompt(listed)
+        live?.share(Self.liveFacts(toolbox.agents))
     }
 
     private func askNextHeldPrompt(_ listed: [BrainAgent]) {
@@ -410,6 +455,8 @@ public final class VoiceBrain: ObservableObject {
             } else {
                 if partialSince == nil { partialSince = clock() }
                 if isEcho(text, since: partialSince, until: clock() - 1) { break }
+                live?.wake()
+                if isBackchannel(text) { break }
                 restartStopWindow()
                 caption = Caption(.user, text)
             }
@@ -420,16 +467,19 @@ public final class VoiceBrain: ObservableObject {
             let echoed =
                 isEcho(text, since: span?.start ?? partialSince, until: span?.end ?? clock() - 2)
                 && !answersPrompt(text, start: span?.start) && !(stopWindow != nil && ConfirmationGate.isRefusal(text))
+            let since = span?.start ?? partialSince
             partialSince = nil
-            guard !echoed else {
+            guard !echoed, !isBackchannel(text) else {
                 record(.echoDropped(text: text))
                 feed(.userPartial(""))
                 break
             }
             record(.userPhrase(text: text, speechStart: span?.start, speechEnd: span?.end))
             heard = (clock(), span?.start, span?.end)
+            phraseSince = since
             feed(.userPhrase(text))
             heard = nil
+            phraseSince = nil
         case .spoken(let start, let end):
             spoken = (start, end)
         case .level(let level):
@@ -456,6 +506,7 @@ public final class VoiceBrain: ObservableObject {
         switch event {
         case .started:
             mouthQuiet = nil
+            restartStopWindow()
             record(.mouth(speaking: true))
             feed(.mouthStarted)
         case .upcoming(let text):
@@ -463,6 +514,11 @@ public final class VoiceBrain: ObservableObject {
             ears.agentSaid(text, end: false)
         case .heard(let text, let reply):
             echo.heard(text, at: clock())
+            if reply == nil {
+                heldSpeech?.hear(text, at: clock(), lag: live?.lag ?? 0)
+            } else {
+                heldSpeech?.talk(at: clock())
+            }
             if var ask = asking, ask.done == nil {
                 ask.heard += text
                 if ask.heard.components(separatedBy: PromptSpeech.closing).count > ask.total { ask.done = clock() }
@@ -473,8 +529,20 @@ public final class VoiceBrain: ObservableObject {
             replies[index].heard += text
             caption = Caption(.brain, replies[index].heard.trimmingCharacters(in: .whitespacesAndNewlines))
             if timing?.firstAudio == nil { timing?.firstAudio = clock() }
+        case .saying(let delta):
+            echo.heard(delta, at: clock())
+            heldSpeech?.talk(at: clock())
+            saying += delta
+            caption = Caption(.brain, saying.trimmingCharacters(in: .whitespacesAndNewlines))
+            if timing?.firstAudio == nil { timing?.firstAudio = clock() }
+            left = nil
+        case .said(let text):
+            record(.spoken(.live, text: text))
+            notes.append("[app: The live voice said this to the user: «\(text)»]")
         case .idle:
-            mouthQuiet = clock()
+            saying = ""
+            mouthQuiet = clock() - (live?.isLive == true ? live?.lag ?? 0 : 0)
+            restartStopWindow()
             record(.mouth(speaking: false))
             outputLevel = 0
             noticeEnded()
@@ -521,6 +589,7 @@ public final class VoiceBrain: ObservableObject {
             turnTask?.cancel()
             turnTask = nil
             timing = nil
+            live?.reportSpoken()
             sealTurn(speaking: mouth.isSpeaking)
         }
         for effect in effects {
@@ -532,6 +601,8 @@ public final class VoiceBrain: ObservableObject {
                 break
             case .respond(let text):
                 respond(text)
+            case .playFiller where live?.isLive == true:
+                break
             case .playFiller:
                 record(.spoken(.filler, text: Self.fillers[fillerIndex % Self.fillers.count]))
                 mouth.speak(Self.fillers[fillerIndex % Self.fillers.count])
@@ -580,7 +651,8 @@ public final class VoiceBrain: ObservableObject {
         onUserTurn?(
             UserTurn(turn: id, text: text, speechStart: heard?.start, speechEnd: end, providers: providers))
         turnActive = true
-        turnTask = Task { [weak self] in await self?.runTurn(text, id: id) }
+        let start = phraseSince ?? at
+        turnTask = Task { [weak self] in await self?.runTurn(text, id: id, start: start) }
     }
 
     private func greet(_ id: Int) async {
@@ -600,9 +672,12 @@ public final class VoiceBrain: ObservableObject {
         finish(id)
     }
 
-    private func runTurn(_ phrase: String, id: Int) async {
+    private func runTurn(_ phrase: String, id: Int, start: TimeInterval) async {
         toolbox.noteUserTurn()
         var text = phrase
+        if let left, carry == nil, clock() - left.at < Self.joinWithin { carry = left.text }
+        left = nil
+        handedOver = false
         if let carry, conversation.messages.last == .user(carry) {
             conversation.removeLast()
             text = carry + " " + phrase
@@ -620,6 +695,20 @@ public final class VoiceBrain: ObservableObject {
             return
         }
         var said: String?
+        let unheard = toolbox.gate.pending.map { !wasHeard($0, before: start) } ?? false
+        if unheard, let pending = toolbox.gate.pending, confirms(text) {
+            appendUser(
+                "\(text)\n\n[app: The user had not heard \"\(pending.question)\" when they said this. Nothing was done, "
+                    + "and the app says it again.]")
+            if pending.announced {
+                stopWindow = .cut(at: clock())
+            } else {
+                append(.assistant(pending.question))
+                sayHeld(pending)
+            }
+            finish(id)
+            return
+        }
         let resolution = toolbox.gate.resolve(userTurn: text)
         if resolution == .none, toolbox.gate.pending?.announced == true {
             restartStopWindow()
@@ -645,7 +734,8 @@ public final class VoiceBrain: ObservableObject {
             record(
                 .confirmation(
                     .declined, question: pending.question, action: Self.describe(pending.action), by: "voice"))
-            let why = pending.announced ? "spoke before this ran" : "did not confirm"
+            let why =
+                pending.announced ? "spoke before this ran" : unheard ? "had not heard this" : "did not confirm"
             appendUser("\(text)\n\n[app: The user \(why): \"\(pending.question)\". Nothing was done.]")
             noteUtterance(text)
         case .none:
@@ -656,6 +746,24 @@ public final class VoiceBrain: ObservableObject {
         guard id == turnID, !Task.isCancelled else { return }
         await converse(id, said: said)
         finish(id)
+    }
+
+    private func confirms(_ text: String) -> Bool {
+        var gate = toolbox.gate
+        if case .confirmed = gate.resolve(userTurn: text) { return true }
+        return false
+    }
+
+    private func wasHeard(_ pending: PendingConfirmation, before start: TimeInterval) -> Bool {
+        guard live != nil else { return true }
+        return heldSpeech?.pending == pending && heldSpeech?.isAnswered(from: start) == true
+    }
+
+    private func sayHeld(_ pending: PendingConfirmation) {
+        heldSpeech = HeldSpeech(pending: pending)
+        record(.spoken(.prompt, text: pending.question))
+        caption = Caption(.brain, pending.question)
+        mouth.speak(pending.question)
     }
 
     private func noteUtterance(_ text: String) {
@@ -681,9 +789,7 @@ public final class VoiceBrain: ObservableObject {
     private func openStopWindow(_ pending: PendingConfirmation) {
         machine.holding = true
         stopWindow = .speaking(heard: "")
-        record(.spoken(.prompt, text: pending.question))
-        caption = Caption(.brain, pending.question)
-        mouth.speak(pending.question)
+        sayHeld(pending)
     }
 
     private func closeStopWindow() {
@@ -698,12 +804,18 @@ public final class VoiceBrain: ObservableObject {
     private func noticeEnded() {
         guard case .speaking(let heard) = stopWindow, let pending = toolbox.gate.pending else { return }
         let end = AgentResolver.normalize(SpeechChunker.clean(pending.question)).split(separator: " ").suffix(3)
-        let complete = AgentResolver.normalize(SpeechChunker.clean(heard)).hasSuffix(end.joined(separator: " "))
+        let complete =
+            live == nil
+            ? AgentResolver.normalize(SpeechChunker.clean(heard)).hasSuffix(end.joined(separator: " "))
+            : heldSpeech?.pending == pending && heldSpeech?.done != nil
         stopWindow = complete ? .counting(until: clock() + UserOrder.stopWindow) : .cut(at: clock())
     }
 
     private func advanceStopWindow() {
-        guard let window = stopWindow else { return }
+        guard let window = stopWindow else {
+            repeatUnheardQuestion()
+            return
+        }
         guard let pending = toolbox.gate.pending, pending.announced else {
             closeStopWindow()
             return
@@ -728,7 +840,17 @@ public final class VoiceBrain: ObservableObject {
         }
     }
 
+    // The live voice can say other words than the question, or the user can cut it.
+    private func repeatUnheardQuestion() {
+        guard live != nil, let held = heldSpeech, held.done == nil, held.pending == toolbox.gate.pending,
+            mode == .conversing, machine.phase == .listening, !interrupted, !muted, !turnActive, !mouth.isSpeaking,
+            let mouthQuiet, clock() - mouthQuiet >= TurnTaking.proactiveSilence
+        else { return }
+        sayHeld(held.pending)
+    }
+
     private func run(_ pending: PendingConfirmation, id: Int) async {
+        handedOver = false
         let result = await carryOut(pending)
         record(
             .confirmation(
@@ -757,9 +879,14 @@ public final class VoiceBrain: ObservableObject {
             let acknowledged = said
             said = nil
             var spoken = 0
+            let quiet = live?.isLive == true
             if let acknowledged {
                 streamingReply = acknowledged
                 mouth.stream(acknowledged + " ", reply: segment)
+                if quiet {
+                    live?.chime()
+                    mouth.finish()
+                }
             }
             record(.request(turn: id, round: round, messages: conversation.messages.count + 1, notes: logNotes))
             logNotes = []
@@ -774,7 +901,7 @@ public final class VoiceBrain: ObservableObject {
                     case .text(let delta):
                         reply += delta
                         streamingReply = [acknowledged, reply].compactMap { $0 }.joined(separator: " ")
-                        guard acknowledged.map({ !Self.repeats(reply, $0) }) ?? true else { break }
+                        guard !quiet, acknowledged.map({ !Self.repeats(reply, $0) }) ?? true else { break }
                         mouth.stream(String(reply.dropFirst(spoken)), reply: segment)
                         spoken = reply.count
                     case .toolCalls(let assembled):
@@ -793,8 +920,29 @@ public final class VoiceBrain: ObservableObject {
                 return
             }
             guard id == turnID, !Task.isCancelled else { return }
+            var leaves = false
+            if quiet {
+                if Self.leavesItToTheVoice(reply) {
+                    reply = ""
+                    leaves = calls.isEmpty
+                }
+                if !reply.isEmpty, acknowledged.map({ !Self.repeats(reply, $0) }) ?? true {
+                    mouth.stream(reply, reply: segment)
+                    spoken = reply.count
+                }
+            }
             streamingReply = nil
             mouth.finish()
+            if leaves, acknowledged == nil {
+                record(.reply(turn: id, reply: segment, generated: "", toolCalls: []))
+                replies.removeAll { $0.id == segment }
+                if handedOver, round == 1 {
+                    appendUser(Self.handedOverNote)
+                    continue
+                }
+                if let turnText { left = (turnText, clock()) }
+                return
+            }
             if let acknowledged {
                 reply = [acknowledged, spoken == 0 ? nil : reply].compactMap { $0 }.joined(separator: " ")
             }
@@ -835,9 +983,7 @@ public final class VoiceBrain: ObservableObject {
                     if pending.announced {
                         openStopWindow(pending)
                     } else {
-                        record(.spoken(.prompt, text: pending.question))
-                        caption = Caption(.brain, pending.question)
-                        mouth.speak(pending.question)
+                        sayHeld(pending)
                     }
                     return
                 }
@@ -845,6 +991,69 @@ public final class VoiceBrain: ObservableObject {
             let done = results.compactMap(AgentToolbox.acknowledgement)
             if done.count == results.count { said = done.last }
         }
+    }
+
+    static let joinWithin: TimeInterval = 3
+    static let handedOverNote =
+        "[app: The live voice does not answer this and waits for you. Act on the user's last words, answer them, or "
+        + "ask one short question.]"
+    static let backchannels: Set<String> = [
+        "mm", "mhm", "mmhm", "hm", "hmm", "uh", "huh", "yeah", "yep", "right", "okay", "ok", "sure", "cool", "nice",
+    ]
+
+    static func leavesItToTheVoice(_ reply: String) -> Bool {
+        ["", "nothing"].contains(AgentResolver.normalize(reply))
+    }
+
+    static func liveFacts(_ agents: [BrainAgent]) -> String {
+        guard !agents.isEmpty else { return "Agents now: none." }
+        let items = agents.map { agent in
+            let status = agent.status == .waiting ? "waiting for the user" : agent.status.rawValue
+            return "\(agent.spokenName) (\(agent.kind.rawValue), \(status)\(agent.isCurrent ? ", on screen" : ""))"
+        }
+        return LogScrubber.clip("Agents now: " + items.joined(separator: "; ") + ".", limit: 1500)
+    }
+
+    // While the live voice talks, "mm-hm" means go on. It is an answer only when the app waits for one.
+    private func isBackchannel(_ text: String) -> Bool {
+        guard live?.isLive == true, mouth.isSpeaking, stopWindow == nil, toolbox.gate.pending == nil,
+            waitingPrompts.isEmpty, replyOffer == nil
+        else { return false }
+        let words = AgentResolver.normalize(text).split(separator: " ").map(String.init)
+        return !words.isEmpty && words.count <= 3 && words.allSatisfy(Self.backchannels.contains)
+    }
+
+    private func delegated() {
+        guard isOn else { return }
+        handedOver = true
+        guard let waiting = left, clock() - waiting.at < Self.joinWithin, !turnActive, machine.phase == .listening,
+            mode == .conversing, !interrupted
+        else { return }
+        left = nil
+        turnID += 1
+        let id = turnID
+        machine.startTurn(at: clock())
+        phase = machine.phase
+        turnActive = true
+        turnTask = Task { [weak self] in
+            guard let self else { return }
+            appendUser(Self.handedOverNote)
+            await converse(id)
+            finish(id)
+        }
+    }
+
+    public var liveHistory: [LiveHistoryItem] {
+        var room = 6000
+        let spoken = conversation.messages.reversed().compactMap { message -> LiveHistoryItem? in
+            guard message.role == .user || message.role == .assistant, let text = message.content, !text.isEmpty,
+                !text.hasPrefix("[app:"), room > 0
+            else { return nil }
+            let item = LiveHistoryItem(isUser: message.role == .user, text: String(text.prefix(800)))
+            room -= item.text.count
+            return item
+        }
+        return spoken.prefix(20).reversed()
     }
 
     static func repeats(_ reply: String, _ acknowledged: String) -> Bool {
@@ -1144,6 +1353,7 @@ public final class VoiceBrain: ObservableObject {
         record(.brainError("\(error)"))
         timing = nil
         mode = .dictation(message)
+        live?.setMuted(true)
         pollTask?.cancel()
         caption = Caption(.app, ((error as? BrainError)?.caption ?? message) + " Dictating into the draft.")
         mouth.speak(message + " I'll type what you say into the draft instead.")
@@ -1207,7 +1417,7 @@ public final class VoiceBrain: ObservableObject {
         AgentToolbox.definitions + SessionToolbox.definitions + [ConversationRecall.definition]
 
     public var systemPrompt: String {
-        BrainPrompt.system(hostName: hostName)
+        BrainPrompt.system(hostName: hostName) + (live?.isLive == true ? "\n\n" + BrainPrompt.live : "")
     }
 }
 
@@ -1217,6 +1427,19 @@ public struct PendingSend: Equatable, Sendable {
 }
 
 public enum BrainPrompt {
+    public static let live = """
+        A live voice talks with the user for you and hears everything the user says. It knows only the agents' names \
+        and statuses. It answers greetings, small talk, general questions, and questions about those names and \
+        statuses itself. For these, and for words that are not meant for you or are clearly unfinished, write only \
+        NOTHING. This replaces "Go on.".
+        Everything else is yours: every order, every answer to an agent's question, what an agent said or did, and \
+        every question that needs a tool or your notes. The live voice stays silent then and reads your text to the \
+        user word for word.
+        Do not say a lead-in before a tool call: call the tool at once. When an action is done and nothing is left, \
+        write only "Done.".
+        Speech recognition may cut the last word or mishear a name: act when the order is still clear.
+        """
+
     public static func system(hostName: String) -> String {
         """
         You are the voice assistant in PocketShell, an SSH terminal app on the user's iPhone. You talk with the user \

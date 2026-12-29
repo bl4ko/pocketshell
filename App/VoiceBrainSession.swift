@@ -23,6 +23,8 @@ enum BrainSettings {
     static let sonioxKeyAccount = "pocketshell.soniox.apiKey"
     static let saveAudioKey = "pocketshell.benchmarkSaveAudio"
     static let logsKey = "pocketshell.voiceLogs"
+    static let liveVoiceKey = "pocketshell.liveVoice"
+    static let openAIKeyAccount = "pocketshell.openai.apiKey"
 
     static var isUITest: Bool { ProcessInfo.processInfo.environment["PS_UI_TEST"] == "1" }
 
@@ -75,11 +77,20 @@ enum BrainSettings {
     }
 
     static var secrets: [String] {
-        [connection?.key, sonioxKey, PasswordVault.get(account: apiKeyAccount)].compactMap { $0 }
+        [connection?.key, sonioxKey, openAIKey, PasswordVault.get(account: apiKeyAccount)].compactMap { $0 }
     }
 
     static var sonioxKey: String? {
         PasswordVault.get(account: sonioxKeyAccount).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    static var openAIKey: String? {
+        PasswordVault.get(account: openAIKeyAccount).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    static var liveKey: String? {
+        guard !isUITest, UserDefaults.standard.string(forKey: liveVoiceKey) == "on" else { return nil }
+        return openAIKey
     }
 
     static var sonioxVoice: String {
@@ -105,11 +116,16 @@ enum BrainSettings {
     static var modelName: String { model(UserDefaults.standard.string(forKey: modelKey)) }
 
     static func client() -> BrainModel? {
-        client(model: isUITest ? defaultModel : modelName)
+        var client: OpenAIChatClient? = client(model: isUITest ? defaultModel : modelName)
+        if liveKey != nil { client?.effort = "none" }
+        return client
     }
 
     static func providers(_ selection: SpeechSelection) -> BenchmarkProviders {
-        BenchmarkProviders(
+        if liveKey != nil {
+            return BenchmarkProviders(ears: "iphone", mouth: "openai:\(GPTLive.model)", model: modelName)
+        }
+        return BenchmarkProviders(
             ears: selection.ears == .soniox ? "soniox:\(SonioxSTT.model)" : "iphone",
             mouth: selection.mouth == .soniox ? "soniox:\(SonioxTTS.model):\(sonioxVoice)" : "iphone",
             model: modelName)
@@ -168,8 +184,8 @@ final class VoiceBrainSession: ObservableObject {
             testEars = text
             parts = Parts(ears: text, mouth: TimedMouth(), lifecycle: .none)
         } else {
-            guard let live = makeLiveParts(selection) else { return }
-            parts = live
+            guard let made = makeLiveParts(selection) else { return }
+            parts = made
         }
         let directory = URL.applicationSupportDirectory.appendingPathComponent("VoiceBrain")
         let brain = VoiceBrain(
@@ -177,6 +193,12 @@ final class VoiceBrainSession: ObservableObject {
             model: BrainSettings.client(),
             toolbox: toolbox, store: ConversationStore(directory: directory), audio: parts.lifecycle,
             inputMute: BrainSettings.isUITest ? nil : InputMute())
+        if let live = parts.live {
+            let secrets = BrainSettings.secrets
+            live.scrub = { LogScrubber.scrub($0, secrets: secrets) }
+            live.history = { [weak brain] in brain?.liveHistory ?? [] }
+            brain.live = live
+        }
         let providers = BrainSettings.providers(selection)
         brain.providers = providers
         brain.readsReplies = BrainSettings.readsReplies
@@ -214,7 +236,7 @@ final class VoiceBrainSession: ObservableObject {
         #endif
         Task {
             await brain.start()
-            if let notice = selection.notice {
+            if let notice = selection.notice, parts.live == nil {
                 brain.record(.notice(notice))
                 brain.notice(notice)
             }
@@ -262,6 +284,7 @@ final class VoiceBrainSession: ObservableObject {
         var lifecycle: VoiceBrain.Audio
         var fallbackEars: FallbackEars?
         var fallbackMouth: FallbackMouth?
+        var live: LiveVoice?
         var onUserTurn: ((UserTurn) -> Void)?
         var interruptions: ((@escaping (Bool) -> Void) -> Void)?
     }
@@ -276,7 +299,10 @@ final class VoiceBrainSession: ObservableObject {
             let system = SystemMouth(
                 audio: audio, voiceIdentifier: UserDefaults.standard.string(forKey: BrainSettings.voiceKey))
             var parts = Parts(ears: TextEars(), mouth: system, lifecycle: .none)
-            if selection.ears == .soniox {
+            let liveKey = BrainSettings.liveKey
+            if liveKey != nil {
+                parts.ears = OnDeviceEars(audio: audio, flushAfter: 0.5)
+            } else if selection.ears == .soniox {
                 let soniox = SonioxEars(
                     apiKey: key, microphone: audio, turnEnd: BrainSettings.turnEnd,
                     permission: { await AVAudioApplication.requestRecordPermission() })
@@ -287,7 +313,14 @@ final class VoiceBrainSession: ObservableObject {
                 parts.ears = onDevice()
             }
             var soniox: SonioxMouth?
-            if selection.mouth == .soniox {
+            if let liveKey {
+                let live = LiveVoice(apiKey: liveKey) { [weak audio] in audio?.line }
+                parts.live = live
+                let wrapped = FallbackMouth(primary: live, fallback: system)
+                parts.fallbackMouth = wrapped
+                parts.mouth = wrapped
+                report_ = { [weak audio, weak live] in "\(audio?.report ?? "-") live=\(live?.report ?? "-")" }
+            } else if selection.mouth == .soniox {
                 let primary = SonioxMouth(apiKey: key, voice: BrainSettings.sonioxVoice) { [weak audio] in audio?.line }
                 soniox = primary
                 let wrapped = FallbackMouth(primary: primary, fallback: system)
@@ -296,10 +329,15 @@ final class VoiceBrainSession: ObservableObject {
             }
             let archive =
                 UserDefaults.standard.bool(forKey: BrainSettings.saveAudioKey) ? BrainSettings.audioArchive : nil
+            let live = parts.live
             parts.lifecycle = VoiceBrain.Audio(
                 start: {
                     try audio.start()
                     soniox?.prepare()
+                    if let live {
+                        audio.setLiveSink(live.sink)
+                        live.start()
+                    }
                     guard let archive else { return }
                     let resampler = PCM16Resampler()
                     audio.setRecorder { buffer in
@@ -310,6 +348,7 @@ final class VoiceBrainSession: ObservableObject {
                 },
                 stop: {
                     soniox?.shutdown()
+                    live?.shutdown()
                     audio.stop()
                 })
             if let archive {

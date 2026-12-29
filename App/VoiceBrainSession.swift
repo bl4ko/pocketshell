@@ -45,6 +45,9 @@ enum BrainSettings {
         TurnAudioArchive(directory: benchmarkDirectory.appendingPathComponent("audio"))
     }
 
+    @MainActor static let unsentMessages = UnsentMessages(
+        file: voiceDataRoot.appendingPathComponent("VoiceBrain/unsent.json"))
+
     static var logsEnabled: Bool { UserDefaults.standard.string(forKey: logsKey) != "off" }
 
     static var logStore: ConversationLogStore {
@@ -160,6 +163,14 @@ final class VoiceBrainSession: ObservableObject {
             + "\(brain.providers.mouth) audio=\(report_())\(timing)"
     }
 
+    static func send(_ message: UnsentMessage, io: AgentToolbox.IO) async -> String? {
+        var io = io
+        io.exec = bounded(io.exec)
+        let failure = await AgentToolbox(io: io).send(message)
+        if failure == nil { BrainSettings.unsentMessages.remove(message.id) }
+        return failure
+    }
+
     func start(
         host: HostConfig, io: AgentToolbox.IO, sessions: SessionToolbox.IO? = nil,
         onDictation: @escaping (String) -> Void
@@ -206,6 +217,7 @@ final class VoiceBrainSession: ObservableObject {
         #endif
         let providers = BrainSettings.providers(selection)
         brain.providers = providers
+        brain.unsent = BrainSettings.unsentMessages
         brain.readsReplies = BrainSettings.readsReplies
         brain.onDictation = onDictation
         let log = BrainSettings.benchmarkLog

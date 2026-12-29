@@ -54,7 +54,7 @@ private final class InstantLine: AudioLine, @unchecked Sendable {
     func stop() {}
 }
 
-private let nothing: [BrainStreamEvent] = [.text("NOTH"), .text("ING"), .finished("stop")]
+let nothing: [BrainStreamEvent] = [.text("NOTH"), .text("ING"), .finished("stop")]
 private let close = ToolCall(id: "c1", name: "close_agent", arguments: #"{"agent":"api"}"#)
 
 /// The brain with the real `LiveVoice`. Its model wants to close Claude in api after the first phrase.
@@ -69,6 +69,8 @@ private final class LiveCallRig {
 
     init(_ answers: [(words: String, seconds: Double)], thinking: Duration = .zero) async throws {
         let list = try fixture("list-agents.txt")
+            .replacingOccurrences(of: "✻ Migrating… (12s · ↓ 1.2k tokens · esc to interrupt)", with: "")
+            .replacingOccurrences(of: #""status":"busy""#, with: #""status":"idle""#)
         let line = InstantLine()
         let server = ScriptedLive(answers)
         self.server = server
@@ -135,17 +137,18 @@ private final class LiveCallRig {
 @MainActor
 @Test func aYesToTheLiveVoiceDoesNotConfirmAQuestionNobodyHeard() async throws {
     for yes in ["Yes.", "Yeah."] {
-        let rig = try await LiveCallRig([("Should I close Claude in api?", 2)], thinking: .milliseconds(100))
+        let rig = try await LiveCallRig(
+            [("Should I close Claude in api?", 0.1), ("Should I close Claude in api?", 2)],
+            thinking: .milliseconds(100))
         rig.ears.phrase("what is claude in api doing")
         rig.server.talk("Shall I tell you more?", 1.5)
         #expect(await eventually { rig.voice.isSpeaking })
-        #expect(await eventually { rig.held != nil })
-        #expect(rig.server.read.isEmpty, "the voice still talks")
+        #expect(await eventually { rig.held != nil && rig.server.read.count == 1 }, "the app takes over")
         await rig.say(yes)
         #expect(rig.commands.isEmpty, "\(yes)")
         #expect(rig.held != nil, "it is asked again")
         await rig.pass(1.6)
-        #expect(rig.server.read.count == 1)
+        #expect(rig.server.read.count == 2)
         await rig.say("Yes.")
         #expect(await eventually { !rig.commands.isEmpty }, "now the user heard the question")
     }
@@ -175,6 +178,8 @@ private final class LiveCallRig {
     rig.ears.phrase("what is claude in api doing")
     #expect(await eventually { rig.server.read.count == 1 })
     await rig.pass(1.6)
+    rig.ears.partial("uh")
+    rig.ears.partial("")
     rig.server.talk("Shall I tell you more?", 1.5)
     try? await Task.sleep(for: .milliseconds(40))
     await rig.pass(1)
@@ -184,6 +189,21 @@ private final class LiveCallRig {
     #expect(rig.server.read.count == 2)
     await rig.say("Yes.")
     #expect(await eventually { !rig.commands.isEmpty })
+}
+
+@MainActor
+@Test func wordsOfTheLiveVoiceAfterTheQuestionOfTheAppAreNotHeard() async throws {
+    let rig = try await LiveCallRig([("Should I close Claude in api?", 2)])
+    rig.ears.phrase("what is claude in api doing")
+    #expect(await eventually { rig.server.read.count == 1 })
+    await rig.pass(1.6)
+    #expect(await eventually { !rig.voice.isSpeaking })
+    rig.server.talk("Shall I tell you more?", 1.5)
+    await rig.pass(1)
+    #expect(!rig.voice.isSpeaking)
+    #expect(rig.brain.caption?.text.contains("tell you more") == false)
+    await rig.say("Yes.")
+    #expect(await eventually { !rig.commands.isEmpty }, "the user heard only the question")
 }
 
 @MainActor
@@ -220,9 +240,10 @@ private final class LiveCallRig {
 }
 
 @MainActor
-private final class FakeTalker: LiveTalker {
+final class FakeTalker: LiveTalker {
     var isLive = true
     var onDelegation: (() -> Void)?
+    var isYielding = false
     var facts: [String] = []
     var wakes = 0
     var muted = false
@@ -287,6 +308,25 @@ private final class LiveBrainRig {
     rig.ears.phrase("and tell me what claude said")
     #expect(await eventually { rig.model.requests.count == 2 })
     #expect(rig.users.contains { $0.contains("The live voice said this to the user: «Two agents.»") })
+}
+
+@MainActor
+@Test func theLiveVoiceYieldsOnlyWhileTheAppOwnsTheAnswer() async throws {
+    let focus = ToolCall(id: "f1", name: "focus_agent", arguments: #"{"agent":"api"}"#)
+    let rig = try await LiveBrainRig([
+        nothing, [.text("It fixed the login bug."), .finished("stop")],
+        [.toolCalls([focus]), .finished("tool_calls")], [.text("Done."), .finished("stop")],
+    ])
+    rig.ears.phrase("how are you")
+    #expect(await eventually { rig.model.requests.count == 1 && rig.brain.phase == .listening })
+    #expect(!rig.talker.isYielding, "small talk belongs to the live voice")
+    for (text, requests) in [("what did claude in api do", 2), ("go to claude in api", 4)] {
+        rig.ears.phrase(text)
+        #expect(!rig.talker.isYielding)
+        #expect(await eventually { rig.model.requests.count == requests && rig.talker.isYielding }, "\(text)")
+        rig.ears.partial("thanks")
+        #expect(!rig.talker.isYielding, "the user talks again")
+    }
 }
 
 @MainActor

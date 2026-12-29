@@ -1,3 +1,4 @@
+import BrainKit
 import Models
 import MonitorKit
 import PhotosUI
@@ -279,6 +280,7 @@ struct TerminalScreen: View {
     var quickReplyOptions: [Int] = []
     var onQuickReply: (() -> Void)?
     var onVoiceBrain: (() -> Void)?
+    var onSendUnsent: ((UnsentMessage) async -> String?)?
 
     init(
         connection: ConnectionController,
@@ -287,12 +289,14 @@ struct TerminalScreen: View {
         quickReplyOptions: [Int] = [],
         onQuickReply: (() -> Void)? = nil,
         voiceBrain: VoiceBrainSession,
-        onVoiceBrain: (() -> Void)? = nil
+        onVoiceBrain: (() -> Void)? = nil,
+        onSendUnsent: ((UnsentMessage) async -> String?)? = nil
     ) {
         self.connection = connection
         self.bridge = connection.bridge
         self.voiceBrain = voiceBrain
         self.onVoiceBrain = onVoiceBrain
+        self.onSendUnsent = onSendUnsent
         self.host = host
         self.isActive = isActive
         self.quickReplyOptions = quickReplyOptions
@@ -328,6 +332,9 @@ struct TerminalScreen: View {
                 VStack(spacing: 0) {
                     if isActive {
                         VoiceBrainBarHost(session: voiceBrain)
+                        if !voiceModeOn, let onSendUnsent {
+                            UnsentMessageCard(hostID: host.id.uuidString, onSend: onSendUnsent)
+                        }
                     }
                     if connection.composerVisible, !voiceModeOn {
                         ComposerBar(
@@ -458,7 +465,7 @@ struct TerminalScreen: View {
             Text(attachmentError ?? "")
         }
         .alert(
-            "Pane created",
+            "Herdr",
             isPresented: Binding(
                 get: { isActive && connection.herdrSetupWarning != nil },
                 set: { if !$0 { connection.herdrSetupWarning = nil } }

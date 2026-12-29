@@ -118,7 +118,7 @@ public final class AgentToolbox {
             let gist = (arguments["gist"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return await withAgent(name) { await self.sendPrompt(text, gist: gist, to: $0) }
         case "answer_question":
-            return await withAgent(name) { await self.answerQuestion($0, arguments) }
+            return await withAgent(name) { await self.answerQuestion($0, name: name, arguments) }
         case "send_key":
             if let sessions, arguments["target"] != nil || AgentKey(rawValue: arguments["key"] as? String ?? "") == nil
             {
@@ -129,10 +129,19 @@ public final class AgentToolbox {
             }
             return await withAgent(name) { agent in
                 let screen = await self.io.exec(AgentControl.screenCommand(agent))
-                return await self.request(.key(agentID: agent.id, key: key), agent: agent, screen: screen)
+                let action = AgentAction.key(agentID: agent.id, key: key)
+                if SafetyPolicy.question(for: action, agent: agent, screen: screen) != nil,
+                    let unsure = self.unsure(agent, name, among: { $0.status == (key == .enter ? .waiting : .busy) })
+                {
+                    return unsure
+                }
+                return await self.request(action, agent: agent, screen: screen)
             }
         case "focus_agent":
             return await withAgent(name) { await self.request(.focus(agentID: $0.id), agent: $0) }
+        case "cancel_message":
+            guard !gate.dropWaiting().isEmpty else { return Self.error("No message is held.") }
+            return Self.done(VoiceBrain.notSent)
         case "unsent_prompt":
             return await withAgent(name) { agent in
                 guard let text = await self.unsentPrompt(for: agent) else {
@@ -147,7 +156,10 @@ public final class AgentToolbox {
             let start = AgentAction.start(kind: kind, directory: directory)
             return ordersStart(kind.rawValue) ? await perform(start) : await request(start, agent: nil)
         case "close_agent":
-            return await withAgent(name) { await self.request(.close(agentID: $0.id), agent: $0) }
+            return await withAgent(name) { agent in
+                if let unsure = self.unsure(agent, name) { return unsure }
+                return await self.request(.close(agentID: agent.id), agent: agent)
+            }
         case "get_model":
             return await withAgent(name) { await self.model($0, request: nil) }
         case "set_model":
@@ -271,12 +283,14 @@ public final class AgentToolbox {
     }
 
     func hold(_ action: AgentAction, question: String, prompt: InteractivePrompt? = nil) async -> String {
-        gate.hold(action, question: question, prompt: prompt)
+        let replaced = gate.hold(action, question: question, prompt: prompt)
         let instruction =
             question.hasPrefix(PromptFidelity.readBackPrefix)
             ? "This is not the user's own words. Say the question word for word, then wait. Do not call the tool again."
             : "Ask the user this question and wait. Do not call the tool again."
-        return Self.json(["status": "needs_confirmation", "question": question, "instruction": instruction])
+        return Self.noting(
+            replaced,
+            in: Self.json(["status": "needs_confirmation", "question": question, "instruction": instruction]))
     }
 
     private func settle(_ outcome: SessionToolbox.Outcome) async -> String {
@@ -314,7 +328,7 @@ public final class AgentToolbox {
                 "No agent matches \(name ?? "the current tab"). Agents: "
                     + (agents.isEmpty ? "none" : agents.map(\.spokenName).joined(separator: ", ")))
         case .ambiguous(let options):
-            return Self.error("Which one? " + options.map(\.spokenName).joined(separator: ", "))
+            return Self.which(options)
         }
     }
 
@@ -511,7 +525,8 @@ public final class AgentToolbox {
                 ]),
                 "gist": .object([
                     "type": "string",
-                    "description": "Required for a message you wrote: what it asks, spoken, at most 20 words.",
+                    "description":
+                        "Required for a message you wrote: what it asks, spoken, at most 8 words, without the agent's name.",
                 ]),
             ],
             required: ["text"]),
@@ -541,7 +556,8 @@ public final class AgentToolbox {
         tool(
             "send_key",
             "Press a key in an agent, or with target in any tab, window, or pane: esc cancels or interrupts, ctrl_c "
-                + "interrupts, enter accepts, tab and arrows move, shift_tab cycles modes, ctrl_d ends input.",
+                + "interrupts, enter accepts, tab and arrows move, shift_tab cycles modes, ctrl_d ends input. "
+                + "To interrupt or approve, pass the exact name or id.",
             [
                 "agent": agentParameter,
                 "key": .object(["type": "string", "enum": .array(SessionKey.allCases.map { .string($0.rawValue) })]),
@@ -552,13 +568,14 @@ public final class AgentToolbox {
         tool(
             "unsent_prompt", "Read the text typed in an agent's input box that was not sent yet.",
             ["agent": agentParameter]),
+        tool("cancel_message", "Drop the messages that an app note lists as not sent yet.", [:]),
         tool(
             "start_agent", "Start a new Claude or Codex session in a new tmux window.",
             [
                 "kind": .object(["type": "string", "enum": .array(["claude", "codex"])]),
                 "directory": .object(["type": "string", "description": "Working directory."]),
             ]),
-        tool("close_agent", "Exit an agent session.", ["agent": agentParameter]),
+        tool("close_agent", "Exit an agent session.", ["agent": exactAgentParameter]),
         tool(
             "get_model", "Read which model an agent session uses now and the models its menu offers.",
             ["agent": agentParameter]),
@@ -579,6 +596,13 @@ public final class AgentToolbox {
     nonisolated private static let agentParameter: JSONValue = .object([
         "type": "string",
         "description": "Agent name as the app lists it. Omit for the agent in the current tab.",
+    ])
+
+    nonisolated private static let exactAgentParameter: JSONValue = .object([
+        "type": "string",
+        "description": .string(
+            "The exact name or id of the agent the user means. Omit only when the user said \"this one\" or \"the "
+                + "current one\"."),
     ])
 
     nonisolated private static func tool(

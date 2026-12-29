@@ -25,6 +25,12 @@ public struct PendingConfirmation: Equatable, Sendable {
         self.announced = announced
         self.prompt = prompt
     }
+
+    /// Words about something else do not cancel it, unlike an action that is hard to undo.
+    var isOrderedMessage: Bool {
+        guard announced, case .sendPrompt(_, let text) = action else { return false }
+        return !SafetyPolicy.mentionsRisk(text)
+    }
 }
 
 public struct ConfirmationGate: Sendable {
@@ -32,16 +38,50 @@ public struct ConfirmationGate: Sendable {
         case none
         case confirmed(PendingConfirmation)
         case declined(PendingConfirmation)
+        case kept(PendingConfirmation)
     }
 
     public private(set) var pending: PendingConfirmation?
+    /// Ordered messages that must be announced again before they are sent. No yes confirms them.
+    private(set) var waiting: [PendingConfirmation] = []
 
     public init() {}
 
+    /// Returns the unsent messages that this action replaced.
+    @discardableResult
     public mutating func hold(
         _ action: AgentAction, question: String, announced: Bool = false, prompt: InteractivePrompt? = nil
-    ) {
+    ) -> [String] {
+        let replaced = withdrawMessages(replacedBy: action)
+        setAside()
         pending = PendingConfirmation(action: action, question: question, announced: announced, prompt: prompt)
+        return replaced
+    }
+
+    /// A newer message to the same agent, or the same text to another agent, replaces an unsent one.
+    mutating func withdrawMessages(replacedBy action: AgentAction) -> [String] {
+        guard case .sendPrompt(let agent, let text) = action else { return [] }
+        var replaced: [String] = []
+        func isReplaced(_ held: PendingConfirmation) -> Bool {
+            guard case .sendPrompt(let to, let old) = held.action, to == agent || old == text else { return false }
+            if old != text { replaced.append(old) }
+            return true
+        }
+        waiting.removeAll(where: isReplaced)
+        if let pending, isReplaced(pending) { self.pending = nil }
+        return replaced
+    }
+
+    mutating func setAside() {
+        if let pending, pending.isOrderedMessage { waiting.append(pending) }
+        pending = nil
+    }
+
+    @discardableResult
+    mutating func raise(latest: Bool = false) -> PendingConfirmation? {
+        guard pending == nil, !waiting.isEmpty else { return nil }
+        pending = latest ? waiting.removeLast() : waiting.removeFirst()
+        return pending
     }
 
     public mutating func resolve(userTurn: String) -> Resolution {
@@ -52,7 +92,68 @@ public struct ConfirmationGate: Sendable {
         if pending.announced ? Self.isOnlyYes(userTurn, pending) : Self.confirms(userTurn, pending.action) {
             return .confirmed(pending)
         }
+        if pending.isOrderedMessage, !Self.refuses(userTurn) {
+            waiting.append(pending)
+            return .kept(pending)
+        }
         return .declined(pending)
+    }
+
+    /// A refusal or a correction of a held message. A doubtful one counts, because the app then says "Not sent.".
+    static func refuses(_ text: String) -> Bool {
+        let clauses = UserOrder.sentences(text).flatMap(\.clauses).filter { !$0.isEmpty }
+        let said = clauses.joined()
+        if said.count <= 5, !text.contains("?"), !clauses.contains(where: isNewOrder),
+            said.contains(where: refusing.union(corrections).union(["later"]).contains)
+        {
+            return true
+        }
+        return clauses.contains { clause in
+            if isNewOrder(clause) { return clause.contains("instead") }
+            let phrase = " \(clause.joined(separator: " ")) "
+            return refusing.contains(withoutLeads(clause).first ?? "") || clause.contains(where: corrections.contains)
+                || (doubts + hesitations).contains { phrase.contains(" \($0) ") }
+                || (clause.contains(where: isRefusing) && clause.contains(where: sendWords.union(pronouns).contains))
+        }
+    }
+
+    /// "Don't send that message" is about a held message, whatever the app asked last.
+    static func refusesSending(_ text: String) -> Bool {
+        UserOrder.sentences(text).flatMap(\.clauses).contains { clause in
+            guard !isNewOrder(clause), let refusal = clause.firstIndex(where: isRefusing) else { return false }
+            return clause[refusal...].contains(where: sendWords.contains)
+        }
+    }
+
+    /// "Tell Codex to stop the server" and "why is it not sent" are about something else than the held message.
+    private static func isNewOrder(_ clause: [String]) -> Bool {
+        let words = withoutLeads(clause)
+        return ["tell", "ask", "why"].contains(words.first ?? "") && !words.starts(with: ["ask", "me"])
+            && !" \(words.joined(separator: " ")) ".contains(" never mind ")
+    }
+
+    private static func isRefusing(_ word: String) -> Bool {
+        refusing.contains(word) || removals.contains(word) || word.hasSuffix("n't")
+    }
+
+    private static func withoutLeads(_ clause: [String]) -> ArraySlice<String> {
+        var rest = clause[...]
+        while let lead = UserOrder.leads.first(where: rest.starts(with:)) { rest = rest.dropFirst(lead.count) }
+        return rest
+    }
+
+    /// The waiting messages these words refuse. With another message pending, "that message" is the pending one.
+    mutating func dropRefused(_ text: String) -> [PendingConfirmation] {
+        guard Self.refusesSending(text) else { return [] }
+        let several = Self.words(text).contains(
+            where: ["them", "these", "those", "any", "all", "both", "messages"].contains)
+        if !several, case .sendPrompt = pending?.action { return [] }
+        return dropWaiting()
+    }
+
+    mutating func dropWaiting() -> [PendingConfirmation] {
+        defer { waiting = [] }
+        return waiting
     }
 
     public static func confirms(_ text: String, _ action: AgentAction) -> Bool {
@@ -142,6 +243,28 @@ public struct ConfirmationGate: Sendable {
         "abort", "hang", "forget", "leave", "nevermind",
     ]
 
+    private static let refusing: Set<String> = [
+        "no", "nope", "nah", "not", "never", "don't", "dont", "stop", "wait", "cancel", "abort",
+        "hold", "hang", "forget", "nevermind", "leave", "scrap", "skip", "drop", "discard", "undo",
+    ]
+    private static let removals: Set<String> = [
+        "delete", "remove", "ignore", "disregard", "erase", "scratch", "kill", "withdraw", "dismiss",
+    ]
+    private static let corrections: Set<String> = [
+        "wrong", "instead", "rather", "meant", "rephrase", "reword", "rewrite", "differently", "mistake", "incorrect",
+        "change", "changed",
+    ]
+    private static let doubts = [
+        "i mean", "rid of", "take it back", "take that back", "think about", "let me think", "to think",
+    ]
+    private static let sendWords: Set<String> = [
+        "send", "sent", "sending", "tell", "telling", "message", "messages",
+    ]
+    private static let pronouns: Set<String> = [
+        "it", "this", "that", "that's", "them", "ask", "asking", "asked", "say", "saying", "said", "want", "need",
+        "right", "yet",
+    ]
+
     private static let hesitations = [
         "one second", "a second", "one sec", "a sec", "one moment", "a moment", "one minute", "a minute",
     ]
@@ -200,7 +323,8 @@ public enum SafetyPolicy {
             return "Should I start a new \(kind.displayName) session"
                 + (directory.map { " in \(($0 as NSString).lastPathComponent)" } ?? "") + "?"
         case .close:
-            return "Should I close \(name)?"
+            return agent?.status == .busy
+                ? "\(name) is working right now. Should I close it anyway?" : "Should I close \(name)?"
         case .session:
             return nil
         }

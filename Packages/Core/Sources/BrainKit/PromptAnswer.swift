@@ -52,7 +52,7 @@ extension AgentToolbox {
         return await perform(.answer(agentID: agentID, digit: String(number)))
     }
 
-    func answerQuestion(_ agent: BrainAgent, _ arguments: [String: Any]) async -> String {
+    func answerQuestion(_ agent: BrainAgent, name asked: String?, _ arguments: [String: Any]) async -> String {
         let name = agent.spokenName
         guard let screen = await io.exec(AgentControl.screenCommand(agent)) else {
             return Self.error("The host is not connected.")
@@ -73,7 +73,13 @@ extension AgentToolbox {
             guard action == .select, text == nil, requests.count == 1, AgentStatus.classify(screen) == .waiting,
                 let digit = AgentControl.optionDigit(requests[0], screen: screen)
             else { return Self.error("\(name) shows no question or menu the app can read. Nothing was pressed.") }
-            return await request(.answer(agentID: agent.id, digit: digit), agent: agent, screen: screen)
+            let answer = AgentAction.answer(agentID: agent.id, digit: digit)
+            if SafetyPolicy.question(for: answer, agent: agent, screen: screen) != nil,
+                let unsure = unsure(agent, asked, among: { $0.status == .waiting })
+            {
+                return unsure
+            }
+            return await request(answer, agent: agent, screen: screen)
         }
         var options = prompt.options
         if [.select, .toggle].contains(action), prompt.moreAbove || prompt.moreBelow,
@@ -131,14 +137,14 @@ extension AgentToolbox {
             action: action, numbers: targets.map(\.number), labels: targets.map(\.label), text: text,
             textRow: textRow, question: prompt.question)
         let held = AgentAction.choose(agentID: agent.id, choice: choice)
+        let approval = prompt.queued == nil && SafetyPolicy.isApprovalPrompt(screen)
+        let grants = action == .select && SafetyPolicy.grants(choice, prompt: prompt, approval: approval)
+        if grants, let unsure = unsure(agent, asked, among: { $0.status == .waiting }) { return unsure }
         if let text, let turns = spokenTurns, !PromptFidelity.isVerbatim(text, turns: turns) {
             return await hold(held, question: PromptFidelity.readBack(text, agent: name))
         }
         if userChose(choice, prompt: prompt, options: options, agent: agent) {
-            let approval = prompt.queued == nil && SafetyPolicy.isApprovalPrompt(screen)
-            guard action == .select, SafetyPolicy.grants(choice, prompt: prompt, approval: approval) else {
-                return await perform(held)
-            }
+            guard grants else { return await perform(held) }
             let picked = (choice.labels + [choice.text].compactMap { $0 }).map { "«\($0)»" }.joined(separator: " and ")
             let effect = choice.labels.compactMap(SafetyPolicy.effect).first.map { " " + $0 } ?? ""
             return announce(

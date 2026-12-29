@@ -7,6 +7,8 @@
     public protocol LiveTalker: AnyObject {
         var isLive: Bool { get }
         var onDelegation: (() -> Void)? { get set }
+        /// While on, the app answers the user and the voice's own words are not heard.
+        var isYielding: Bool { get set }
         func share(_ facts: String)
         func wake()
         func setMuted(_ on: Bool)
@@ -229,12 +231,15 @@
         /// Received silence that ends what was cut: a text of the app has pauses of its own, the voice's words are shorter.
         static let cutGap: TimeInterval = 0.7
         static let ownCutGap: TimeInterval = 0.4
+        static let wordsWithoutSound: TimeInterval = 1.5
         /// The sound arrives in 100 ms pieces in real time, so without a cushion every late piece is a gap.
         static let firstCushion: TimeInterval = 0.2
         static let maxCushion: TimeInterval = 0.5
         static let stallTimeout: TimeInterval = 2.5
         static let stopReading =
             "Stop reading the last text now and do not continue it later. Answer the user as usual."
+        static let stopTalking =
+            "The app answers this. Stop talking now and say nothing about it yourself, until the user speaks again."
         static let startTimeout: TimeInterval = 6
         static let sayTimeout: TimeInterval = 6
         static let settleTimeout: TimeInterval = 2.5
@@ -292,6 +297,8 @@
         private var streaming: (text: String, reply: Int)?
         private var segment = ""
         private var segmentOpen = false
+        /// The end of `segment` that had no sound yet.
+        private var soundless = ""
         private var cut: Cut?
         private var withdrawn: [String] = []
         private var lastVoiced: TimeInterval = -.infinity
@@ -322,6 +329,12 @@
 
         public var isLive: Bool { link == .ready }
         public private(set) var lag: TimeInterval = 0
+        public var isYielding = false {
+            didSet {
+                guard isYielding, !oldValue, active == nil, segmentOpen else { return }
+                cutOwnWords()
+            }
+        }
 
         public var report: String { "\(link)\(lastError.map { " error=\($0)" } ?? "")" }
 
@@ -405,6 +418,7 @@
             reportSpoken()
             reported = false
             segment = ""
+            soundless = ""
             segmentOpen = false
             if let active, silent {
                 withdrawn.append(active.item.text)
@@ -463,12 +477,37 @@
 
         private func sayNext() {
             // Its own words must be over: their sound would count as the sound of the text.
-            guard link == .ready, active == nil, !segmentOpen, !queue.isEmpty else { return }
+            guard link == .ready, active == nil, !segmentOpen, !queue.isEmpty, !ownWordsArrive else { return }
             let item = queue.removeFirst()
             active = Active(item: item, since: clock())
             reported = false
             withdrawn.removeAll { Self.begins($0, item.text) }
             send("session.instructions.append", content: GPTLive.read(item.text))
+        }
+
+        /// The server sends each word up to 0.3 s before its sound, so words without sound announce more of it.
+        private var ownWordsArrive: Bool {
+            guard let cut, cut.rest == nil else { return false }
+            return silence < (cut.fresh.isEmpty ? cut.gap : Self.wordsWithoutSound)
+                && clock() - lastReceived <= Self.stallTimeout
+        }
+
+        /// The app answers and has no text to read yet, so everything that arrives is the voice's own.
+        private var dropsOwnWords: Bool { isYielding && active == nil }
+
+        private func cutOwnWords() {
+            let said = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            startCut(nil, said: "")
+            cut?.gap = Self.segmentGap
+            cut?.fresh = soundless
+            send("session.instructions.append", content: Self.stopTalking)
+            segment = ""
+            soundless = ""
+            guard segmentOpen else { return }
+            segmentOpen = false
+            stopPlayback()
+            if !said.isEmpty { onEvent?(.said(said + "…")) }
+            settle()
         }
 
         private func settle() {
@@ -506,8 +545,10 @@
             if segmentOpen, quiet > Self.segmentGap, ended {
                 segmentOpen = false
                 noteGaps()
-                let said = segment.trimmingCharacters(in: .whitespacesAndNewlines)
-                segment = ""
+                // Own words without their sound belong to the next sentence: a lost "not" would make it the text.
+                let next = active == nil ? soundless : ""
+                let said = segment.dropLast(next.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                segment = next
                 if active != nil {
                     active?.said += " " + said
                 } else if !said.isEmpty {
@@ -633,6 +674,7 @@
             active = nil
             streaming = nil
             segment = ""
+            soundless = ""
             segmentOpen = false
             cut = nil
             withdrawn = []
@@ -664,15 +706,18 @@
                 if let text = event["delta"] as? String, let data = Data(base64Encoded: text) { play(data) }
             case "session.output_transcript.delta":
                 guard var delta = event["delta"] as? String, !delta.isEmpty else { return }
+                if dropsOwnWords, cut == nil { cutOwnWords() }
                 if let cut {
                     guard let new = newWords(after: cut, delta) else { return }
                     self.cut = nil
                     delta = new
                 }
                 segment += delta
+                soundless += delta
                 if let index = withdrawn.firstIndex(where: { Self.begins(segment, $0) }) {
                     startCut(withdrawn.remove(at: index), said: segment)
                     segment = ""
+                    soundless = ""
                     segmentOpen = false
                     stopPlayback()
                     settle()
@@ -716,7 +761,7 @@
 
         /// The words after a cut that are not the cut text anymore, nil while they still are.
         private func newWords(after cut: Cut, _ delta: String) -> String? {
-            if silence >= cut.gap { return cut.fresh + delta }
+            if silence >= cut.gap, !dropsOwnWords { return cut.fresh + delta }
             let words = cut.words + delta
             self.cut?.words = words
             self.cut?.fresh += delta
@@ -742,9 +787,10 @@
             let before = silence
             lastReceived = now
             silence = voiced ? 0 : silence + seconds
+            if voiced, dropsOwnWords, cut == nil { cutOwnWords() }
             if let cut {
                 guard voiced else { return }
-                guard before >= cut.gap else {
+                guard before >= cut.gap, !dropsOwnWords else {
                     self.cut?.fresh = ""
                     // The next text waits for its turn: its time to begin starts after the old one.
                     lastVoiced = now
@@ -757,6 +803,7 @@
             if voiced {
                 lastVoiced = now
                 segmentOpen = true
+                soundless = ""
             } else if before >= Self.hang {
                 inRun = false
                 return

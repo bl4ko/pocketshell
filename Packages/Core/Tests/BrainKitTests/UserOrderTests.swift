@@ -251,3 +251,106 @@ func aStartNobodyOrderedIsAsked(_ turns: [String]) async throws {
     #expect(!ReplyTracker.isOlder(turn, than: sent))
     #expect(ReplyTracker.isOlder(turn, than: sent.addingTimeInterval(600)))
 }
+
+private let ordered = AgentAction.sendPrompt(agentID: "a", text: "Look at the slow start.")
+
+@Test(arguments: [
+    "Okay, let's, uh, let's check other, uh, threads.", "What is Codex doing?", "Show me the other tab.",
+    "The build is not green, can you look at it?", "Why is the test agent not working?", "Thanks, and the others?",
+    "Tell Codex to stop the server.", "Tell Codex not to touch the tests.", "Tell it to delete the old files.",
+    "Ask Codex to wait.", "Can you tell me why the build is not green?", "Why haven't you sent it yet?",
+    "I can't see the other tabs from here.",
+])
+func unrelatedWordsKeepAnOrderedMessageButCancelWhatIsHardToUndo(_ turn: String) {
+    var gate = ConfirmationGate()
+    gate.hold(ordered, question: "Telling Claude: Look at the slow start.", announced: true)
+    guard case .kept = gate.resolve(userTurn: turn) else { return #expect(Bool(false), "the message was lost") }
+    #expect(gate.dropRefused(turn).isEmpty)
+    #expect(gate.pending == nil, "no yes sends it before it is announced again")
+    #expect(gate.raise()?.action == ordered)
+    for action in [
+        .close(agentID: "a"), .key(agentID: "a", key: .esc), .sendPrompt(agentID: "a", text: "Push the branch."),
+    ] as [AgentAction] {
+        var gate = ConfirmationGate()
+        gate.hold(action, question: "Closing Claude.", announced: true)
+        guard case .declined = gate.resolve(userTurn: turn) else { return #expect(Bool(false), "\(action)") }
+        #expect(gate.pending == nil && gate.waiting.isEmpty)
+    }
+}
+
+@Test(arguments: [
+    "No.", "Wait.", "Later.", "Leave it.", "Okay, stop.", "Never mind.", "Hold on, not that one, please, thank you.",
+    "Can you not send it to them yet?", "Okay, please don't do that before I looked at it.", "I mean the other Claude.",
+    "That isn't right.", "I didn't say that.", "That isn't what I want.", "You can't send that.", "We won't need that.",
+    "Withdraw that.", "Ask me again later.", "Tell Claude never mind.", "Delete that message.", "Delete it.",
+    "Remove that message.", "Ignore that.",
+    "Get rid of that message.",
+    "I take that back.", "One second.", "Give me a minute.", "Let me think about it first.",
+    "Actually, tell it to use the staging server instead.", "Oh, that's not right, it was the second one.",
+])
+func aRefusalOrACorrectionDropsAnOrderedMessage(_ turn: String) {
+    var gate = ConfirmationGate()
+    gate.hold(ordered, question: "Telling Claude: Look at the slow start.", announced: true)
+    guard case .declined = gate.resolve(userTurn: turn) else { return #expect(Bool(false), "\(turn)") }
+    #expect(gate.pending == nil && gate.waiting.isEmpty)
+}
+
+@Test func aRefusalThatNamesTheMessageDropsWaitingMessagesButNotForAPendingOne() {
+    let other = AgentAction.sendPrompt(agentID: "b", text: "Read the notes.")
+    func gate(pending: AgentAction?) -> ConfirmationGate {
+        var gate = ConfirmationGate()
+        gate.hold(ordered, question: "Telling Claude: Look at the slow start.", announced: true)
+        gate.setAside()
+        if let pending { gate.hold(pending, question: "Next.", announced: true) }
+        return gate
+    }
+    for pending in [nil, AgentAction.close(agentID: "b")] {
+        var gate = gate(pending: pending)
+        #expect(gate.dropRefused("No.").isEmpty && gate.dropRefused("What is it doing?").isEmpty)
+        #expect(gate.dropRefused("Don't send that message to Claude.").map(\.action) == [ordered])
+        #expect(gate.waiting.isEmpty)
+    }
+    var both = gate(pending: other)
+    #expect(both.dropRefused("Don't send that message.").isEmpty, "it means the one just announced")
+    #expect(both.dropRefused("Don't send any of them.").count == 1)
+    var asked = gate(pending: nil)
+    asked.hold(.sendPrompt(agentID: "b", text: "Push it."), question: "It also says push. Send it?")
+    #expect(asked.dropRefused("Don't send it.").isEmpty, "it answers the question")
+    #expect(asked.waiting.map(\.action) == [ordered])
+}
+
+@MainActor
+@Test func aSecondOrderSetsAMessageAsideAndANewerMessageToTheSameAgentReplacesIt() async throws {
+    let written = #"{"agent":"api","text":"Startup got slow after the last change.","gist":"Startup is slow."}"#
+    let write = ToolCall(id: "1", name: "send_prompt", arguments: written)
+    let (box, sent) = try await toolbox(["tell claude in api about this, then close claude in api"])
+    #expect(await box.call(write).contains("announced"))
+    let message = try #require(box.gate.pending)
+    _ = await box.call(ToolCall(id: "2", name: "close_agent", arguments: #"{"agent":"api"}"#))
+    #expect(box.gate.pending?.action != message.action && box.gate.waiting == [message])
+
+    box.spokenTurns = ["tell claude to run the tests"]
+    let result = await box.call(
+        ToolCall(id: "3", name: "send_prompt", arguments: #"{"agent":"api","text":"Run the tests"}"#))
+    #expect(sent().count == 1)
+    #expect(box.gate.waiting.isEmpty)
+    #expect(result.contains("replaced_unsent") && result.contains("Startup got slow"))
+}
+
+@MainActor
+@Test func announcementsUseTheShortestTitleNoOtherAgentShares() throws {
+    var agents = Array(try HostAgents.parse(fixture("list-agents.txt")).prefix(3))
+    try #require(agents.count == 3)
+    agents[0].title = "BILLING-EXPORT-REVIEW-FLOW for the monthly report"
+    agents[1].title = "Search index rebuild after the move"
+    agents[2].title = "Search index cleanup of old rows"
+    #expect(
+        agents.map { $0.shortName(among: agents) }
+            == agents.map(\.kind.displayName).enumerated().map {
+                $1 + [" billing export", " search index rebuild", " search index cleanup"][$0]
+            })
+    agents[2].title = agents[1].title
+    #expect(agents[1].shortName(among: agents) == agents[1].spokenName, "two agents share the whole title")
+    agents[0].title = "Docs"
+    #expect(agents[0].shortName(among: agents) == agents[0].spokenName)
+}

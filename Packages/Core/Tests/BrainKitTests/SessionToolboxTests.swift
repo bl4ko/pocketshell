@@ -160,7 +160,7 @@ private func object(_ json: String) -> [String: Any] {
             + "tab 3 \"herdr\" (Herdr, waiting); tmux window 0 \"backups\" in ops (unseen); tmux window 0 \"zsh\" in work; "
             + "tmux window 1 \"build\" in work (busy); "
             + "Herdr workspace 1 \"infra\": tab 1 \"deploy\" (2 panes, waiting), tab 2 \"logs\"; "
-            + "Herdr pane \"reviewer\" in infra tab deploy (codex, waiting); Herdr pane \"server\" in infra tab deploy; "
+            + "Herdr pane \"reviewer\" in infra tab deploy (codex, waiting); Herdr pane \"server\" in infra tab deploy (no agent); "
             + "Herdr workspace 2 \"pocketshell\": tab 1 \"1\" (claude, done).]"
     )
     await harness.toolbox.listAgents()
@@ -420,7 +420,9 @@ private func object(_ json: String) -> [String: Any] {
     _ = await harness.confirm()
     #expect(harness.closed == ["t2"])
 
-    #expect(await harness.call("close", #"{"target":"tmux window api"}"#).contains("Its programs stop."))
+    #expect(
+        await harness.call("close", #"{"target":"tmux window api"}"#).contains(
+            "is working in the api tmux window in work right now."))
     #expect(!harness.sent.contains { $0.contains("kill-window") })
     _ = await harness.confirm()
     #expect(harness.sent.last?.contains("kill-window -t '@7'") == true)
@@ -555,4 +557,52 @@ private func object(_ json: String) -> [String: Any] {
     #expect(AgentToolbox.done("Sent.") == #"{"done":"Sent."}"#)
     #expect(AgentToolbox.done("Opened.", ["opened": "shell_tab"]) == #"{"done":"Opened.","opened":"shell_tab"}"#)
     #expect(ViewAction.allCases.allSatisfy { $0.acknowledgement.split(separator: " ").count <= 3 })
+}
+
+@MainActor
+@Test func closeTakesEverySpokenNameAndIdForExactlyThatSession() async throws {
+    let harness = try Harness()
+    await harness.toolbox.listAgents()
+    let sessions = try #require(harness.toolbox.sessions?.sessions)
+    for session in sessions {
+        for name in [session.spokenName, session.id] {
+            _ = await harness.call("close", AgentToolbox.json(["target": name]))
+            #expect(harness.toolbox.gate.pending?.action == .session(.close(target: session.id)), "\(name)")
+            harness.toolbox.gate.cancel()
+        }
+    }
+    for (id, target) in [("tmux:%3", "tab:t1"), ("herdr:default:w1:p3", "herdr-pane:default:w1:p3")] {
+        _ = await harness.call("skip_permissions", AgentToolbox.json(["agent": id]))
+        #expect(harness.toolbox.gate.pending?.action == .session(.skipPermissions(target: target)), "\(id)")
+        harness.toolbox.gate.cancel()
+    }
+    for gone in ["window:@2", "tmux:%2", "tab:t9"] {
+        #expect(await harness.call("close", AgentToolbox.json(["target": gone])).contains("Nothing matches"), "\(gone)")
+        #expect(await harness.call("close_agent", AgentToolbox.json(["agent": gone])).contains("error"), "\(gone)")
+    }
+    #expect(harness.toolbox.gate.pending == nil)
+}
+
+@MainActor
+@Test func anOrderAboutATabNeverEndsTheWindowItShowsWithoutAQuestion() async throws {
+    let harness = try Harness()
+    func close(_ turn: String, _ target: String) async -> String? {
+        harness.toolbox.spokenTurns = [turn]
+        let result = object(await harness.call("close", AgentToolbox.json(["target": target])))
+        harness.toolbox.gate.cancel()
+        return result["announcement"] as? String ?? result["status"] as? String
+    }
+    #expect(await close("close the api tab", "api tab in tmux work") == "Closing the api tab in tmux work.")
+    #expect(await close("close the api tab", "window:@7") == "needs_confirmation")
+    #expect(await close("close the api window", "window:@7") == "Closing the api tmux window in work.")
+    #expect(await close("close build", "build tmux window in work") == "needs_confirmation", "it has two panes")
+    #expect(await close("close the build window", "window:@4") == "Closing the build tmux window in work.")
+    #expect(await close("close that one", "herdr-tab:default:w2:t1") == "needs_confirmation")
+}
+
+@MainActor
+@Test func aRunningProgramIsNoRivalWhenAnAgentIsInterrupted() async throws {
+    let harness = try Harness()
+    harness.toolbox.spokenTurns = ["interrupt it"]
+    #expect(await harness.call("send_key", #"{"key":"esc","target":"it"}"#).contains("Interrupting the api tab"))
 }

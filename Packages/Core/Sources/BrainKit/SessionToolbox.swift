@@ -278,7 +278,7 @@ public final class SessionToolbox {
     public private(set) var layout = HostLayout()
     public private(set) var ingested = false
     public var spokenTurns: [String]?
-    private var agents: [BrainAgent] = []
+    private(set) var agents: [BrainAgent] = []
     let io: IO
 
     public init(io: IO) {
@@ -359,6 +359,7 @@ public final class SessionToolbox {
                 guard let question = await self.keyQuestion(key, session) else {
                     return .done(await self.perform(action, refresh: refresh))
                 }
+                if let unsure = self.unsure(key, session, target) { return .done(unsure) }
                 return .confirm(action, question: question)
             }
         case "new_session":
@@ -367,13 +368,11 @@ public final class SessionToolbox {
             guard let name = string("name") else { return .done(Self.error("name is empty")) }
             return await withTarget(target, refresh: refresh) { .done(await self.rename($0, to: name)) }
         case "close":
-            return await withTarget(target, refresh: refresh) { session in
-                let stops = session.kind == .tab ? "" : " Its programs stop."
-                return .confirm(
-                    .close(target: session.id), question: "Should I close the \(session.spokenName)?\(stops)")
+            return await withExactTarget(target, refresh: refresh) { session in
+                .confirm(.close(target: session.id), question: self.closeQuestion(session))
             }
         case "skip_permissions":
-            return await withAgentTarget(target, refresh: refresh) { session in
+            return await withExactTarget(target, refresh: refresh, among: { $0.agent != nil }) { session in
                 let what =
                     session.agent == AgentKind.codex.rawValue ? "give Codex full access" : "turn off permission prompts"
                 return .confirm(
@@ -939,13 +938,13 @@ public final class SessionToolbox {
         switch SessionResolver.resolve(name, in: sessions) {
         case .found(let session): return await body(session)
         case .ambiguous(let options):
-            return .done(Self.error("Which one? " + options.prefix(6).map(\.spokenName).joined(separator: ", ")))
+            return .done(Self.which(options))
         case .none:
             await refresh()
             switch SessionResolver.resolve(name, in: sessions) {
             case .found(let session): return await body(session)
             case .ambiguous(let options):
-                return .done(Self.error("Which one? " + options.prefix(6).map(\.spokenName).joined(separator: ", ")))
+                return .done(Self.which(options))
             case .none:
                 if case .found(let agent) = AgentResolver.resolve(name, in: agents), let session = session(for: agent) {
                     return await body(session)
@@ -956,16 +955,34 @@ public final class SessionToolbox {
         }
     }
 
-    private func withAgentTarget(
-        _ name: String?, refresh: @MainActor () async -> Void, _ body: (BrainSession) async -> Outcome
+    private func withExactTarget(
+        _ name: String?, refresh: @MainActor () async -> Void, among pool: (BrainSession) -> Bool = { _ in true },
+        _ body: (BrainSession) async -> Outcome
     ) async -> Outcome {
-        if case .found(let agent) = AgentResolver.resolve(name, in: agents), let session = session(for: agent) {
-            return await body(session)
+        var match = exact(name, among: pool)
+        if case .none = match {
+            await refresh()
+            match = exact(name, among: pool)
         }
-        return await withTarget(name, refresh: refresh, body)
+        switch match {
+        case .found(let session): return await body(session)
+        case .unsure(let options): return .done(Self.which(options))
+        case .none:
+            return .done(
+                Self.error("Nothing matches \(name ?? "the current tab"). Call list_sessions to see the names."))
+        }
     }
 
-    private func session(for agent: BrainAgent) -> BrainSession? {
+    private func unsure(_ key: SessionKey, _ session: BrainSession, _ name: String?) -> String? {
+        switch key {
+        case .esc, .ctrlC: unsure(session, name, among: { $0.agent != nil && $0.status == .busy })
+        case .enter: unsure(session, name, among: { $0.status == .waiting })
+        case .ctrlD: unsure(session, name, among: { _ in true })
+        case .shiftTab, .tab, .up, .down, .left, .right: nil
+        }
+    }
+
+    func session(for agent: BrainAgent) -> BrainSession? {
         let all = sessions
         switch agent.location {
         case .tmux(_, _, let windowID, _):
@@ -1026,14 +1043,17 @@ public final class SessionToolbox {
         tool(
             "close",
             "Close a tab, or end a tmux window or session, or a Herdr workspace, tab, or pane. Closing an app tab that "
-                + "shows tmux or Herdr keeps the window running.",
-            ["target": targetParameter]),
+                + "shows tmux or Herdr keeps the window running. To close only one side of a split, pass that pane.",
+            ["target": exactTargetParameter]),
         tool(
             "skip_permissions",
             "Restart Claude without permission prompts, or give Codex full access, for an agent.",
             [
                 "agent": .object([
-                    "type": "string", "description": "Agent or tab name. Omit for the agent in the current tab.",
+                    "type": "string",
+                    "description": .string(
+                        "The exact name or id of the agent or tab. Omit only when the user said \"this one\" or \"the "
+                            + "current one\"."),
                 ])
             ]),
         tool(
@@ -1057,6 +1077,14 @@ public final class SessionToolbox {
                 + "Omit for the current tab."),
     ])
 
+    nonisolated private static let exactTargetParameter: JSONValue = .object([
+        "type": "string",
+        "description": .string(
+            "The exact name or id of the tab, window, pane, session, or workspace the user means, for example \"build "
+                + "tab\"; after your own offer to close one, that one. Omit only when the user said \"this one\" or "
+                + "\"the current one\"."),
+    ])
+
     nonisolated private static func tool(
         _ name: String, _ description: String, _ properties: [String: JSONValue], required: [String] = []
     ) -> ToolDefinition {
@@ -1070,10 +1098,10 @@ public final class SessionToolbox {
     nonisolated public static let prompt = """
         The app also lists every terminal session in notes like "[app: Sessions now: ...]": the app's tabs, tmux \
         windows that no tab shows, and Herdr tabs and split panes. A name in quotes is the session's own name, \
-        "aka" its other name; both match. "This tab" is the current tab. For "the second tab", "tab 2", or "next \
-        tab", pass those words as the target: they mean the Herdr tab bar when the current tab shows Herdr, else \
-        the app's tab strip; "window 2" means the current tmux session's window. You can show, \
-        read, type into, open, rename, and close any of them with the session tools. Use read_screen to answer what \
+        "aka" its other name; both match. A pane marked "no agent" is a plain shell. "This tab" is the current tab. \
+        For "the second tab", "tab 2", or "next tab", pass those words as the target: they mean the Herdr tab bar \
+        when the current tab shows Herdr, else the app's tab strip; "window 2" means the current tmux session's \
+        window. You can show, read, type into, open, rename, and close any of them with the session tools. Use read_screen to answer what \
         a tab or window shows, and summarize it. When the user asks for a new tab, call new_session without a kind \
         unless they name one; pass a folder name as directory when they name a folder.
         """

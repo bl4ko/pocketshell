@@ -198,7 +198,11 @@ final class VoiceBrainSession: ObservableObject {
             live.scrub = { LogScrubber.scrub($0, secrets: secrets) }
             live.history = { [weak brain] in brain?.liveHistory ?? [] }
             brain.live = live
+            live.onNotice = { [weak brain] in brain?.record(.notice($0)) }
         }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+            (audio as? DuplexAudio)?.onRestart = { [weak brain] in brain?.record(.notice("audio engine restarted")) }
+        #endif
         let providers = BrainSettings.providers(selection)
         brain.providers = providers
         brain.readsReplies = BrainSettings.readsReplies

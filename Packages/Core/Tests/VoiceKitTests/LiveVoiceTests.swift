@@ -53,7 +53,15 @@ private final class LiveRig {
         socket.push(String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self))
     }
 
+    func quiet(_ seconds: TimeInterval) {
+        for _ in 0..<Int((seconds * 10).rounded()) {
+            push(["type": "session.output_audio.delta", "delta": pcm(samples: 2400, value: 0).base64EncodedString()])
+        }
+    }
+
     func playOut() async {
+        quiet(0.6)
+        _ = await eventually { self.voice.silence >= 0.59 }
         line.playAll()
         try? await Task.sleep(for: .milliseconds(20))
         time += LiveVoice.segmentGap + 0.1
@@ -137,6 +145,8 @@ private final class LiveRig {
         #expect(await eventually { rig.read.count == 1 })
         await rig.say("Should I close Claude in api?")
         if isPlayed {
+            rig.quiet(0.1)
+            #expect(await eventually { rig.voice.silence > 0 })
             rig.line.playAll()
             try? await Task.sleep(for: .milliseconds(30))
         }
@@ -238,11 +248,15 @@ private final class LiveRig {
     #expect(rig.log.heard(2) == "The tests pass")
     #expect(rig.line.stopCount > 0)
     let before = rig.line.scheduled.count
-    rig.time += 0.1
+    rig.time += 3
     rig.sound(0.1)
-    try? await Task.sleep(for: .milliseconds(60))
-    #expect(rig.line.scheduled.count == before)
-    rig.time += LiveVoice.cutGap + 0.1
+    rig.quiet(0.4)
+    #expect(await eventually { rig.voice.silence > 0.39 })
+    rig.push(["type": "session.output_transcript.delta", "delta": " and the header"])
+    rig.sound(0.5)
+    #expect(await eventually { rig.voice.silence == 0 })
+    #expect(rig.line.scheduled.count == before, "neither a late piece nor a pause of the text ends the cut")
+    rig.quiet(LiveVoice.cutGap)
     await rig.say("Yes?")
     #expect(rig.line.scheduled.count > before)
 }
@@ -485,4 +499,159 @@ private final class LiveRig {
     #expect(abs(start(100, 102.5) - 101) < 0.03)
     var off = PhraseRepair(watch: nil)
     #expect(off.event(.spoken(start: 100, end: 102.5)) == .spoken(start: 100, end: 102.5))
+}
+
+@MainActor
+@Test func aNewTextRightAfterTheCutTextIsHeardFromItsFirstWord() async {
+    let rig = LiveRig()
+    await rig.start()
+    rig.voice.stream("The homepage image build worked and the changes are merged.", reply: 2)
+    rig.voice.finish()
+    await rig.say("The homepage")
+    rig.voice.stop()
+    #expect(await eventually { rig.read.last == LiveVoice.stopReading }, "GPT-Live goes back to the text otherwise")
+    let before = rig.line.scheduled.count
+    rig.voice.speak("Codex finished.")
+    for (words, seconds) in [(" image", 0.3), (" build", 0.2)] {
+        rig.push(["type": "session.output_transcript.delta", "delta": words])
+        rig.sound(seconds)
+    }
+    try? await Task.sleep(for: .milliseconds(40))
+    #expect(rig.line.scheduled.count == before)
+    await rig.say(" Codex")
+    await rig.say(" finished.", seconds: 1)
+    await rig.playOut()
+    #expect(await eventually { rig.log.heard(nil) == "Codex finished. " })
+}
+
+@MainActor
+@Test func aNotAfterACutIsNeverLeftOut() async {
+    let old = "The homepage image build worked and the notes are merged. I am not done."
+    for deltas in [
+        ["I am not closing Claude in api."], [" Not", " closing", " Claude", " in", " api."],
+        [" I", " am", " not", " closing", " Claude", " in", " api."],
+        [" image", " not", " closing", " Claude", " in", " api."],
+        [" image build", " I am not closing Claude in api."],
+    ] {
+        let rig = LiveRig()
+        await rig.start()
+        rig.voice.stream(old, reply: 2)
+        rig.voice.finish()
+        await rig.say("The homepage")
+        rig.voice.stop()
+        rig.voice.speak("Closing Claude in api.")
+        for delta in deltas { rig.push(["type": "session.output_transcript.delta", "delta": delta]) }
+        rig.sound(2)
+        await rig.playOut()
+        rig.voice.reportSpoken()
+        rig.time += LiveVoice.settleTimeout + 0.5
+        let said = await eventually {
+            rig.log.events.contains { event in
+                guard case .said(let words) = event else { return false }
+                return words.lowercased().contains("not closing")
+            }
+        }
+        #expect(said, "\(deltas)")
+        #expect(rig.log.heard(nil).isEmpty, "\(deltas)")
+    }
+}
+
+@MainActor
+@Test func aTextWaitsWhileTheCutTextStillArrives() async {
+    let rig = LiveRig()
+    await rig.start()
+    rig.voice.stream("The homepage image build worked and the changes are merged.", reply: 2)
+    rig.voice.finish()
+    await rig.say("The homepage")
+    rig.voice.stop()
+    rig.voice.speak("Codex finished.")
+    #expect(await eventually { rig.read.contains { $0.contains("Codex finished.") } })
+    for _ in 0..<3 {
+        rig.time += LiveVoice.sayTimeout * 0.6
+        rig.sound(0.2)
+        try? await Task.sleep(for: .milliseconds(30))
+    }
+    #expect(rig.voice.lastError == nil)
+    #expect(rig.voice.isLive)
+}
+
+@MainActor
+@Test func aCutTextThatIsReadAgainIsHeard() async {
+    let rig = LiveRig()
+    await rig.start()
+    rig.voice.speak("Closing the website session.")
+    #expect(await eventually { rig.read.count == 1 })
+    await rig.say("Closing the")
+    rig.voice.stop()
+    rig.voice.speak("Closing the website session.")
+    let before = rig.line.scheduled.count
+    rig.push(["type": "session.output_transcript.delta", "delta": " website"])
+    rig.sound(0.2)
+    try? await Task.sleep(for: .milliseconds(40))
+    #expect(rig.line.scheduled.count == before)
+    await rig.say(" Closing the website session.")
+    await rig.playOut()
+    #expect(await eventually { rig.log.heard(nil) == "Closing the website session. " })
+}
+
+@MainActor
+@Test func latePiecesOfSoundPlayWithoutAGap() async {
+    let rig = LiveRig()
+    await rig.start()
+    var notices: [String] = []
+    rig.voice.onNotice = { notices.append($0) }
+    func piece(at time: TimeInterval) async -> TimeInterval {
+        rig.time = time
+        let count = rig.line.scheduled.count
+        rig.sound(0.1)
+        #expect(await eventually { rig.line.scheduled.count == count + 1 })
+        let buffer = rig.line.scheduled[count]
+        return Double(buffer.frameLength) / buffer.format.sampleRate
+    }
+    #expect(abs(await piece(at: 1000) - 0.1 - LiveVoice.firstCushion) < 0.001)
+    for (index, late) in [0.02, 0.15, 0, 0.19, 0.08].enumerated() {
+        let length = await piece(at: 1000 + Double(index + 1) * 0.1 + late)
+        #expect(abs(length - 0.1) < 0.001, "late by \(late) s")
+    }
+    let length = await piece(at: 1001.1)
+    #expect(length > 0.1 + LiveVoice.firstCushion, "after a gap the cushion is larger")
+    rig.voice.stop()
+    #expect(notices.count == 1 && notices[0].contains("1 gaps"))
+}
+
+@MainActor
+@Test func aStalledConnectionDoesNotEndTheText() async {
+    let rig = LiveRig()
+    await rig.start()
+    rig.voice.speak("Closing the website session.")
+    #expect(await eventually { rig.read.count == 1 })
+    await rig.say("Closing the website session.")
+    rig.line.playAll()
+    try? await Task.sleep(for: .milliseconds(20))
+    rig.time += LiveVoice.segmentGap + 0.4
+    try? await Task.sleep(for: .milliseconds(40))
+    #expect(rig.log.heard(nil).isEmpty, "the end of its sound is still on the way")
+    rig.sound(0.5)
+    #expect(await eventually { rig.line.scheduled.count == 2 })
+    await rig.playOut()
+    #expect(await eventually { rig.log.heard(nil) == "Closing the website session. " })
+}
+
+@MainActor
+@Test func theLagStartsWhenTheSoundEndedAndNotWhenItArrived() async {
+    let rig = LiveRig()
+    await rig.start()
+    var lag: TimeInterval?
+    let log = rig.voice.onEvent
+    rig.voice.onEvent = { [weak rig] event in
+        if case .heard = event { lag = rig?.voice.lag }
+        log?(event)
+    }
+    rig.voice.speak("Closing the website session.")
+    #expect(await eventually { rig.read.count == 1 })
+    await rig.say("Closing the website session.")
+    rig.time += 3
+    await rig.playOut()
+    #expect(await eventually { lag != nil })
+    #expect(lag! < 1, "the sound came in one burst and played for three seconds")
 }

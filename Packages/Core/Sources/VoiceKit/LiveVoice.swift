@@ -98,6 +98,38 @@
             words(said).joined() == words(text).joined()
         }
 
+        static func letters(_ text: String) -> String { words(text).joined() }
+
+        /// The part of a cut text that was not said yet. Letters, because a transcript can split or join words, but
+        /// matched from word to word: the "not" of a new sentence is not the start of "notes".
+        struct CutRest {
+            private let letters: Substring
+            /// Where a word starts, and the end.
+            private let borders: Set<Int>
+
+            init(_ text: String, said: String) {
+                let words = GPTLive.words(text)
+                let all = words.joined()
+                let said = GPTLive.letters(said)
+                // The same text can be read again at once, so its beginning is not part of the rest.
+                let skipped = all.hasPrefix(said) ? said.count : 0
+                letters = all.dropFirst(skipped)
+                var borders: Set<Int> = [0]
+                var end = 0
+                for word in words {
+                    end += word.count
+                    if end >= skipped { borders.insert(end - skipped) }
+                }
+                self.borders = borders
+            }
+
+            /// Whether `said` is somewhere in the rest. Its last word can be incomplete.
+            func contains(_ said: String) -> Bool { borders.contains { letters.dropFirst($0).hasPrefix(said) } }
+
+            /// Whether `said` is exactly the next words.
+            func begins(with said: String) -> Bool { letters.hasPrefix(said) && borders.contains(said.count) }
+        }
+
         /// The least time a voice needs to say `text`: nobody speaks 20 letters in a second.
         static func shortestSpeech(_ text: String) -> TimeInterval {
             Double(words(text).joined().count) / 20
@@ -187,11 +219,22 @@
         public var scrub: @MainActor (String) -> String = { $0 }
         public private(set) var isSpeaking = false
         public private(set) var lastError: String?
+        /// Gaps in the sound, for the conversation log.
+        public var onNotice: ((String) -> Void)?
 
         static let voiced: Float = 0.0046
-        static let hang: TimeInterval = 0.3
+        /// Seconds of received silence that are still played after speech.
+        static let hang: TimeInterval = 0.5
         static let segmentGap: TimeInterval = 0.6
-        static let cutGap: TimeInterval = 0.25
+        /// Received silence that ends what was cut: a text of the app has pauses of its own, the voice's words are shorter.
+        static let cutGap: TimeInterval = 0.7
+        static let ownCutGap: TimeInterval = 0.4
+        /// The sound arrives in 100 ms pieces in real time, so without a cushion every late piece is a gap.
+        static let firstCushion: TimeInterval = 0.2
+        static let maxCushion: TimeInterval = 0.5
+        static let stallTimeout: TimeInterval = 2.5
+        static let stopReading =
+            "Stop reading the last text now and do not continue it later. Answer the user as usual."
         static let startTimeout: TimeInterval = 6
         static let sayTimeout: TimeInterval = 6
         static let settleTimeout: TimeInterval = 2.5
@@ -217,6 +260,16 @@
             var played: TimeInterval = 0
         }
 
+        /// The rest of a cut text still arrives for a while and must not be heard.
+        private struct Cut {
+            /// Nil for the voice's own words.
+            var rest: GPTLive.CutRest?
+            var gap: TimeInterval
+            var words = ""
+            /// Words since the last sound: they belong to what comes next.
+            var fresh = ""
+        }
+
         private enum Link { case off, connecting, ready, resting, failed }
         private var link = Link.off
         private var linkSince: TimeInterval = 0
@@ -239,12 +292,20 @@
         private var streaming: (text: String, reply: Int)?
         private var segment = ""
         private var segmentOpen = false
-        private var dropping = false
+        private var cut: Cut?
         private var withdrawn: [String] = []
         private var lastVoiced: TimeInterval = -.infinity
         private var lastUse: TimeInterval = 0
+        private var lastReceived: TimeInterval = -.infinity
+        /// Seconds of silence received since the last voiced sound. Unlike the clock it does not count a late piece.
+        private(set) var silence: TimeInterval = .infinity
         private var playing = 0
+        private var voicedPlaying = 0
         private var generation = 0
+        private var playEnd: TimeInterval = -.infinity
+        private var inRun = false
+        private var cushion = LiveVoice.firstCushion
+        private var gaps: (count: Int, seconds: TimeInterval) = (0, 0)
 
         public init(
             apiKey: String, connect: @escaping SonioxConnect = WebSocketConnection.connect,
@@ -336,8 +397,11 @@
         public func stop() {
             queue = []
             streaming = nil
-            if segmentOpen || playing > 0 { dropping = true }
             let silent = segment.isEmpty && active?.said.isEmpty != false && active?.played == 0
+            if segmentOpen || playing > 0 {
+                startCut(silent ? nil : active?.item.text, said: (active?.said ?? "") + segment)
+                if active != nil, !silent { send("session.instructions.append", content: Self.stopReading) }
+            }
             reportSpoken()
             reported = false
             segment = ""
@@ -356,7 +420,7 @@
             reported = true
             var said = ((active?.said ?? "") + " " + segment).trimmingCharacters(in: .whitespacesAndNewlines)
             guard let active, let reply = active.item.reply else {
-                if let active, playing == 0, wasSpoken(active, said: said) {
+                if let active, voicedPlaying == 0, silence > 0, wasSpoken(active, said: said) {
                     // A quick answer comes before the quiet that ends the text.
                     lag = max(0, clock() - lastVoiced)
                     onEvent?(.heard(active.item.original + " ", reply: nil))
@@ -436,9 +500,12 @@
         }
 
         private func closeSegmentIfQuiet(_ now: TimeInterval) {
-            let quiet = playing == 0 ? now - lastVoiced : 0
-            if segmentOpen, quiet > Self.segmentGap {
+            let quiet = voicedPlaying == 0 ? now - lastVoiced : 0
+            // No sound at all is a stalled connection, not the end of the words.
+            let ended = silence >= Self.hang || now - lastReceived > Self.stallTimeout
+            if segmentOpen, quiet > Self.segmentGap, ended {
                 segmentOpen = false
+                noteGaps()
                 let said = segment.trimmingCharacters(in: .whitespacesAndNewlines)
                 segment = ""
                 if active != nil {
@@ -567,7 +634,7 @@
             streaming = nil
             segment = ""
             segmentOpen = false
-            dropping = false
+            cut = nil
             withdrawn = []
             close(to: error.kind == .auth ? .off : .failed)
             stopPlayback()
@@ -596,15 +663,17 @@
             case "session.output_audio.delta":
                 if let text = event["delta"] as? String, let data = Data(base64Encoded: text) { play(data) }
             case "session.output_transcript.delta":
-                // The words of a new text come before its sound, which ends the dropping otherwise.
-                if dropping, clock() - lastVoiced >= Self.cutGap { dropping = false }
-                guard !dropping, let delta = event["delta"] as? String, !delta.isEmpty else { return }
+                guard var delta = event["delta"] as? String, !delta.isEmpty else { return }
+                if let cut {
+                    guard let new = newWords(after: cut, delta) else { return }
+                    self.cut = nil
+                    delta = new
+                }
                 segment += delta
                 if let index = withdrawn.firstIndex(where: { Self.begins(segment, $0) }) {
-                    withdrawn.remove(at: index)
+                    startCut(withdrawn.remove(at: index), said: segment)
                     segment = ""
                     segmentOpen = false
-                    dropping = true
                     stopPlayback()
                     settle()
                     return
@@ -641,42 +710,112 @@
             }
         }
 
+        private func startCut(_ text: String?, said: String) {
+            cut = Cut(rest: text.map { .init($0, said: said) }, gap: text == nil ? Self.ownCutGap : Self.cutGap)
+        }
+
+        /// The words after a cut that are not the cut text anymore, nil while they still are.
+        private func newWords(after cut: Cut, _ delta: String) -> String? {
+            if silence >= cut.gap { return cut.fresh + delta }
+            let words = cut.words + delta
+            self.cut?.words = words
+            self.cut?.fresh += delta
+            guard let rest = cut.rest, !rest.contains(GPTLive.letters(words)) else { return nil }
+            // The new text can follow without a pause. Only the next words of the cut text may be left out before it:
+            // any other word, such as a "not", must stay, or the text would count as heard.
+            let spoken = words.split(separator: " ")
+            let start = active.flatMap { next in
+                spoken.indices.first {
+                    rest.begins(with: GPTLive.letters(spoken[..<$0].joined(separator: " ")))
+                        && GPTLive.letters(next.item.text)
+                            .hasPrefix(GPTLive.letters(spoken[$0...].joined(separator: " ")))
+                }
+            }
+            return spoken[(start ?? 0)...].joined(separator: " ")
+        }
+
         private func play(_ data: Data) {
             guard let buffer = PCM.floatBuffer(s16le: data, sampleRate: GPTLive.rate) else { return }
             let now = clock()
             let voiced = PCM.level(buffer) / 5 > Self.voiced
-            if voiced {
-                if dropping, now - lastVoiced < Self.cutGap {
+            let seconds = Double(buffer.frameLength) / buffer.format.sampleRate
+            let before = silence
+            lastReceived = now
+            silence = voiced ? 0 : silence + seconds
+            if let cut {
+                guard voiced else { return }
+                guard before >= cut.gap else {
+                    self.cut?.fresh = ""
+                    // The next text waits for its turn: its time to begin starts after the old one.
                     lastVoiced = now
                     return
                 }
-                dropping = false
+                self.cut = nil
+                segment = cut.fresh
+                if !segment.isEmpty { onEvent?(.saying(segment)) }
+            }
+            if voiced {
                 lastVoiced = now
                 segmentOpen = true
-            } else if dropping || now - lastVoiced > Self.hang {
+            } else if before >= Self.hang {
+                inRun = false
                 return
             }
-            let generation = generation
-            let seconds = voiced ? Double(buffer.frameLength) / buffer.format.sampleRate : 0
-            playing += 1
-            let scheduled =
-                line()?.schedule(buffer) { [weak self] in
-                    Task { @MainActor in self?.played(generation, seconds: seconds) }
-                } ?? false
-            if !scheduled { played(generation, seconds: 0) }
+            schedule(buffer, seconds: seconds, voiced: voiced, now: now)
             settle()
             if voiced { onEvent?(.level(PCM.level(buffer))) }
         }
 
-        private func played(_ value: Int, seconds: TimeInterval) {
+        private func schedule(_ buffer: AVAudioPCMBuffer, seconds: TimeInterval, voiced: Bool, now: TimeInterval) {
+            var lead: TimeInterval = 0
+            if now >= playEnd {
+                if inRun {
+                    let late = now - playEnd
+                    gaps = (gaps.count + 1, gaps.seconds + late)
+                    cushion = min(Self.maxCushion, cushion + max(0.1, late))
+                }
+                lead = cushion
+            }
+            let generation = generation
+            playing += 1
+            if voiced { voicedPlaying += 1 }
+            let sound = lead > 0 ? PCM.delayed(buffer, by: lead) ?? buffer : buffer
+            let scheduled =
+                line()?.schedule(sound) { [weak self] in
+                    Task { @MainActor in self?.played(generation, seconds: seconds, voiced: voiced) }
+                } ?? false
+            inRun = scheduled
+            if scheduled {
+                playEnd = max(now, playEnd) + lead + seconds
+            } else {
+                played(generation, seconds: 0, voiced: voiced)
+            }
+        }
+
+        private func played(_ value: Int, seconds: TimeInterval, voiced: Bool) {
             guard value == generation else { return }
-            active?.played += seconds
             playing = max(0, playing - 1)
+            guard voiced else { return }
+            voicedPlaying = max(0, voicedPlaying - 1)
+            lastVoiced = clock()
+            active?.played += seconds
+        }
+
+        private func noteGaps() {
+            guard gaps.count > 0 else { return }
+            onNotice?(
+                String(
+                    format: "live voice sound: %d gaps, %.2f s, cushion now %.2f s", gaps.count, gaps.seconds, cushion))
+            gaps = (0, 0)
         }
 
         private func stopPlayback() {
             generation += 1
             playing = 0
+            voicedPlaying = 0
+            playEnd = -.infinity
+            inRun = false
+            noteGaps()
             line()?.stop()
         }
 

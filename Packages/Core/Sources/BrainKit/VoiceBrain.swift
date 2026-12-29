@@ -457,6 +457,13 @@ public final class VoiceBrain: ObservableObject {
             break
         }
         switch event {
+        case .partial(let text) where !text.isEmpty && !Self.hasWords(text):
+            // Room noise comes as a bare "." and must not stop the voice.
+            break
+        case .phrase(let text) where !Self.hasWords(text):
+            spoken = nil
+            partialSince = nil
+            feed(.userPartial(""))
         case .partial(let text):
             if text.isEmpty {
                 partialSince = nil
@@ -497,6 +504,8 @@ public final class VoiceBrain: ObservableObject {
             caption = Caption(.app, message)
         }
     }
+
+    private static func hasWords(_ text: String) -> Bool { text.contains { $0.isLetter || $0.isNumber } }
 
     private func answersPrompt(_ text: String, start: TimeInterval?) -> Bool {
         guard let start, let done = asking?.done, start >= done else { return false }

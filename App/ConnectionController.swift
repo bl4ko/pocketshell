@@ -95,6 +95,7 @@ final class ConnectionController: ObservableObject {
     }
 
     private var retryTask: Task<Void, Never>?
+    private var herdrReattach: Task<Bool, Never>?
     private var pendingShell: PendingShell?
     private var cloneTag: String?
     private var shellGeneration = 0
@@ -146,7 +147,7 @@ final class ConnectionController: ObservableObject {
             self.pathObserverID = nil
         }
         _ = machine.handle(.userDisconnect)
-        if let session = herdrTarget?.session {
+        if let session = herdrServer {
             await herdr.zoom.setFocusMode(false, session: session, exec: herdrZoomExec)
         }
         bridge.sendToHost = nil
@@ -199,7 +200,13 @@ final class ConnectionController: ObservableObject {
 
     var isMultiplexerAttached: Bool { isTmuxAttached || isHerdrAttached }
 
-    var herdrMachine: HerdrMachine? { herdrTarget?.session.machine }
+    var herdrMachine: HerdrMachine? { herdrServer?.machine }
+
+    /// The server on screen. `herdrTarget` is the one the tab belongs to.
+    var herdrServer: HerdrServer? {
+        guard let own = herdrTarget?.session else { return nil }
+        return herdr.screen.machine.map(HerdrServer.machine) ?? own
+    }
 
     var tmuxTarget: (session: String, windowIndex: Int?, windowID: String?)? {
         if case .tmux(let session, let windowIndex, let windowID) = pendingShell {
@@ -349,13 +356,17 @@ final class ConnectionController: ObservableObject {
     }
 
     func currentHerdrSnapshot(force: Bool = false) async -> HerdrSnapshot? {
-        guard let connection, case .herdr(let session, _) = pendingShell else { return nil }
+        guard let session = herdrServer else { return nil }
         let lastHash = force ? nil : (herdr.snapshot != nil ? herdr.snapshotHash : nil)
-        guard
-            let output = try? await connection.exec(
-                Herdr.deltaSnapshotCommand(session: session, lastHash: lastHash), timeout: 12),
-            let delta = Herdr.parseDeltaSnapshot(output)
-        else { return nil }
+        let output = await herdr.screen.read(Herdr.deltaSnapshotCommand(session: session, lastHash: lastHash)) {
+            [connection] in try? await connection?.exec($0, timeout: 12)
+        }
+        if herdr.screen.takeNeedsPrivateClient(), await reattachHerdr() { return nil }
+        guard herdrServer?.key == session.key else {
+            await followHerdrScreen(from: session)
+            return await currentHerdrSnapshot(force: true)
+        }
+        guard let output, let delta = Herdr.parseDeltaSnapshot(output) else { return nil }
         let snapshot: HerdrSnapshot
         switch delta {
         case .unchanged:
@@ -366,7 +377,9 @@ final class ConnectionController: ObservableObject {
             herdr.snapshotHash = hash
         }
         herdr.snapshotUpdatedAt = Date()
-        pendingShell = .herdr(session: session, workspaceID: snapshot.focusedWorkspaceID)
+        if case .herdr(let own, _) = pendingShell, own.key == session.key {
+            pendingShell = .herdr(session: own, workspaceID: snapshot.focusedWorkspaceID)
+        }
         if herdr.snapshot != snapshot { herdr.snapshot = snapshot }
         return snapshot
     }
@@ -402,7 +415,7 @@ final class ConnectionController: ObservableObject {
     }
 
     func createInHerdr(_ creation: HerdrCreation, onCreated: () -> Void) async -> String? {
-        guard phase == .attached, let session = herdrTarget?.session, let connection else {
+        guard phase == .attached, let session = herdrServer, let connection else {
             return "PocketShell is not connected to Herdr."
         }
         let generation = shellGeneration
@@ -433,16 +446,8 @@ final class ConnectionController: ObservableObject {
     }
 
     func herdrExec(_ command: (HerdrServer) -> String) async -> String? {
-        guard let connection, case .herdr(let session, _) = pendingShell else { return nil }
+        guard let connection, let session = herdrServer else { return nil }
         return try? await connection.exec(command(session))
-    }
-
-    func focusHerdrWorkspace(_ workspaceID: String) async {
-        guard let connection, case .herdr(let session, _) = pendingShell else { return }
-        guard
-            (try? await connection.exec(Herdr.focusWorkspaceCommand(session: session, workspaceID: workspaceID))) != nil
-        else { return }
-        pendingShell = .herdr(session: session, workspaceID: workspaceID)
     }
 
     func herdrTabNames() async -> [String] {
@@ -451,23 +456,18 @@ final class ConnectionController: ObservableObject {
     }
 
     func focusHerdrTab(named spoken: String) async -> Bool {
-        guard let connection, case .herdr(let session, _) = pendingShell,
-            let tab = Herdr.tab(matching: spoken, in: await currentHerdrSnapshot()?.tabs ?? []),
-            (try? await connection.exec(Herdr.focusTabCommand(session: session, tabID: tab.tabID))) != nil
+        guard let snapshot = await currentHerdrSnapshot(), let session = herdrServer,
+            let tab = Herdr.tab(matching: spoken, in: snapshot.tabs ?? [])
         else { return false }
-        pendingShell = .herdr(session: session, workspaceID: tab.workspaceID)
-        return true
+        return await jumpHerdr(to: session, Herdr.focusTabCommand(session: session, tabID: tab.tabID)) == .shown
     }
 
     func focusHerdrAgentNeedingInput() async -> Bool {
-        guard let connection, case .herdr(let session, _) = pendingShell,
-            let snapshot = await currentHerdrSnapshot(),
-            let agent = Herdr.nextAgentNeedingInput(in: snapshot),
-            (try? await connection.exec(
-                Herdr.focusAgentCommand(session: session, paneID: agent.paneID, tabID: agent.tabID))) != nil
+        guard let snapshot = await currentHerdrSnapshot(), let session = herdrServer,
+            let agent = Herdr.nextAgentNeedingInput(in: snapshot)
         else { return false }
-        pendingShell = .herdr(session: session, workspaceID: agent.workspaceID)
-        return true
+        return await jumpHerdr(
+            to: session, Herdr.focusAgentCommand(session: session, paneID: agent.paneID, tabID: agent.tabID)) == .shown
     }
 
     func agentProbe(expectedHerdrPaneID: String? = nil) async -> String? {
@@ -477,10 +477,9 @@ final class ConnectionController: ObservableObject {
         case .tmux(let session, _, _):
             guard let cloneTag else { return nil }
             root = Tmux.panePIDCommand(target: Tmux.cloneName(session: session, clientTag: cloneTag))
-        case .herdr(let session, _):
-            guard session.machine == nil,
-                let output = try? await connection.exec(Herdr.snapshotCommand(session: session)),
-                let pane = Herdr.parseFocusedPaneID(output)
+        case .herdr:
+            guard let pane = await currentHerdrSnapshot()?.focusedPaneID, let session = herdrServer,
+                session.machine == nil
             else { return nil }
             if let expectedHerdrPaneID, pane != expectedHerdrPaneID { return nil }
             root = Herdr.paneShellPIDCommand(session: session, paneID: pane)
@@ -634,7 +633,7 @@ final class ConnectionController: ObservableObject {
             Task { await reconnect() }
         } else if phase == .attached {
             probeConnectionLiveness()
-            if let session = herdrTarget?.session,
+            if let session = herdrServer,
                 herdr.focusMode || !herdr.zoom.owned(session: session).isEmpty
             {
                 Task { await settleHerdrZoom() }
@@ -836,8 +835,13 @@ final class ConnectionController: ObservableObject {
             if let workspaceID {
                 _ = try? await connection.exec(Herdr.focusWorkspaceCommand(session: session, workspaceID: workspaceID))
             }
+            if let shown = herdrServer, shown.key != session.key {
+                await herdr.zoom.release(session: shown, exec: herdrZoomExec)
+            }
             await herdr.zoom.settle(session: session, exec: herdrZoomExec)
-            command = Herdr.attachCommand(session: session)
+            command = herdr.screen.attachCommand(
+                to: session, tag: String(UUID().uuidString.prefix(8)).lowercased())
+            resetHerdrSnapshot()
         case .plain(let plain):
             cloneTag = nil
             command = plain
@@ -845,6 +849,7 @@ final class ConnectionController: ObservableObject {
             cloneTag = nil
             command = nil
         }
+        guard !stopped else { return }
         do {
             let shell = try await connection.openShell(
                 command: command,
@@ -870,7 +875,7 @@ final class ConnectionController: ObservableObject {
             lastErrorMessage = nil
             phase = .attached
             Task { [weak self] in
-                for await chunk in shell.output {
+                for await chunk in shell.output where self?.shellGeneration == generation {
                     self?.bridge.feed(chunk)
                 }
                 await self?.handleStreamEnded(generation: generation)
@@ -878,6 +883,31 @@ final class ConnectionController: ObservableObject {
         } catch {
             handleConnectFailure("\(error)")
         }
+    }
+
+    /// Replaces the client in this tab. A new one always starts on the tab's own server.
+    func reattachHerdr() async -> Bool {
+        if let herdrReattach { return await herdrReattach.value }
+        let task = Task { await openFreshHerdrClient() }
+        herdrReattach = task
+        defer { herdrReattach = nil }
+        return await task.value
+    }
+
+    private func openFreshHerdrClient() async -> Bool {
+        guard !stopped, phase == .attached, case .herdr(let own, _) = pendingShell else { return false }
+        shellGeneration += 1
+        let old = shell
+        shell = nil
+        bridge.sendToHost = nil
+        bridge.resizeHost = nil
+        phase = .connecting
+        await old?.close()
+        guard !stopped else { return false }
+        // The caller focused its target already: a workspace from before would undo that.
+        pendingShell = .herdr(session: own, workspaceID: nil)
+        await openShellAndPump()
+        return phase == .attached
     }
 
     private func prepareHerdr(session: String, using connection: SSHConnection, mayUpdate: Bool = true) async -> Bool {
@@ -980,7 +1010,8 @@ final class ConnectionController: ObservableObject {
 
     private func handleConnectFailure(_ message: String) {
         guard !stopped else { return }
-        applyAction(machine.handle(.connectFailed), message: message)
+        applyAction(
+            machine.handle(machine.state == .connected ? .connectionLost : .connectFailed), message: message)
     }
 
     private func applyAction(_ action: ReconnectMachine.Action, message: String = "connection lost") {

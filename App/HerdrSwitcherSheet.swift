@@ -143,7 +143,7 @@ struct HerdrSwitcherSheet: View {
                             .font(PocketshellTheme.mono(14, weight: .bold))
                             .foregroundStyle(PocketshellTheme.ink)
                             .lineLimit(1)
-                        if let session = controller.herdrTarget?.session.localSession, session != "default" {
+                        if let session = controller.herdrServer?.localSession, session != "default" {
                             Text(session)
                                 .font(PocketshellTheme.mono(11))
                                 .foregroundStyle(PocketshellTheme.muted)
@@ -217,7 +217,7 @@ struct HerdrSwitcherSheet: View {
     private var fleet: HerdrFleet? {
         guard let snapshot = state.snapshot else { return nil }
         return HerdrFleet(
-            hostName: hostName, local: localServer, current: controller.herdrTarget?.session ?? localServer,
+            hostName: hostName, local: localServer, current: controller.herdrServer ?? localServer,
             currentSnapshot: snapshot, others: state.others)
     }
 
@@ -233,7 +233,7 @@ struct HerdrSwitcherSheet: View {
             paneButton(pane, member: member, title: row.title, detail: row.detail, tab: tab)
         } else {
             Button {
-                jump(member, { await controller.focusHerdrTab(id: tab.tabID) }) {
+                jump(member) {
                     Herdr.focusTabCommand(session: $0, tabID: tab.tabID)
                 }
             } label: {
@@ -273,7 +273,7 @@ struct HerdrSwitcherSheet: View {
         tab: HerdrOutline.Tab? = nil
     ) -> some View {
         Button {
-            jump(member, { await controller.focusHerdrPane(pane.paneID) }) { server in
+            jump(member) { server in
                 member.snapshot.map { Herdr.focusCommand(session: server, paneID: pane.paneID, in: $0) }
                     ?? Herdr.zoomFocusCommand(session: server, paneID: pane.paneID)
             }
@@ -389,7 +389,7 @@ struct HerdrSwitcherSheet: View {
     private func workspaceHeader(_ workspace: HerdrOutline.Workspace, member: HerdrFleet.Member) -> some View {
         HStack(spacing: 8) {
             Button {
-                jump(member, { await controller.jumpToHerdrWorkspace(workspace.workspaceID) }) {
+                jump(member) {
                     Herdr.focusWorkspaceCommand(session: $0, workspaceID: workspace.workspaceID)
                 }
             } label: {
@@ -578,26 +578,19 @@ struct HerdrSwitcherSheet: View {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    private func jump(_ action: @escaping () async -> Bool) {
-        Task {
-            if await action() {
-                dismiss()
-            } else {
-                failure = "Herdr did not switch. The target may have closed."
-            }
-        }
-    }
-
-    private func jump(
-        _ member: HerdrFleet.Member, _ local: @escaping () async -> Bool, remote: (HerdrServer) -> String
-    ) {
-        guard !member.isCurrent else { return jump(local) }
+    private func jump(_ member: HerdrFleet.Member, _ command: (HerdrServer) -> String) {
         let server = member.server
-        let command = remote(server)
-        jump {
-            guard await controller.run(command) != nil else { return false }
-            onOpen(server)
-            return true
+        let command = command(server)
+        Task {
+            switch await controller.jumpHerdr(to: server, command) {
+            case .shown:
+                dismiss()
+            case .needsOwnTab:
+                onOpen(server)
+                dismiss()
+            case .failed(let message):
+                failure = message
+            }
         }
     }
 

@@ -168,6 +168,7 @@ final class VoiceBrainSession: ObservableObject {
         var io = io
         let exec = Self.bounded(io.exec)
         io.exec = exec
+        io.machines = { await exec($0) }
         let toolbox = AgentToolbox(io: io)
         if var sessions {
             sessions.exec = exec
@@ -198,7 +199,11 @@ final class VoiceBrainSession: ObservableObject {
             live.scrub = { LogScrubber.scrub($0, secrets: secrets) }
             live.history = { [weak brain] in brain?.liveHistory ?? [] }
             brain.live = live
+            live.onNotice = { [weak brain] in brain?.record(.notice($0)) }
         }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+            (audio as? DuplexAudio)?.onRestart = { [weak brain] in brain?.record(.notice("audio engine restarted")) }
+        #endif
         let providers = BrainSettings.providers(selection)
         brain.providers = providers
         brain.readsReplies = BrainSettings.readsReplies

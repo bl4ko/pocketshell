@@ -7,6 +7,7 @@
     public final class DuplexAudio: MicrophoneSource {
         public var onInputLevel: ((Float) -> Void)?
         public var onInterruption: ((Bool) -> Void)?
+        public var onRestart: (() -> Void)?
         public private(set) var running = false
         public private(set) var line: PlaybackLine
         private let tap = MicrophoneTap()
@@ -84,6 +85,7 @@
         private func rebuild(fresh: Bool) -> Bool {
             guard running else { return false }
             restarts += 1
+            onRestart?()
             line.stop()
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()

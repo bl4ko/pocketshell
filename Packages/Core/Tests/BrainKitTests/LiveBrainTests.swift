@@ -29,9 +29,12 @@ private final class ScriptedLive: SonioxSocket, @unchecked Sendable {
 
     func talk(_ words: String, _ seconds: Double) {
         feed.yield(.text(#"{"type":"session.output_transcript.delta","delta":"\#(words)"}"#))
-        let samples = [Int16](repeating: 6000, count: Int(seconds * 24000))
-        let audio = samples.withUnsafeBufferPointer { Data(buffer: $0) }.base64EncodedString()
-        feed.yield(.text(#"{"type":"session.output_audio.delta","delta":"\#(audio)"}"#))
+        // The real server never stops sending silence, so this is longer than every pause the voice waits for.
+        for (value, seconds) in [(Int16(6000), seconds), (0, 1)] {
+            let samples = [Int16](repeating: value, count: Int(seconds * 24000))
+            let audio = samples.withUnsafeBufferPointer { Data(buffer: $0) }.base64EncodedString()
+            feed.yield(.text(#"{"type":"session.output_audio.delta","delta":"\#(audio)"}"#))
+        }
     }
 
     func receive() async throws -> SocketMessage {
@@ -404,4 +407,17 @@ private final class LiveBrainRig {
     #expect(
         try String(decoding: client.request([], tools: []).httpBody ?? Data(), as: UTF8.self)
             .contains(#""reasoning_effort":"none""#))
+}
+
+@MainActor
+@Test func roomNoiseWithoutAWordNeitherStopsTheVoiceNorStartsATurn() async throws {
+    let rig = try await LiveBrainRig([nothing])
+    rig.mouth.speak("Claude finished and all tests pass.")
+    rig.ears.partial(".")
+    rig.ears.phrase("...")
+    #expect(rig.mouth.stops == 0)
+    #expect(rig.mouth.isSpeaking)
+    #expect(rig.model.requests.isEmpty)
+    rig.ears.partial("Stop")
+    #expect(rig.mouth.stops == 1)
 }

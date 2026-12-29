@@ -222,10 +222,7 @@ private func snapshot(
             == "\(herdr) agent focus 'w'\\''1:p1' || \(herdr) tab focus 'w'\\''1:t1'")
 }
 
-@Test func findsTheFocusedPaneAndItsShellPID() {
-    let snapshot = #"{"id":"cli","result":{"snapshot":{"focused_pane_id":"w1:p2","agents":[],"version":"0.9.5"}}}"#
-    #expect(Herdr.parseFocusedPaneID(snapshot) == "w1:p2")
-    #expect(Herdr.parseFocusedPaneID("{}") == nil)
+@Test func readsTheShellPIDOfAPane() {
     #expect(
         Herdr.paneShellPIDCommand(session: "work", paneID: "w1:p2")
             .hasSuffix(

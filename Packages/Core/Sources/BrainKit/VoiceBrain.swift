@@ -381,7 +381,7 @@ public final class VoiceBrain: ObservableObject {
         if hasPrompt { feed(.promptQueued) }
         if hasOther { feed(.eventQueued) }
         askNextHeldPrompt(listed)
-        live?.share(Self.liveFacts(toolbox.agents))
+        live?.share(Self.liveFacts(toolbox.agents, others: toolbox.others))
     }
 
     private func askNextHeldPrompt(_ listed: [BrainAgent]) {
@@ -457,6 +457,13 @@ public final class VoiceBrain: ObservableObject {
             break
         }
         switch event {
+        case .partial(let text) where !text.isEmpty && !Self.hasWords(text):
+            // Room noise comes as a bare "." and must not stop the voice.
+            break
+        case .phrase(let text) where !Self.hasWords(text):
+            spoken = nil
+            partialSince = nil
+            feed(.userPartial(""))
         case .partial(let text):
             if text.isEmpty {
                 partialSince = nil
@@ -497,6 +504,8 @@ public final class VoiceBrain: ObservableObject {
             caption = Caption(.app, message)
         }
     }
+
+    private static func hasWords(_ text: String) -> Bool { text.contains { $0.isLetter || $0.isNumber } }
 
     private func answersPrompt(_ text: String, start: TimeInterval?) -> Bool {
         guard let start, let done = asking?.done, start >= done else { return false }
@@ -1014,13 +1023,31 @@ public final class VoiceBrain: ObservableObject {
         ["", "nothing"].contains(AgentResolver.normalize(reply))
     }
 
-    static func liveFacts(_ agents: [BrainAgent]) -> String {
-        guard !agents.isEmpty else { return "Agents now: none." }
-        let items = agents.map { agent in
-            let status = agent.status == .waiting ? "waiting for the user" : agent.status.rawValue
-            return "\(agent.spokenName) (\(agent.kind.rawValue), \(status)\(agent.isCurrent ? ", on screen" : ""))"
+    // One append holds at most 500 tokens, so a long list ends with a count. The total always comes first.
+    static func liveFacts(_ agents: [BrainAgent], others: OtherAgents = OtherAgents(), limit: Int = 1500) -> String {
+        func note(_ status: BrainAgent.Status) -> String { status == .waiting ? "waiting for the user" : status.note }
+        var items = agents.map { agent in
+            "\(agent.spokenName) (\(agent.kind.rawValue), \(note(agent.status))\(agent.isCurrent ? ", on screen" : ""))"
         }
-        return LogScrubber.clip("Agents now: " + items.joined(separator: "; ") + ".", limit: 1500)
+        let total = agents.count + others.agents.count
+        items += others.agents.map { "\($0.spokenName) (\(note($0.status)), \($0.place))" }
+        let silent = others.unreachable.map { " \($0) does not answer, its agents are unknown." }.joined()
+        guard total > 0 else { return "Agents now: none." + silent }
+        let places =
+            others.agents.isEmpty
+            ? ""
+            : " ("
+                + ([agents.isEmpty ? nil : "\(agents.count) the app can control"].compactMap { $0 }
+                + others.groups.map { "\($0.agents.count) \($0.place) it can only read" }).joined(separator: ", ") + ")"
+        var text = "Agents now: \(total) open\(places)."
+        for (index, item) in items.enumerated() {
+            guard text.utf8.count + item.utf8.count + silent.utf8.count < limit - 80 else {
+                text += " And \(items.count - index) more that only the app can name."
+                break
+            }
+            text += " \(item)."
+        }
+        return text + silent
     }
 
     // While the live voice talks, "mm-hm" means go on. It is an answer only when the app waits for one.
@@ -1123,7 +1150,9 @@ public final class VoiceBrain: ObservableObject {
         }
         let arguments = call.argumentObject
         let name = (arguments["agent"] as? String) ?? (arguments["target"] as? String)
-        guard case .found(let agent) = AgentResolver.resolve(name, in: toolbox.agents) else { return nil }
+        guard toolbox.others.resolve(name, against: toolbox.agents) == .none,
+            case .found(let agent) = AgentResolver.resolve(name, in: toolbox.agents)
+        else { return nil }
         return agent.id
     }
 
@@ -1466,6 +1495,13 @@ public enum BrainPrompt {
         for a screen preview, a working directory, or when the user asks you to check again. When the user names no \
         agent, act on the agent in the current tab: omit the agent argument. Read answers with read_answer and \
         summarize them in plain speech; give details only when asked.
+
+        A note "[app: Other open agents ...]" lists agents on other machines and other programs. They are open like \
+        the rest: count them and name their machine. You can read them with read_answer, but not message, answer, \
+        show, or close them; say so when the user asks for that. Status "done, not looked at yet" means the agent \
+        finished and the user has not seen it; idle means the user has. When the user wants to go through the threads \
+        they have not looked at, take those from both notes first, then the waiting ones, then the idle ones you have \
+        not covered in this conversation. Say how many there are, then take one or two at a time.
 
         When a note says the user has not heard an agent's reply, tell that reply as the note asks, from it only; \
         it is not an acknowledgement, so the short-acknowledgement rule below does not apply to it.

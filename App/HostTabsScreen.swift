@@ -717,7 +717,7 @@ struct HostTabsScreen: View {
             .herdrPane(let session, let workspaceID, _, _):
             if let tab = tabs.first(where: { $0.controller.herdrTarget?.session.localSession == session }) {
                 selectedTab = tab.id
-                return true
+                return await tab.controller.showOwnHerdr()
             }
             guard !herdrOnly else { return false }
             openHerdrSessionInNewTab(session: .local(session), workspaceID: workspaceID.isEmpty ? nil : workspaceID)
@@ -750,7 +750,7 @@ struct HostTabsScreen: View {
             return "The tab is not connected yet."
         }
         if tab.controller.herdrMachine != nil {
-            return "Skip Permissions works only for agents on this host, not on a saved Herdr machine."
+            return Self.skipPermissionsNeedsThisHost
         }
         let process = await tab.controller.agentProbe(expectedHerdrPaneID: expectedHerdrPaneID)
             .flatMap(AgentPermissionSwitch.parseProbe)
@@ -781,8 +781,8 @@ struct HostTabsScreen: View {
 
     private var brainTarget: CurrentTarget? {
         guard let controller = activeController else { return nil }
-        if let herdr = controller.herdrTarget {
-            return herdr.session.localSession.map { CurrentTarget(herdrSession: $0) }
+        if let server = controller.herdrServer {
+            return server.localSession.map { CurrentTarget(herdrSession: $0) }
         }
         guard let tmux = controller.tmuxTarget else { return nil }
         return CurrentTarget(tmuxSession: tmux.session, windowIndex: tmux.windowIndex, windowID: tmux.windowID)
@@ -801,9 +801,7 @@ struct HostTabsScreen: View {
                 return true
             }
             selectedTab = tab.id
-            guard let snapshot = await tab.controller.currentHerdrSnapshot() else { return false }
-            return await tab.controller.run(Herdr.focusCommand(session: .local(session), paneID: paneID, in: snapshot))
-                != nil
+            return await tab.controller.focusOwnHerdrPane(paneID)
         }
     }
 
@@ -855,9 +853,16 @@ struct HostTabsScreen: View {
         return controller
     }
 
+    private static let skipPermissionsNeedsThisHost =
+        "Skip Permissions works only for agents on this host, not on a saved Herdr machine."
+
     private func requestSkipPermissions(_ id: UUID) {
-        guard let tab = tabs.first(where: { $0.id == id }), tab.controller.herdrMachine == nil else { return }
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
         selectedTab = id
+        guard tab.controller.herdrMachine == nil else {
+            skipPermissions.notice = Self.skipPermissionsNeedsThisHost
+            return
+        }
         skipPermissions.request(tab.controller) { tabStatuses[id] }
     }
 
@@ -976,8 +981,12 @@ struct HostTabsScreen: View {
     private func openHerdrSessionInNewTab(session: HerdrServer, workspaceID: String?) {
         if let tab = tabs.first(where: { $0.controller.herdrTarget?.session.key == session.key }) {
             selectedTab = tab.id
-            if let workspaceID {
-                Task { await tab.controller.focusHerdrWorkspace(workspaceID) }
+            Task {
+                if let workspaceID {
+                    await tab.controller.focusHerdrWorkspace(workspaceID)
+                } else {
+                    _ = await tab.controller.showOwnHerdr()
+                }
             }
             return
         }
@@ -1220,7 +1229,7 @@ struct HostTabsScreen: View {
             let status = snapshot.workspaces.first { $0.id == snapshot.focusedWorkspaceID }?.status.tabStatus
             updateTabStatus(tab, status: status)
             if tab.id == selectedTab, let target = tab.controller.herdrTarget, let workspaceID = target.workspaceID,
-                let session = target.session.localSession
+                let session = tab.controller.herdrServer?.localSession
             {
                 monitor.visibleWindowKey = SessionMonitor.herdrWorkspaceKey(
                     hostID: host.id, session: session, workspaceID: workspaceID)

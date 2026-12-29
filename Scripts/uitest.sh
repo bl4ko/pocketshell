@@ -39,6 +39,8 @@ export TMUX_TMPDIR="$DIR/tmux"
 mkdir -p "$TMUX_TMPDIR"
 VOICE_LOGS="$DIR/voice-logs"
 mkdir -p "$VOICE_LOGS"
+HERDR_STATE="$DIR/state"
+mkdir -p "$HERDR_STATE/herdr/client"
 herdr_select() { herdr --session "psh-uitest-sel-$$" "$@"; }
 cleanup() {
     if command -v herdr >/dev/null; then
@@ -86,7 +88,7 @@ UsePAM no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 LogLevel QUIET
-SetEnv TMUX_TMPDIR=$TMUX_TMPDIR PSH_HERDR_ONLY=psh-uitest PSH_VOICE_LOGS=$VOICE_LOGS
+SetEnv TMUX_TMPDIR=$TMUX_TMPDIR PSH_HERDR_ONLY=psh-uitest PSH_VOICE_LOGS=$VOICE_LOGS XDG_STATE_HOME=$HERDR_STATE
 EOF
 
 /usr/sbin/sshd -D -f "$DIR/sshd_config" &
@@ -322,6 +324,16 @@ if command -v herdr >/dev/null; then
     herdr_select pane report-agent --source psh-uitest --agent claude --state idle w1:p4 >/dev/null
     herdr_select pane run w1:p1 'clear; for i in $(seq 1 40); do echo LEFTPANE$i; done' >/dev/null
     herdr_select pane run w1:p2 'clear; for i in $(seq 1 40); do echo RIGHTPANE$i; done' >/dev/null
+    cat > "$DIR/far-machine" << EOF
+#!/bin/sh
+# What Herdr writes when its client switches to a saved machine.
+id=00000000000000000000000000000fab
+printf '{"version":1,"ssh":[{"id":"%s","label":"psh-uitest-far","target":"psh-uitest.invalid","session":"default","enabled":true}]}' \
+    \$id > "$HERDR_STATE/herdr/client/endpoints.json"
+for client in "$HERDR_STATE"/pocketshell/herdr/*/herdr/client; do
+    printf '{"version":1,"selected_profile":"%s"}' \$id > "\$client/endpoint-selection.json"
+done
+EOF
 fi
 
 export TEST_RUNNER_PS_TEST_KEY="$RAW" \
@@ -335,6 +347,7 @@ export TEST_RUNNER_PS_TEST_KEY="$RAW" \
     TEST_RUNNER_PS_TEST_KBSLIDE="$KBSLIDE_SESSION" \
     TEST_RUNNER_PS_TEST_ARROW_PROMPT="$DIR/arrow-prompt" \
     TEST_RUNNER_PS_TEST_HERDR_SELECT="$HERDR_SELECT" \
+    TEST_RUNNER_PS_TEST_HERDR_FAR="$DIR/far-machine" \
     TEST_RUNNER_PS_TEST_FAKE_AGENT="$DIR/fakeagent" \
     TEST_RUNNER_PS_TEST_BRAIN_URL="http://127.0.0.1:$BRAIN_PORT/v1" \
     TEST_RUNNER_PS_TEST_BRAIN_KEY="psh-test-key" \

@@ -353,10 +353,6 @@ public enum Herdr {
         "\(commandPrefix(session: session)) pane read \(shellQuote(paneID)) --source visible --format ansi"
     }
 
-    public static func parseFocusedPaneID(_ output: String) -> String? {
-        decode(FocusEnvelope.self, from: output)?.result.snapshot.focusedPaneID
-    }
-
     public static func nextAgentNeedingInput(in snapshot: HerdrSnapshot) -> HerdrAgent? {
         let workspaceRank = Dictionary(
             snapshot.workspaces.map { ($0.workspaceID, $0.number) }, uniquingKeysWith: { first, _ in first })
@@ -554,22 +550,6 @@ private struct SessionEnvelope: Codable {
 private struct SnapshotEnvelope: Codable {
     struct Result: Codable {
         var snapshot: HerdrSnapshot
-    }
-
-    var result: Result
-}
-
-private struct FocusEnvelope: Decodable {
-    struct Result: Decodable {
-        struct Snapshot: Decodable {
-            var focusedPaneID: String?
-
-            enum CodingKeys: String, CodingKey {
-                case focusedPaneID = "focused_pane_id"
-            }
-        }
-
-        var snapshot: Snapshot
     }
 
     var result: Result

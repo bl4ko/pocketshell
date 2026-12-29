@@ -123,6 +123,14 @@ public enum HostAgents {
         }
     }
 
+    static func otherPrograms(_ output: String) -> [OtherAgent] {
+        blocks(output).filter { $0.header.hasPrefix("herdr:") }.flatMap { block -> [OtherAgent] in
+            guard let snapshot = Herdr.parseSnapshot(block.sections["", default: ""]) else { return [] }
+            let server = HerdrServer.local(String(block.header.dropFirst(6)))
+            return OtherAgent.list(snapshot, server: server, skipping: true)
+        }
+    }
+
     static func status(screen: String, sessionStatus: String?) -> BrainAgent.Status {
         if QueuedQuestions.collapsed(in: screen) != nil || QueuedQuestions.isOpen(in: screen) { return .waiting }
         if let detected = AgentStatus.detectAgent(screen) {
@@ -213,21 +221,14 @@ public enum HostAgents {
         return snapshot.agents.compactMap { agent in
             guard let kind = (agent.agent ?? agent.displayAgent).flatMap({ AgentKind(rawValue: $0.lowercased()) })
             else { return nil }
-            let status: BrainAgent.Status =
-                switch agent.status {
-                case .working: .busy
-                case .blocked: .waiting
-                case .done: .done
-                case .idle: .idle
-                case .unknown: .unknown
-                }
             let pane = panes[agent.paneID]
             let label = [agent.name, tabs[agent.tabID]?.label].compactMap { $0 }.first { !$0.isEmpty } ?? ""
             return BrainAgent(
                 kind: kind, name: label, title: agent.sessionTitle,
                 location: .herdr(
                     session: session, paneID: agent.paneID, tabID: agent.tabID, workspaceID: agent.workspaceID),
-                status: status, cwd: pane?.foregroundCwd ?? pane?.cwd, preview: agent.title ?? "")
+                status: BrainAgent.Status(agent.status), cwd: pane?.foregroundCwd ?? pane?.cwd,
+                preview: agent.title ?? "")
         }
     }
 

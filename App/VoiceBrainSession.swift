@@ -168,6 +168,7 @@ final class VoiceBrainSession: ObservableObject {
         var io = io
         let exec = Self.bounded(io.exec)
         io.exec = exec
+        io.machines = { await exec($0) }
         let toolbox = AgentToolbox(io: io)
         if var sessions {
             sessions.exec = exec

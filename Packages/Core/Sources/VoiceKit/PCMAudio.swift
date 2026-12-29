@@ -94,6 +94,21 @@
             return buffer
         }
 
+        /// The same sound after `seconds` of silence.
+        static func delayed(_ buffer: AVAudioPCMBuffer, by seconds: TimeInterval) -> AVAudioPCMBuffer? {
+            let lead = Int(seconds * buffer.format.sampleRate)
+            let frames = Int(buffer.frameLength)
+            guard
+                let out = AVAudioPCMBuffer(
+                    pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(lead + frames)),
+                let to = out.floatChannelData?[0], let from = buffer.floatChannelData?[0]
+            else { return nil }
+            to.update(repeating: 0, count: lead)
+            (to + lead).update(from: from, count: frames)
+            out.frameLength = AVAudioFrameCount(lead + frames)
+            return out
+        }
+
         public static func level(_ buffer: AVAudioPCMBuffer) -> Float {
             let frames = Int(buffer.frameLength)
             guard frames > 0 else { return 0 }

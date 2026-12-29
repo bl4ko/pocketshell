@@ -127,15 +127,18 @@ public struct HerdrPane: Codable, Equatable, Sendable, Identifiable {
 public struct HerdrScroll: Codable, Equatable, Sendable {
     public var offsetFromBottom: Int
     public var maxOffsetFromBottom: Int
+    public var viewportRows: Int?
 
-    public init(offsetFromBottom: Int, maxOffsetFromBottom: Int) {
+    public init(offsetFromBottom: Int, maxOffsetFromBottom: Int, viewportRows: Int? = nil) {
         self.offsetFromBottom = offsetFromBottom
         self.maxOffsetFromBottom = maxOffsetFromBottom
+        self.viewportRows = viewportRows
     }
 
     enum CodingKeys: String, CodingKey {
         case offsetFromBottom = "offset_from_bottom"
         case maxOffsetFromBottom = "max_offset_from_bottom"
+        case viewportRows = "viewport_rows"
     }
 
     public func wheels(toBottom: Bool, linesPerWheel: Int) -> Int {
@@ -146,11 +149,20 @@ public struct HerdrScroll: Codable, Equatable, Sendable {
 }
 
 public struct HerdrLayout: Codable, Equatable, Sendable {
+    public struct Rect: Codable, Equatable, Sendable {
+        public var x: Int
+        public var y: Int
+        public var width: Int
+        public var height: Int
+    }
+
     public struct Pane: Codable, Equatable, Sendable {
         public var paneID: String
+        public var rect: Rect?
 
         enum CodingKeys: String, CodingKey {
             case paneID = "pane_id"
+            case rect
         }
     }
 
@@ -158,11 +170,22 @@ public struct HerdrLayout: Codable, Equatable, Sendable {
     public var focusedPaneID: String?
     public var zoomed: Bool
     public var panes: [Pane]
+    public var area: Rect?
+
+    public func side(of paneID: String) -> String? {
+        guard panes.count == 2, !zoomed,
+            let here = panes.first(where: { $0.paneID == paneID })?.rect,
+            let other = panes.first(where: { $0.paneID != paneID })?.rect
+        else { return nil }
+        if here.y == other.y, here.x != other.x { return here.x < other.x ? "left" : "right" }
+        if here.x == other.x, here.y != other.y { return here.y < other.y ? "top" : "bottom" }
+        return nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case tabID = "tab_id"
         case focusedPaneID = "focused_pane_id"
-        case zoomed, panes
+        case zoomed, panes, area
     }
 }
 
@@ -349,8 +372,24 @@ public enum Herdr {
             + " | sed -n 's/.*\"shell_pid\":\\([0-9][0-9]*\\).*/\\1/p'"
     }
 
-    public static func paneReadCommand(session: HerdrServer, paneID: String) -> String {
-        "\(commandPrefix(session: session)) pane read \(shellQuote(paneID)) --source visible --format ansi"
+    public static func paneReadCommand(session: HerdrServer, paneID: String, ansi: Bool = true) -> String {
+        "\(commandPrefix(session: session)) pane read \(shellQuote(paneID)) --source visible"
+            + (ansi ? " --format ansi" : "")
+    }
+
+    public static func scrollCommand(serverStatus: String, paneID: String, offset: Int) -> String? {
+        guard let status = decode(ServerStatus.self, from: serverStatus), status.running,
+            let socket = status.socket, socket.hasPrefix("/"), !socket.contains("\0"), offset >= 0
+        else { return nil }
+        let request: [String: Any] = [
+            "id": "pocketshell", "method": "pane.scroll",
+            "params": ["pane_id": paneID, "offset_from_bottom": offset],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]) else {
+            return nil
+        }
+        let message = shellQuote(String(decoding: data, as: UTF8.self))
+        return "printf '%s\\n' \(message) | nc -w 2 -U \(shellQuote(socket))"
     }
 
     public static func nextAgentNeedingInput(in snapshot: HerdrSnapshot) -> HerdrAgent? {
@@ -532,12 +571,13 @@ private struct ServerStatus: Decodable {
     }
 
     var running: Bool
+    var socket: String?
     var version: String?
     var protocolVersion: Int?
     var capabilities: Capabilities?
 
     enum CodingKeys: String, CodingKey {
-        case running, version, capabilities
+        case running, version, capabilities, socket
         case protocolVersion = "protocol"
     }
 

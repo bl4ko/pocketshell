@@ -39,6 +39,17 @@ public struct BrainSession: Equatable, Sendable, Identifiable {
         case herdrWorkspace(session: String, workspaceID: String)
         case herdrTab(session: String, workspaceID: String, tabID: String)
         case herdrPane(session: String, workspaceID: String, tabID: String, paneID: String)
+
+        var id: String {
+            switch self {
+            case .tab(let id, _): "tab:\(id)"
+            case .tmuxSession(let name): "tmux-session:\(name)"
+            case .tmuxWindow(_, _, let windowID, _): "window:\(windowID)"
+            case .herdrWorkspace(let session, let workspaceID): "herdr-workspace:\(session):\(workspaceID)"
+            case .herdrTab(let session, _, let tabID): "herdr-tab:\(session):\(tabID)"
+            case .herdrPane(let session, _, _, let paneID): "herdr-pane:\(session):\(paneID)"
+            }
+        }
     }
 
     public enum Kind: String, Sendable, CaseIterable {
@@ -82,13 +93,14 @@ public struct BrainSession: Equatable, Sendable, Identifiable {
     public var cwd: String?
     public var parent: String?
     public var number: Int?
+    public var paneSide: String?
     public var unseen = false
     public var isCurrent = false
 
     public init(
         place: Place, name: String, aka: String? = nil, status: BrainAgent.Status? = nil, agent: String? = nil,
         command: String? = nil, cwd: String? = nil, parent: String? = nil, number: Int? = nil, unseen: Bool = false,
-        isCurrent: Bool = false
+        isCurrent: Bool = false, paneSide: String? = nil
     ) {
         self.place = place
         self.name = name
@@ -99,6 +111,7 @@ public struct BrainSession: Equatable, Sendable, Identifiable {
         self.cwd = cwd
         self.parent = parent
         self.number = number
+        self.paneSide = paneSide
         self.unseen = unseen
         self.isCurrent = isCurrent
     }
@@ -114,19 +127,10 @@ public struct BrainSession: Equatable, Sendable, Identifiable {
         }
     }
 
-    public var id: String {
-        switch place {
-        case .tab(let id, _): "tab:\(id)"
-        case .tmuxSession(let name): "tmux-session:\(name)"
-        case .tmuxWindow(_, _, let windowID, _): "window:\(windowID)"
-        case .herdrWorkspace(let session, let workspaceID): "herdr-workspace:\(session):\(workspaceID)"
-        case .herdrTab(let session, _, let tabID): "herdr-tab:\(session):\(tabID)"
-        case .herdrPane(let session, _, _, let paneID): "herdr-pane:\(session):\(paneID)"
-        }
-    }
+    public var id: String { place.id }
 
     public var spokenName: String {
-        let base = "\(name) \(kind.spoken)"
+        let base = (paneSide.map { "\($0) " } ?? "") + "\(name) \(kind.spoken)"
         return parent.map { "\(base) in \($0)" } ?? base
     }
 
@@ -355,6 +359,7 @@ public enum SessionCatalog {
                             agent: single.flatMap { agentKinds[$0.paneID] ?? nil }, cwd: tab.panes.first?.cwd,
                             parent: label, number: tab.number ?? position + 1, unseen: tab.status == .done,
                             isCurrent: currentHerdr && tab.focused))
+                    let layout = snapshot.layouts?.first { $0.tabID == tab.tabID }
                     for pane in tab.panes {
                         result.append(
                             BrainSession(
@@ -365,7 +370,8 @@ public enum SessionCatalog {
                                 status: pane.status.map(Self.status),
                                 agent: agentKinds[pane.paneID] ?? nil, cwd: pane.cwd,
                                 parent: tab.panes.count > 1 ? "\(label) tab \(tab.label)" : label,
-                                unseen: pane.status == .done, isCurrent: currentHerdr && pane.focused))
+                                unseen: pane.status == .done, isCurrent: currentHerdr && pane.focused,
+                                paneSide: layout?.side(of: pane.paneID)))
                     }
                 }
             }
@@ -447,8 +453,9 @@ public enum SessionCatalog {
                         + (flags.isEmpty ? "" : " (\(flags.joined(separator: ", ")))"))
             case .herdrPane(let host, _, let tab, _):
                 guard (paneCounts["\(host):\(tab)"] ?? 0) > 1 else { continue }
+                let side = session.paneSide.map { "\($0) " } ?? ""
                 items.append(
-                    "Herdr pane \"\(session.name)\"\(aka(session)) in \(session.parent ?? "")" + detail(session))
+                    "Herdr \(side)pane \"\(session.name)\"\(aka(session)) in \(session.parent ?? "")" + detail(session))
             case .tmuxSession:
                 continue
             }
@@ -488,6 +495,7 @@ public enum SessionCatalog {
         var item: [String: Any] = ["name": session.name, "id": session.id, "kind": session.kind.rawValue]
         if let aka = session.aka { item["aka"] = aka }
         if let number = session.number { item["number"] = number }
+        if let side = session.paneSide { item["side"] = side }
         if let status = session.status { item["status"] = status.rawValue }
         if let agent = session.agent { item["agent"] = agent }
         if let parent = session.parent { item["in"] = parent }
@@ -522,6 +530,7 @@ public enum SessionResolver {
     public static func resolve(_ name: String?, in sessions: [BrainSession]) -> Match {
         let key = AgentResolver.normalize(name ?? "")
         if let exact = sessions.first(where: { $0.id == name }) { return .found(exact) }
+        if ExactTarget.isID(name) { return .none }
         let words = key.split(separator: " ").map(String.init)
         let kinds = mentionedKinds(words)
         if let positioned = positional(words, in: sessions) { return .found(positioned) }
@@ -574,6 +583,16 @@ public enum SessionResolver {
 
     static func positional(_ words: [String], in sessions: [BrainSession]) -> BrainSession? {
         let rest = words.filter { !positionalNoise.contains($0) }
+        if rest.count == 2, rest.contains("pane") || rest.contains("split"),
+            let side = rest.first(where: { ["left", "right", "top", "bottom"].contains($0) }),
+            case .herdrTab(let host, _, let tab) = sessions.first(where: { $0.kind == .herdrTab && $0.isCurrent })?
+                .place
+        {
+            return sessions.first {
+                if case .herdrPane(host, _, tab, _) = $0.place { return $0.paneSide == side }
+                return false
+            }
+        }
         guard rest.count == 2,
             let kindWord = rest.first(where: { ["tab", "window", "workspace"].contains($0) }),
             let token = rest.first(where: { $0 != kindWord })

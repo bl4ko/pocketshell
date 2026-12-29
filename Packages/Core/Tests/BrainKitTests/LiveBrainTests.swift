@@ -268,7 +268,7 @@ private final class LiveBrainRig {
     var commands: [String] = []
     private(set) var brain: VoiceBrain!
 
-    init(_ replies: [[BrainStreamEvent]]) async throws {
+    init(_ replies: [[BrainStreamEvent]], canShow: Bool = true) async throws {
         model = ScriptedModel(replies.map { .success($0) })
         let list = try fixture("list-agents.txt")
         let toolbox = AgentToolbox(
@@ -277,7 +277,7 @@ private final class LiveBrainRig {
                     self?.commands.append(command)
                     return command.contains("list-panes") ? list : ""
                 },
-                focus: { _ in true },
+                focus: { _ in canShow },
                 current: { CurrentTarget(tmuxSession: "work", windowIndex: 2, windowID: "@7") },
                 sleep: { _ in }))
         brain = VoiceBrain(
@@ -308,6 +308,22 @@ private final class LiveBrainRig {
     rig.ears.phrase("and tell me what claude said")
     #expect(await eventually { rig.model.requests.count == 2 })
     #expect(rig.users.contains { $0.contains("The live voice said this to the user: «Two agents.»") })
+}
+
+@MainActor
+@Test func anUnverifiedPhoneSwitchCannotBeFollowedByADoneOrAnotherCommand() async throws {
+    let focus = ToolCall(id: "f1", name: "focus_agent", arguments: #"{"agent":"api"}"#)
+    let send = ToolCall(id: "s1", name: "send_prompt", arguments: #"{"text":"Run the tests."}"#)
+    let rig = try await LiveBrainRig(
+        [[.toolCalls([focus, send]), .finished("tool_calls")], [.text("Done."), .finished("stop")]],
+        canShow: false)
+    rig.ears.phrase("go to api and tell it to run the tests")
+    #expect(await eventually { rig.mouth.finishes >= 2 })
+    #expect(rig.mouth.streamed.contains("couldn't verify"))
+    #expect(!rig.mouth.streamed.contains("Done.") && rig.talker.chimes == 0)
+    #expect(!rig.commands.contains { $0.contains("send-keys") })
+    let results = rig.brain.conversation.messages.filter { $0.role == .tool }
+    #expect(results.count == 2 && results.last?.content?.contains("Cancelled") == true)
 }
 
 @MainActor

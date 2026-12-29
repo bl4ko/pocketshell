@@ -1,4 +1,5 @@
 import Foundation
+import HerdrKit
 import Models
 import MonitorKit
 import Testing
@@ -16,6 +17,7 @@ private final class Harness {
         AppTab(id: "t3", label: "herdr", backend: .herdr(session: "default", workspaceID: "w1")),
     ]
     var focused: [BrainSession.Place] = []
+    var canShow = true
     var typed: [(String, String)] = []
     var renamed: [(String, String)] = []
     var closed: [String] = []
@@ -36,7 +38,7 @@ private final class Harness {
     func makeToolbox() -> AgentToolbox {
         let toolbox = AgentToolbox(
             io: .init(
-                exec: { [unowned self] in self.exec($0) }, focus: { _ in true },
+                exec: { [unowned self] in self.exec($0) }, focus: { [unowned self] _ in self.canShow },
                 current: { [unowned self] in
                     switch self.tabs.first(where: \.isCurrent)?.backend {
                     case .tmux(let session, let index, let id):
@@ -56,7 +58,7 @@ private final class Harness {
                 },
                 focus: { [unowned self] in
                     self.focused.append($0)
-                    return true
+                    return self.canShow
                 },
                 newTab: { [unowned self] in
                     self.newTabs.append(($0, $1))
@@ -201,15 +203,116 @@ private func object(_ json: String) -> [String: Any] {
 @MainActor
 @Test func focusSessionShowsTabsWindowsAndHerdrPanes() async throws {
     let harness = try Harness()
-    #expect(await harness.call("focus_session", #"{"target":"tab 2"}"#) == #"{"done":"Done."}"#)
+    #expect(await harness.call("focus_session", #"{"target":"tab 2"}"#) == #"{"done":"Switched to 2."}"#)
     #expect(harness.focused.last == .tab(id: "t2", backend: .shell))
     _ = await harness.call("focus_session", #"{"target":"work session"}"#)
     #expect(harness.focused.last == .tmuxWindow(session: "work", windowIndex: 0, windowID: "@1", paneID: "%1"))
     _ = await harness.call("focus_session", #"{"target":"server pane"}"#)
     #expect(harness.focused.last == .herdrPane(session: "default", workspaceID: "w1", tabID: "w1:t1", paneID: "w1:p5"))
-    #expect(harness.sent.last?.contains("pane zoom 'w1:p5' --on && ") == true)
     _ = await harness.call("focus_session", #"{"target":"logs"}"#)
-    #expect(harness.sent.last?.contains("tab focus 'w1:t2'") == true)
+    #expect(harness.focused.last == .herdrTab(session: "default", workspaceID: "w1", tabID: "w1:t2"))
+    #expect(harness.sent.allSatisfy { $0.contains("pane read") }, "The app owns the switch and its display check")
+}
+
+@MainActor
+@Test func voiceReadsThePhoneTerminalEvenWhenTheHostReportsAnotherScreen() async throws {
+    let harness = try Harness()
+    harness.tabs[0].isCurrent = false
+    harness.tabs[2].isCurrent = true
+    harness.screens["t3"] = "tabs │ Claude is working"
+    harness.replies = [("pane read", "Ask Codex to do anything")]
+    let shown = object(await harness.call("read_screen"))
+    #expect(shown["screen"] as? String == "tabs │ Claude is working")
+    #expect(shown["source"] as? String == "phone")
+    #expect(shown["status"] == nil)
+    let display =
+        "1 2 3 │ selected tab\n" + String(repeating: String(repeating: "a", count: 84) + "\n", count: 75)
+        + "bottom prompt"
+    harness.screens["t3"] = display
+    let tall = object(await harness.call("read_screen"))
+    #expect(tall["screen"] as? String == display)
+    harness.screens["t3"] = display + display
+    let large = object(await harness.call("read_screen"))
+    let clipped = try #require(large["screen"] as? String)
+    #expect(clipped.hasPrefix("1 2 3 │ selected tab") && clipped.hasSuffix("bottom prompt"))
+    #expect(large["truncated"] as? Bool == true)
+    let remote = object(await harness.call("read_screen", #"{"target":"reviewer"}"#))
+    #expect(remote["screen"] as? String == "Ask Codex to do anything")
+    #expect(remote["source"] as? String == "host")
+    harness.screens["t3"] = nil
+    #expect(AgentToolbox.failure(await harness.call("read_screen")) != nil)
+}
+
+@MainActor
+@Test func aMissingCreationTargetCannotFocusAnUnrelatedSessionWithTheSameNumberOrName() async throws {
+    let harness = try Harness()
+    for target in ["window:@2", "herdr-pane:api:w1:p9"] {
+        let reply = await harness.call("focus_session", AgentToolbox.json(["target": target]))
+        #expect(AgentToolbox.failure(reply) != nil, "\(target) returned \(reply)")
+    }
+    #expect(harness.focused.isEmpty)
+}
+
+@MainActor
+@Test func startingCodexCannotPromiseThatAnUnverifiedPaneIsShowing() async throws {
+    let harness = try Harness()
+    harness.tabs[0].isCurrent = false
+    harness.tabs[2].isCurrent = true
+    harness.toolbox.spokenTurns = ["Open a new Codex session."]
+    harness.replies = [
+        ("tab create", #"{"result":{"root_pane":{"pane_id":"w1:p9"}}}"#),
+        ("agent start", #"{"result":{"agent":{"pane_id":"w1:p9"}}}"#),
+    ]
+    harness.canShow = false
+    let result = object(await harness.call("start_agent", #"{"kind":"codex"}"#))
+    #expect(result["shown"] as? Bool == false)
+    #expect(result["target"] as? String == "herdr-pane:default:w1:p9")
+    #expect(result["opened"] as? String == "herdr_tab")
+    #expect(result["done"] == nil && result["error"] != nil)
+    #expect(harness.sent.filter { $0.contains("agent start") }.count == 1)
+    #expect(AgentToolbox.failure(await harness.call("focus_agent", #"{"agent":"reviewer"}"#)) != nil)
+    #expect(AgentToolbox.failure(await harness.call("view", #"{"action":"bottom","target":"reviewer"}"#)) != nil)
+    #expect(harness.views.isEmpty)
+    harness.canShow = true
+    let focus = await harness.call("focus_agent", #"{"agent":"reviewer"}"#)
+    #expect(AgentToolbox.acknowledgement(focus)?.contains("reviewer") == true)
+}
+
+@MainActor
+@Test func startingOnAHerdrTabShowingASavedMachineDoesNotPickAnUnrelatedTmuxAgent() async throws {
+    let harness = try Harness()
+    harness.tabs[0].isCurrent = false
+    harness.tabs[2].isCurrent = true
+    harness.replies = [
+        ("tab create", #"{"result":{"root_pane":{"pane_id":"w1:p9"}}}"#),
+        ("agent start", #"{"result":{"agent":{"pane_id":"w1:p9"}}}"#),
+    ]
+    let sessions = try #require(harness.toolbox.sessions)
+    let result = await sessions.startAgent(kind: .codex, directory: nil, current: nil, tmux: "work") {
+        await harness.toolbox.listAgents()
+    }
+    #expect(object(result)["target"] as? String == "herdr-pane:default:w1:p9")
+    #expect(harness.focused == [.herdrPane(session: "default", workspaceID: "w1", tabID: "", paneID: "w1:p9")])
+    #expect(!harness.sent.contains { $0.contains("new-window") })
+}
+
+@MainActor
+@Test func aFailedAgentLaunchStillShowsTheExistingPaneAndReportsItsID() async throws {
+    let harness = try Harness()
+    harness.tabs[0].isCurrent = false
+    harness.tabs[2].isCurrent = true
+    harness.toolbox.spokenTurns = ["Open a new Codex session."]
+    harness.replies = [
+        ("tab create", #"{"result":{"root_pane":{"pane_id":"w1:p9"}}}"#),
+        ("agent start", #"{"error":{"code":"agent_start_failed","message":"The process exited."}}"#),
+    ]
+    let result = object(await harness.call("start_agent", #"{"kind":"codex"}"#))
+    #expect(result["target"] as? String == "herdr-pane:default:w1:p9")
+    #expect(result["shown"] as? Bool == true)
+    #expect(result["done"] == nil)
+    #expect((result["error"] as? String)?.contains("The process exited.") == true)
+    #expect((result["instruction"] as? String)?.contains("never create") == true)
+    #expect(harness.focused.count == 1)
 }
 
 @MainActor
@@ -315,7 +418,7 @@ private func object(_ json: String) -> [String: Any] {
     let result = object(try #require(await harness.confirm()))
     #expect(result["opened"] as? String == "tmux_window")
     #expect(result["done"] as? String == "Opened.")
-    let command = try #require(harness.sent.last)
+    let command = try #require(harness.sent.first { $0.contains("new-window") })
     #expect(command.contains("new-window -t 'work' -c '/home/dev/homelab' -n 'lab' -P -F"))
     #expect(!command.contains("send-keys"))
     #expect(harness.focused.last == .tmuxWindow(session: "work", windowIndex: 3, windowID: "@12", paneID: "%20"))
@@ -323,9 +426,9 @@ private func object(_ json: String) -> [String: Any] {
     #expect(
         await harness.call("new_session", #"{"kind":"tmux_window","agent":"claude"}"#).contains(
             "Should I start a new Claude session?"))
-    #expect(harness.sent.last == command)
+    #expect(harness.sent.filter { $0.contains("new-window") } == [command])
     _ = await harness.confirm()
-    #expect(harness.sent.last?.contains("send-keys -t \"$p\" -l -- claude") == true)
+    #expect(harness.sent.contains { $0.contains("send-keys -t \"$p\" -l -- claude") })
 
     #expect(
         await harness.call("new_session", #"{"kind":"shell_tab","directory":"/srv/data"}"#)
@@ -362,7 +465,7 @@ private func object(_ json: String) -> [String: Any] {
             .contains("needs_confirmation"))
     let tab = try #require(await harness.confirm())
     #expect(tab.contains("herdr_tab"))
-    #expect(harness.sent.last?.contains("tab create --workspace 'w1' --label 'tests' --focus") == true)
+    #expect(harness.sent.filter { $0.contains("tab create --workspace 'w1' --label 'tests' --focus") }.count == 1)
     #expect(harness.focused.last == .herdrPane(session: "default", workspaceID: "w1", tabID: "", paneID: "w1:p9"))
 
     #expect(
@@ -370,15 +473,30 @@ private func object(_ json: String) -> [String: Any] {
             .contains("needs_confirmation"))
     _ = await harness.confirm()
     #expect(harness.sent.contains { $0.contains("pane split 'w1:p5' --direction right --focus") })
-    #expect(harness.sent.last?.contains("pane rename 'w1:p10' 'watch'") == true)
+    #expect(harness.sent.filter { $0.contains("pane rename 'w1:p10' 'watch'") }.count == 1)
 
     #expect(
         await harness.call("new_session", #"{"kind":"herdr_tab","agent":"codex","in":"pocketshell"}"#).contains(
             "needs_confirmation"))
     let started = await harness.confirm()
-    #expect(object(started ?? "")["done"] as? String == "Started Codex.")
+    let reply = object(started ?? "")
+    #expect(reply["done"] == nil)
+    #expect((reply["error"] as? String)?.contains("not ready") == true)
+    #expect(reply["shown"] as? Bool == true)
     #expect(harness.sent.contains { $0.contains("tab create --workspace 'w2'") })
-    #expect(harness.sent.last?.contains("agent start 'codex' --kind 'codex' --pane 'w1:p9'") == true)
+    #expect(harness.sent.filter { $0.contains("agent start 'codex' --kind 'codex' --pane 'w1:p9'") }.count == 1)
+}
+
+@MainActor
+@Test func startAgentShowsTheCreatedTmuxWindowByID() async throws {
+    let harness = try Harness()
+    harness.toolbox.spokenTurns = ["Open a new Codex session."]
+    harness.replies = [("new-window", "work|3|@12|%20\n\n@@psh-exit:0@@")]
+    let result = object(await harness.call("start_agent", #"{"kind":"codex"}"#))
+    #expect(result["shown"] as? Bool == true)
+    #expect(result["target"] as? String == "window:@12")
+    #expect(harness.focused == [.tmuxWindow(session: "work", windowIndex: 3, windowID: "@12", paneID: "%20")])
+    #expect(harness.sent.filter { $0.contains("new-window") && $0.contains(" -l -- codex") }.count == 1)
 }
 
 @MainActor
@@ -389,11 +507,15 @@ private func object(_ json: String) -> [String: Any] {
         tab.isCurrent = tab.id == "t3"
         return tab
     }
-    harness.replies = [("tab create", #"{"result":{"root_pane":{"pane_id":"w1:p9"}}}"#)]
+    harness.replies = [
+        ("tab create", #"{"result":{"root_pane":{"pane_id":"w1:p9"}}}"#),
+        ("agent start", #"{"result":{"agent":{"pane_id":"w1:p9"}}}"#),
+    ]
     #expect(await harness.call("start_agent", #"{"kind":"claude"}"#).contains("needs_confirmation"))
-    _ = await harness.confirm()
+    let reply = try #require(await harness.confirm())
+    #expect(AgentToolbox.acknowledgement(reply) == "Started Claude.")
     #expect(harness.sent.contains { $0.contains("herdr tab create --workspace 'w1' --focus") })
-    #expect(harness.sent.last?.contains("agent start 'claude' --kind 'claude' --pane 'w1:p9'") == true)
+    #expect(harness.sent.filter { $0.contains("agent start 'claude' --kind 'claude' --pane 'w1:p9'") }.count == 1)
     #expect(!harness.sent.contains { $0.contains("new-window") })
 }
 
@@ -511,7 +633,7 @@ private func object(_ json: String) -> [String: Any] {
 @MainActor
 @Test func viewToolMovesTheShownTabWithoutTypingOrAsking() async throws {
     let harness = try Harness()
-    #expect(object(await harness.call("view", #"{"action":"bottom"}"#))["done"] as? String == "Scrolled down.")
+    #expect(object(await harness.call("view", #"{"action":"bottom"}"#))["done"] as? String == "At the bottom.")
     #expect(harness.commands.isEmpty, "the current tab needs no host round trip")
     _ = await harness.call("view", #"{"action":"page_up","pages":3}"#)
     _ = await harness.call("view", #"{"action":"PAGE_DOWN","pages":500}"#)
@@ -548,6 +670,19 @@ private func object(_ json: String) -> [String: Any] {
     #expect(parameters["required"] == .array(["action"]))
     #expect(properties["target"] != nil && properties["pages"] != nil)
     #expect(BrainPrompt.system(hostName: "h").contains("the view tool"))
+}
+
+@Test func voiceScrollTargetsAreMeasuredFromTheBottomAndClampedToHistory() {
+    let scroll = HerdrScroll(offsetFromBottom: 10, maxOffsetFromBottom: 150)
+    let split = HerdrScroll(offsetFromBottom: 10, maxOffsetFromBottom: 150, viewportRows: 32)
+    #expect(ViewAction.pageUp.offset(in: split, rows: 80, pages: 1) == 42)
+    #expect(ViewAction.top.offset(in: scroll, rows: 80, pages: 1) == 150)
+    #expect(ViewAction.pageUp.offset(in: scroll, rows: 60, pages: 2) == 130)
+    #expect(ViewAction.pageUp.offset(in: scroll, rows: 80, pages: 2) == 150)
+    #expect(ViewAction.pageDown.offset(in: scroll, rows: 80, pages: 1) == 0)
+    #expect(ViewAction.bottom.offset(in: scroll, rows: 80, pages: 1) == 0)
+    #expect(
+        ViewAction.bottom.offset(in: .init(offsetFromBottom: -1, maxOffsetFromBottom: 0), rows: 80, pages: 1) == nil)
 }
 
 @Test func theBrainAcknowledgesActionsInAWordInsteadOfASummary() {

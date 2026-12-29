@@ -732,7 +732,7 @@ public final class VoiceBrain: ObservableObject {
         replyOffer = nil
         if let offer, toolbox.gate.pending == nil, ReplySpeech.wantsFull(text) {
             appendUser(text)
-            readFull(offer, id: id)
+            speakReply(offer.spoken, id: id)
             finish(id)
             return
         }
@@ -795,6 +795,11 @@ public final class VoiceBrain: ObservableObject {
                 return
             }
             appendUser("\(text)\n\n\(note)")
+            if let failure = AgentToolbox.displayFailure(result) {
+                speakReply(failure, id: id)
+                finish(id)
+                return
+            }
         case .declined(let pending):
             record(
                 .confirmation(
@@ -1080,6 +1085,13 @@ public final class VoiceBrain: ObservableObject {
                 refreshPendingSend()
                 append(.tool(call.id, result))
                 results.append(result)
+                if let failure = AgentToolbox.displayFailure(result) {
+                    for remaining in calls.dropFirst(index + 1) {
+                        append(.tool(remaining.id, AgentToolbox.error("Cancelled. The phone view was not verified.")))
+                    }
+                    speakReply(failure, id: id)
+                    return
+                }
                 if let pending = toolbox.gate.pending, pending != held {
                     for remaining in calls.dropFirst(index + 1) {
                         append(.tool(remaining.id, AgentToolbox.error("Cancelled: waiting for user confirmation.")))
@@ -1123,7 +1135,7 @@ public final class VoiceBrain: ObservableObject {
     static func liveFacts(_ agents: [BrainAgent], others: OtherAgents = OtherAgents(), limit: Int = 1500) -> String {
         func note(_ status: BrainAgent.Status) -> String { status == .waiting ? "waiting for the user" : status.note }
         var items = agents.map { agent in
-            "\(agent.spokenName) (\(agent.kind.rawValue), \(note(agent.status))\(agent.isCurrent ? ", on screen" : ""))"
+            "\(agent.spokenName) (\(agent.kind.rawValue), \(note(agent.status))\(agent.isCurrent ? ", focused on host" : ""))"
         }
         let total = agents.count + others.agents.count
         items += others.agents.map { "\($0.spokenName) (\(note($0.status)), \($0.place))" }
@@ -1391,11 +1403,11 @@ public final class VoiceBrain: ObservableObject {
         return clipped.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
     }
 
-    private func readFull(_ reply: AgentReply, id: Int) {
-        let text = reply.spoken
+    private func speakReply(_ text: String, id: Int) {
+        live?.isYielding = true
         replyID += 1
         replies.append(Reply(id: replyID))
-        if timing?.turn == id { timing?.firstToken = clock() }
+        if timing?.turn == id, timing?.firstToken == nil { timing?.firstToken = clock() }
         mouth.stream(text, reply: replyID)
         mouth.finish()
         record(.reply(turn: id, reply: replyID, generated: text, toolCalls: []))
@@ -1598,7 +1610,11 @@ public enum BrainPrompt {
         the current tab. The newest note is current. Answer from it and act on it directly; call list_agents only \
         for a screen preview, a working directory, or when the user asks you to check again. When the user names no \
         agent, act on the agent in the current tab: omit the agent argument. Read answers with read_answer and \
-        summarize them in plain speech; give details only when asked.
+        summarize them in plain speech. Compare answered_at with read_at. Describe older requests as past reports. \
+        Only a waiting status indicates a live input request. When the user cannot look at the screen, give the \
+        gist of the selected thread aloud instead of saying it is on screen.
+
+        \(GPTLive.audioControls)
 
         A note "[app: Other open agents ...]" lists agents on other machines and other programs. They are open like \
         the rest: count them and name their machine. You can read them with read_answer, but not message, answer, \

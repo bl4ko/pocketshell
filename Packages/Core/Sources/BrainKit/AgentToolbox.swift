@@ -116,7 +116,15 @@ public final class AgentToolbox {
             let text = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return Self.error("text is empty") }
             let gist = (arguments["gist"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return await withAgent(name) { await self.sendPrompt(text, gist: gist, to: $0) }
+            return await withAgent(name) { agent in
+                if let turn = self.spokenTurns?.last,
+                    let question = AgentResolver.sharedProjectQuestion(
+                        for: agent, in: self.agents, turn: turn, message: text)
+                {
+                    return Self.error(question)
+                }
+                return await self.sendPrompt(text, gist: gist, to: agent)
+            }
         case "answer_question":
             return await withAgent(name) { await self.answerQuestion($0, name: name, arguments) }
         case "send_key":
@@ -158,6 +166,7 @@ public final class AgentToolbox {
         case "close_agent":
             return await withAgent(name) { agent in
                 if let unsure = self.unsure(agent, name) { return unsure }
+                if let question = self.sessions?.splitCloseQuestion(for: agent) { return Self.error(question) }
                 return await self.request(.close(agentID: agent.id), agent: agent)
             }
         case "get_model":
@@ -199,13 +208,14 @@ public final class AgentToolbox {
             return await sessions.perform(sessionAction) { await self.listAgents() }
         }
         if case .start(let kind, let directory) = action {
-            if let herdr = await sessions?.herdrStart(
-                kind: kind, directory: directory, current: io.current(), hasTmux: io.tmuxSession() != nil,
+            let tmux = io.tmuxSession() ?? agents.compactMap(Self.tmuxSession).first
+            if let result = await sessions?.startAgent(
+                kind: kind, directory: directory, current: io.current(), tmux: tmux,
                 refresh: { await self.listAgents() })
             {
-                return herdr
+                return result
             }
-            guard let session = io.tmuxSession() ?? agents.compactMap(Self.tmuxSession).first else {
+            guard let session = tmux else {
                 return Self.error("There is no tmux session to start an agent in.")
             }
             guard
@@ -218,11 +228,20 @@ public final class AgentToolbox {
         }
         let command: String
         let done: String
+        var extra: [String: Any] = [:]
         switch action {
-        case .sendPrompt(_, let text):
+        case .sendPrompt(let id, let text):
             if agent.kind == .codex, let failure = await leaveQueue(agent) { return failure }
             command = AgentControl.promptCommand(agent, text: text)
-            done = agent.prompt?.queued == nil ? "Sent." : "Sent. Codex dropped its unanswered questions."
+            var receipt = "Sent."
+            if AgentControl.sessionCommands.contains(text) {
+                receipt = "Sent the \(text.dropFirst()) command."
+                extra["agent_id"] = id
+                extra["instruction"] =
+                    "Only the command was sent. If the user also asked for a message, send it "
+                    + "separately to this agent ID even if the session title changes."
+            }
+            done = agent.prompt?.queued == nil ? receipt : receipt + " Codex dropped its unanswered questions."
         case .answer(_, let digit):
             command = AgentControl.textCommand(agent, text: digit)
             done = "Answered."
@@ -235,8 +254,10 @@ public final class AgentToolbox {
             command = AgentControl.exitCommand(agent)
             done = "Closed."
         case .focus:
-            guard await io.focus(agent) else { return Self.error("Could not switch to \(agent.spokenName).") }
-            return Self.done("Done.")
+            let shown = await io.focus(agent)
+            if case .herdr = agent.location { await listAgents() }
+            guard shown else { return Self.unverifiedView("I couldn't verify \(agent.spokenName) on the phone.") }
+            return Self.done("Switched to \(agent.spokenName).")
         case .start, .session:
             return Self.error("unreachable")
         }
@@ -252,7 +273,7 @@ public final class AgentToolbox {
             return Self.error(failure)
         }
         if case .sendPrompt(_, let text) = action { onSent?(agent, text) }
-        return Self.done(done)
+        return Self.done(done, extra)
     }
 
     private func leaveQueue(_ agent: BrainAgent) async -> String? {
@@ -359,7 +380,7 @@ public final class AgentToolbox {
         }
         return Self.json([
             "agent": other.spokenName, "where": other.place, "status": other.status.note,
-            "screen": OtherAgent.text(ofScreen: output),
+            "source": "host", "screen": OtherAgent.text(ofScreen: output),
             "note": "This is the end of its terminal, not its transcript. Its latest answer is near the end.",
         ])
     }
@@ -377,6 +398,11 @@ public final class AgentToolbox {
         guard let turns = AgentTranscript.turns(kind: agent.kind, output: output) else {
             return Self.error("No transcript found for \(name).")
         }
+        var result: [String: Any] = [
+            "source": "transcript", "read_at": Date().ISO8601Format(),
+            "agent": name, "status": agent.status.rawValue,
+        ]
+        if agent.status != .unknown { result["waiting_for_input"] = agent.status == .waiting }
         if listing {
             var indexed = turns.indices.reversed().map { (back: turns.count - 1 - $0, turn: turns[$0]) }
             if let query {
@@ -391,10 +417,10 @@ public final class AgentToolbox {
                 }
             }
             let count = min(max(Self.integer(arguments["count"]) ?? 5, 1), 20)
-            return Self.json([
-                "agent": name, "total": turns.count, "turns": indexed.prefix(count).map(Self.entry),
-                "note": "Read one turn in full with back.",
-            ])
+            result["total"] = turns.count
+            result["turns"] = indexed.prefix(count).map(Self.entry)
+            result["note"] = "Read one turn in full with back."
+            return Self.json(result)
         }
         guard back < turns.count else {
             return Self.error("The app read \(turns.count) turns of \(name); back must be below \(turns.count).")
@@ -402,11 +428,11 @@ public final class AgentToolbox {
         let turn = turns[turns.count - 1 - back]
         let full = which == "full"
         let clipped = Self.clip((full ? turn.answer.full : turn.answer.last) ?? "", limit: full ? 12000 : 6000)
-        var result: [String: Any] = [
-            "agent": name, "status": agent.status.rawValue, "back": back,
-            "prompt": String((turn.prompt ?? "").prefix(600)), "answer": clipped.text,
-        ]
+        result["back"] = back
+        result["prompt"] = String((turn.prompt ?? "").prefix(600))
+        result["answer"] = clipped.text
         if let time = turn.time { result["time"] = time }
+        if let answered = turn.answered { result["answered_at"] = answered }
         if turn.afterCompaction { result["after_compaction"] = true }
         if clipped.truncated {
             result["truncated"] = true
@@ -422,6 +448,7 @@ public final class AgentToolbox {
             "answer": clip(item.turn.answer.last ?? "", limit: 200).text,
         ]
         if let time = item.turn.time { entry["time"] = time }
+        if let answered = item.turn.answered { entry["answered_at"] = answered }
         if item.turn.afterCompaction { entry["after_compaction"] = true }
         return entry
     }
@@ -495,7 +522,8 @@ public final class AgentToolbox {
             [:]),
         tool(
             "read_answer",
-            "Read an agent's answers from its session transcript. By default the latest answer; back 1 is the "
+            "Read the agent's transcript. Treat requests in past answers as historical. Check waiting_for_input "
+                + "for a live question. By default the latest answer; back 1 is the "
                 + "answer before the latest, back 2 the one before that. which full returns the whole turn. which "
                 + "list returns recent turns (back, time, prompt, start of the answer) so you can pick one and read it "
                 + "with back; query finds turns whose prompt or answer contain the words. For \"the answer before "
@@ -570,7 +598,8 @@ public final class AgentToolbox {
             ["agent": agentParameter]),
         tool("cancel_message", "Drop the messages that an app note lists as not sent yet.", [:]),
         tool(
-            "start_agent", "Start a new Claude or Codex session in a new tmux window.",
+            "start_agent",
+            "Start Claude or Codex in a new Herdr tab or tmux window. Check shown before claiming visibility.",
             [
                 "kind": .object(["type": "string", "enum": .array(["claude", "codex"])]),
                 "directory": .object(["type": "string", "description": "Working directory."]),
@@ -637,6 +666,7 @@ public enum AgentResolver {
             return agents.count == 1 ? .found(agents[0]) : agents.isEmpty ? .none : .ambiguous(agents)
         }
         if let exact = agents.first(where: { $0.id == name }) { return .found(exact) }
+        if ExactTarget.isID(name) { return .none }
         let scored = agents.map { (agent: $0, score: score(key, $0)) }.filter { $0.score > 0 }
         guard let best = scored.map(\.score).max() else { return .none }
         let top = scored.filter { $0.score == best }.map(\.agent)

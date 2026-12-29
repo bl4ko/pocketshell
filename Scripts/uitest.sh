@@ -114,7 +114,12 @@ cat > "$DIR/codex.c" << 'EOF'
 #include <unistd.h>
 
 int main(int argc, char **argv) {
-    const char *mode = argc > 1 ? argv[1] : "stable";
+    if (argc == 1) {
+        printf("\033[2J\033[HNew Codex fixture\r\n\r\n› Ask Codex to do anything\r\n\r\n  100%% context left\r\n");
+        fflush(stdout);
+        for (;;) pause();
+    }
+    const char *mode = argv[1];
     for (int i = 0;; i++) {
         printf("\033[2J\033[H");
         if (strcmp(mode, "churn") == 0) {
@@ -308,18 +313,34 @@ tmux new-session -d -s "$KBSLIDE_SESSION" -n kbslide "env PS1='kb\$ ' /bin/sh"
 
 if command -v herdr >/dev/null; then
     HERDR_SELECT="psh-uitest-sel-$$"
-    herdr_select server >/dev/null 2>&1 &
+    # Herdr starts agents in the pane's interactive shell. Only the fixture may answer to "codex".
+    HERDR_BIN=$(command -v herdr)
+    cat > "$DIR/herdr.toml" << 'EOF'
+onboarding = false
+[terminal]
+default_shell = "/bin/sh"
+shell_mode = "non_login"
+EOF
+    HERDR_CONFIG_PATH="$DIR/herdr.toml" PATH="$DIR:/usr/bin:/bin" \
+        "$HERDR_BIN" --session "$HERDR_SELECT" server >/dev/null 2>&1 &
     for _ in $(seq 1 50); do
         herdr_select status server --json 2>/dev/null | grep -q '"running":true' && break
         sleep 0.2
     done
     herdr_select workspace create --label sel >/dev/null
+    herdr_select pane run w1:p1 "command -v codex > '$DIR/agent-path'" >/dev/null
+    for _ in $(seq 1 50); do
+        [ -s "$DIR/agent-path" ] && break
+        sleep 0.1
+    done
+    [ "$(cat "$DIR/agent-path")" = "$DIR/codex" ] || { echo "Unexpected Codex executable" >&2; exit 1; }
     herdr_select pane split w1:p1 --direction right --no-focus >/dev/null
     herdr_select tab create --label second --no-focus >/dev/null
     herdr_select tab create --label agent --no-focus >/dev/null
     herdr_select pane report-agent --source psh-uitest --agent claude --state idle w1:p4 >/dev/null
     herdr_select pane run w1:p1 'clear; for i in $(seq 1 40); do echo LEFTPANE$i; done' >/dev/null
     herdr_select pane run w1:p2 'clear; for i in $(seq 1 40); do echo RIGHTPANE$i; done' >/dev/null
+    herdr_select pane run w1:p3 'clear; for i in $(seq 1 400); do echo VIEWROW$i; done' >/dev/null
     cat > "$DIR/far-machine" << EOF
 #!/bin/sh
 # What Herdr writes when its client switches to a saved machine.

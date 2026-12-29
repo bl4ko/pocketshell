@@ -187,7 +187,7 @@ public struct ConfirmationGate: Sendable {
         return said
     }
 
-    // An announced action runs without a yes, so only these phrases run it early and everything else cancels it.
+    // An announced action runs without a yes, so only an unqualified agreement runs it early.
     static func isOnlyYes(_ text: String, _ pending: PendingConfirmation) -> Bool {
         var agreeing = agreeing
         var said = text.contains(where: \.isNumber) ? ExplicitChoice.words(text) : words(text)
@@ -200,6 +200,8 @@ public struct ConfirmationGate: Sendable {
                 return [row] == choice.numbers
             }
         case .close, .session(.close): agreeing.insert("close")
+        case .sendPrompt where said == ["sounds", "good"] && !text.contains("?"):
+            return pending.isOrderedMessage
         case .sendPrompt, .session(.send): agreeing.insert("send")
         case .key(_, .esc), .key(_, .ctrlC): agreeing.insert("interrupt")
         default: break

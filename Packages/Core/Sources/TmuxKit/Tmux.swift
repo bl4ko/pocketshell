@@ -282,7 +282,9 @@ public enum Tmux {
     }
 
     public static func leaveCopyModeCommand(target: String) -> String {
-        "\(tmux) send-keys -t \(shellQuote(target)) -X cancel 2>/dev/null; true"
+        let target = shellQuote(target)
+        return "\(tmux) send-keys -t \(target) -X cancel 2>/dev/null; "
+            + "[ \"$(\(tmux) display-message -p -t \(target) '#{pane_in_mode}')\" = 0 ]"
     }
 
     public static func historyTopCommand(target: String) -> String {

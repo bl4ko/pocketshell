@@ -19,7 +19,7 @@ struct VoiceBrainBarHost: View {
 
     var body: some View {
         if let brain = session.brain {
-            VoiceBrainBar(brain: brain, testEars: session.testEars)
+            VoiceBrainBar(brain: brain, testEars: session.testEars, expanded: $session.expanded)
         }
     }
 }
@@ -28,7 +28,7 @@ struct VoiceBrainBar: View {
     @ObservedObject var brain: VoiceBrain
     let testEars: TextEars?
     @ObservedObject private var mic = MicModeMonitor.shared
-    @State private var expanded = false
+    @Binding var expanded: Bool
     @State private var testInput = ""
 
     var body: some View {
@@ -96,11 +96,9 @@ struct VoiceBrainBar: View {
             .overlay(alignment: .top) { Rectangle().fill(PocketshellTheme.divider).frame(height: 1) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("voice.bar")
+            .accessibilityHidden(expanded)
             .fullScreenCover(isPresented: $expanded) {
                 VoiceBrainFullView(brain: brain, onCollapse: { expanded = false })
-            }
-            .onChange(of: brain.isOn) { _, on in
-                if !on { expanded = false }
             }
         }
     }
@@ -519,7 +517,7 @@ private struct VoiceBrainControls: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(brain.muted ? "Unmute" : "Mute")
-            .accessibilityIdentifier("voice.mute")
+            .accessibilityIdentifier(compact ? "voice.mute" : "voice.mute.full")
             Button {
                 brain.end(reason: "end button")
             } label: {
@@ -530,7 +528,7 @@ private struct VoiceBrainControls: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("End voice mode")
-            .accessibilityIdentifier("voice.end")
+            .accessibilityIdentifier(compact ? "voice.end" : "voice.end.full")
         }
     }
 }

@@ -68,6 +68,16 @@ private func read(_ pane: TranscriptPane, _ arguments: String) async throws -> [
 }
 
 @MainActor
+@Test func anOldAnswerDoesNotMeanAnAgentIsWaitingForInput() async throws {
+    let result = try await read(TranscriptPane("claude-turns.jsonl"), #"{"agent":"api"}"#)
+    #expect(result["source"] as? String == "transcript")
+    #expect(result["answered_at"] as? String == "2026-11-14T09:10:10.000Z")
+    #expect(result["waiting_for_input"] as? Bool == false)
+    let waiting = try await read(TranscriptPane("codex-turns.jsonl"), #"{"agent":"reviewer"}"#)
+    #expect(waiting["waiting_for_input"] as? Bool == true)
+}
+
+@MainActor
 @Test func readAnswerReadsTheTurnBeforeTheLatest() async throws {
     let pane = TranscriptPane("claude-turns.jsonl")
     let latest = try await read(pane, #"{"agent":"api"}"#)
@@ -87,6 +97,10 @@ private func read(_ pane: TranscriptPane, _ arguments: String) async throws -> [
     let pane = TranscriptPane("claude-turns.jsonl")
     let listed = try await read(pane, #"{"agent":"api","which":"list","count":3}"#)
     let turns = try #require(listed["turns"] as? [[String: Any]])
+    #expect(listed["source"] as? String == "transcript")
+    #expect(listed["read_at"] as? String != nil)
+    #expect(listed["waiting_for_input"] as? Bool == false)
+    #expect(turns[0]["answered_at"] as? String == "2026-11-14T09:10:10.000Z")
     #expect(turns.map { $0["back"] as? Int } == [0, 1, 2])
     #expect(
         turns.map { $0["prompt"] as? String } == [
@@ -97,6 +111,7 @@ private func read(_ pane: TranscriptPane, _ arguments: String) async throws -> [
     #expect(listed["total"] as? Int == 4)
 
     let found = try await read(pane, #"{"agent":"api","query":"backoff timer"}"#)
+    #expect(found["waiting_for_input"] as? Bool == false)
     let matches = try #require(found["turns"] as? [[String: Any]])
     #expect(matches.map { $0["back"] as? Int } == [2])
     let none = try await read(pane, #"{"agent":"api","query":"kubernetes"}"#)

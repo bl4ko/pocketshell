@@ -52,7 +52,8 @@ private final class FocusRecorder {
 
 @MainActor
 @Test func focusSessionSwitchesHerdrAndAppTabsByPosition() async throws {
-    let list = try fixture("list-titles.txt")
+    let list = try fixture("list-titles.txt").replacingOccurrences(
+        of: #""label": "pocketshell""#, with: #""label": "work""#)
     let state = FocusRecorder()
     let toolbox = SessionToolbox(
         io: .init(
@@ -76,13 +77,21 @@ private final class FocusRecorder {
 
     #expect(await focus("second tab").contains("\"done\""))
     #expect(state.focused.last == .herdrTab(session: "default", workspaceID: "w2", tabID: "w2:t2"))
-    #expect(state.commands.last?.contains("tab focus 'w2:t2'") == true)
 
     _ = await focus("hw-proxy")
     #expect(state.focused.last == .herdrTab(session: "default", workspaceID: "w1", tabID: "w1:t1"))
-    #expect(state.commands.last?.contains("tab focus 'w1:t1'") == true)
+    #expect(state.commands.isEmpty)
+
+    #expect(resolvedID("pocketshell", in: toolbox.sessions) == "tab:t2")
+    _ = await focus("pocketshell")
+    #expect(
+        state.focused.last == .herdrPane(session: "default", workspaceID: "w2", tabID: "w2:t1", paneID: "w2:p1"),
+        "A title on the current app tab must still reach the pane inside it")
 
     state.tabs = titleTabsWith(currentID: "t3")
+    #expect(resolvedID("second tab", in: toolbox.sessions) == "tab:t2")
     _ = await focus("second tab")
-    #expect(state.focused.last == .tab(id: "t2", backend: .herdr(session: "default", workspaceID: "w2")))
+    #expect(
+        state.focused.last == .herdrPane(session: "default", workspaceID: "w2", tabID: "w2:t1", paneID: "w2:p1"),
+        "A background Herdr app tab can also be showing another machine")
 }

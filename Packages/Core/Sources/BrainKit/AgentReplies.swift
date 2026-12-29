@@ -69,6 +69,10 @@ public struct ReplyTracker: Sendable {
     public func isTracking(_ agentID: String) -> Bool { deliveries[agentID] != nil }
 
     public mutating func delivered(agentID: String, text: String, isPrompt: Bool, at: TimeInterval, date: Date) {
+        if isPrompt, AgentControl.sessionCommands.contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            forget(agentID)
+            return
+        }
         serial += 1
         deliveries[agentID] = Delivery(serial: serial, text: text, isPrompt: isPrompt, at: at, date: date)
     }

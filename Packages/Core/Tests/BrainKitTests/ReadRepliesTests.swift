@@ -372,6 +372,22 @@ private let longAnswer = """
     #expect(queue.nextReply() == nil)
 }
 
+@Test(arguments: ["/compact", "/clear"])
+func aSessionCommandCannotTurnAnEarlierAnswerIntoAReply(_ command: String) throws {
+    var tracker = ReplyTracker()
+    var agent = try #require(HostAgents.parse(try fixture("list-agents.txt")).first)
+    let id = agent.id
+    tracker.delivered(agentID: id, text: "Check the build", isPrompt: true, at: 1, date: .distantPast)
+    agent.status = .idle
+    _ = tracker.update([agent], present: [id])
+    let inFlight = try #require(tracker.update([agent], present: [id]).first)
+    tracker.delivered(agentID: id, text: command, isPrompt: true, at: 2, date: .distantPast)
+    #expect(!tracker.isTracking(id))
+    #expect(tracker.resolve(inFlight, turns: []) == .dropped)
+    tracker.delivered(agentID: id, text: "Continue the build", isPrompt: true, at: 3, date: .distantPast)
+    #expect(tracker.isTracking(id))
+}
+
 @Test func trackerReadsOnlyAfterTwoIdleFramesAndDropsWhatItCannotVerify() throws {
     var agents = HostAgents.parse(try fixture("list-agents.txt"))
     let present = Set(agents.map(\.id))

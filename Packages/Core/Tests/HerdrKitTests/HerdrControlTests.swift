@@ -223,7 +223,7 @@ private func fixtureSnapshot() throws -> HerdrSnapshot {
         """
     let panes = try #require(Herdr.parseSnapshot(output)?.panes)
     let scroll = try #require(panes[0].scroll)
-    #expect(scroll == HerdrScroll(offsetFromBottom: 10, maxOffsetFromBottom: 400))
+    #expect(scroll == HerdrScroll(offsetFromBottom: 10, maxOffsetFromBottom: 400, viewportRows: 30))
     #expect(panes[1].scroll == nil)
     #expect(scroll.wheels(toBottom: true, linesPerWheel: 3) == 4)
     #expect(scroll.wheels(toBottom: false, linesPerWheel: 3) == 130)

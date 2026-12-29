@@ -158,31 +158,33 @@ private final class Replay {
     }
 }
 
-/// Opt-in: `PS_VOICE_LOG=<conversation log>` counts the requests that the phrases of a real call start.
-@MainActor
-@Test(.enabled(if: ProcessInfo.processInfo.environment["PS_VOICE_LOG"] != nil))
-func replayOfALoggedCall() async throws {
-    let path = try #require(ProcessInfo.processInfo.environment["PS_VOICE_LOG"])
-    let rows = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").compactMap {
-        try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+#if os(macOS)
+    /// PS_VOICE_LOG points to a mirrored conversation on the Mac.
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PS_VOICE_LOG"] != nil))
+    func replayOfALoggedCall() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["PS_VOICE_LOG"])
+        let rows = try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").compactMap {
+            try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        }
+        func at(_ row: [String: Any]) -> TimeInterval { row["t"] as? TimeInterval ?? 0 }
+        let phrases = rows.filter { $0["type"] as? String == "user_phrase" }
+        let cuts = rows.filter { $0["type"] as? String == "barge_in" && $0["partial"] != nil }.map(at)
+        let replay = await Replay()
+        var before = 0.0
+        var delays: [TimeInterval] = []
+        for row in phrases {
+            let phrase = at(row)
+            let text = row["text"] as? String ?? ""
+            let partial = cuts.first { $0 > before && $0 <= phrase } ?? max(before, phrase - 0.5)
+            await replay.say(text, partial: partial, phrase: phrase)
+            before = phrase
+            if !OpenThought.isOpen(text) { delays.append(phrase) }
+        }
+        await replay.time.pass(to: before + 5)
+        let waits = delays.compactMap { said in replay.requests.first { $0.at >= said }.map { $0.at - said } }
+        print(
+            "REPLAY phrases \(phrases.count), requests \(replay.requests.count), not cut \(replay.answers), "
+                + "median wait of a closed phrase \(waits.sorted()[waits.count / 2])")
     }
-    func at(_ row: [String: Any]) -> TimeInterval { row["t"] as? TimeInterval ?? 0 }
-    let phrases = rows.filter { $0["type"] as? String == "user_phrase" }
-    let cuts = rows.filter { $0["type"] as? String == "barge_in" && $0["partial"] != nil }.map(at)
-    let replay = await Replay()
-    var before = 0.0
-    var delays: [TimeInterval] = []
-    for row in phrases {
-        let phrase = at(row)
-        let text = row["text"] as? String ?? ""
-        let partial = cuts.first { $0 > before && $0 <= phrase } ?? max(before, phrase - 0.5)
-        await replay.say(text, partial: partial, phrase: phrase)
-        before = phrase
-        if !OpenThought.isOpen(text) { delays.append(phrase) }
-    }
-    await replay.time.pass(to: before + 5)
-    let waits = delays.compactMap { said in replay.requests.first { $0.at >= said }.map { $0.at - said } }
-    print(
-        "REPLAY phrases \(phrases.count), requests \(replay.requests.count), not cut \(replay.answers), "
-            + "median wait of a closed phrase \(waits.sorted()[waits.count / 2])")
-}
+#endif

@@ -97,6 +97,17 @@ private final class Sent {
 }
 
 @MainActor
+@Test(arguments: ["/clear", "/compact"])
+func aSessionCommandIsAcknowledgedSeparatelyFromTheFollowUp(_ command: String) async throws {
+    let (box, sent) = try await toolbox(["Tell the api agent to \(command.dropFirst()) then check the tests."])
+    let call = ToolCall(id: "1", name: "send_prompt", arguments: AgentToolbox.json(["agent": "api", "text": command]))
+    let result = await box.call(call)
+    #expect(AgentToolbox.acknowledgement(result) == "Sent the \(command.dropFirst()) command.")
+    #expect(result.contains(#""agent_id":"tmux:%3""#))
+    #expect(sent().count == 1)
+}
+
+@MainActor
 @Test func aRiskyInstructionInTheUsersWordsIsAnnouncedBeforeItIsSent() async throws {
     let (box, sent) = try await toolbox(["tell claude to deploy billing"])
     let result = await box.call(
@@ -181,6 +192,24 @@ func aStartNobodyOrderedIsAsked(_ turns: [String]) async throws {
         #expect(!runs(text, close), "\(text)")
         #expect(!runs(text, first), "\(text)")
     }
+}
+
+@Test func soundsGoodAcceptsOnlyAnAnnouncedMessageAndNoQualifiers() {
+    let message = AgentAction.sendPrompt(agentID: "one", text: "The login works.")
+    func confirmed(_ text: String, _ action: AgentAction) -> Bool {
+        var gate = ConfirmationGate()
+        gate.hold(action, question: "Telling the agent.", announced: true)
+        if case .confirmed = gate.resolve(userTurn: text) { return true }
+        return false
+    }
+    #expect(confirmed("Sounds good.", message))
+    for text in ["Sounds good, wait.", "Sounds good?", "Sounds good but don't send.", "No, sounds good."] {
+        #expect(!confirmed(text, message))
+    }
+    #expect(!confirmed("Sounds good.", .close(agentID: "one")))
+    #expect(!confirmed("Sounds good.", .key(agentID: "one", key: .enter)))
+    #expect(!confirmed("Sounds good.", .sendPrompt(agentID: "one", text: "Deploy now.")))
+    #expect(!confirmed("Sounds good.", .session(.send(target: "shell", text: "ls", enter: true))))
 }
 
 @Test func aCorrectionByNumberDeclinesTheAnnouncedChoice() throws {

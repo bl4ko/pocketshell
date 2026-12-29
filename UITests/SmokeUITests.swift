@@ -2675,8 +2675,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(commit.waitForExistence(timeout: 3), app.keyboards.element.debugDescription)
         commit.tap()
         let cleared = NSPredicate(format: "value == '' OR exists == false")
-        expectation(for: cleared, evaluatedWith: composition)
-        waitForExpectations(timeout: 3)
+        wait(for: [expectation(for: cleared, evaluatedWith: composition)], timeout: 3)
         app.buttons["terminal.enter"].tap()
         let received = NSPredicate { _, _ in HostFiles.text(capture) == "に" }
         XCTAssertEqual(

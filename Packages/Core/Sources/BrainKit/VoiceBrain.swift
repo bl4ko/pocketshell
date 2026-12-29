@@ -732,7 +732,7 @@ public final class VoiceBrain: ObservableObject {
         replyOffer = nil
         if let offer, toolbox.gate.pending == nil, ReplySpeech.wantsFull(text) {
             appendUser(text)
-            readFull(offer, id: id)
+            speakReply(offer.spoken, id: id)
             finish(id)
             return
         }
@@ -795,6 +795,11 @@ public final class VoiceBrain: ObservableObject {
                 return
             }
             appendUser("\(text)\n\n\(note)")
+            if let failure = AgentToolbox.displayFailure(result) {
+                speakReply(failure, id: id)
+                finish(id)
+                return
+            }
         case .declined(let pending):
             record(
                 .confirmation(
@@ -1080,6 +1085,13 @@ public final class VoiceBrain: ObservableObject {
                 refreshPendingSend()
                 append(.tool(call.id, result))
                 results.append(result)
+                if let failure = AgentToolbox.displayFailure(result) {
+                    for remaining in calls.dropFirst(index + 1) {
+                        append(.tool(remaining.id, AgentToolbox.error("Cancelled. The phone view was not verified.")))
+                    }
+                    speakReply(failure, id: id)
+                    return
+                }
                 if let pending = toolbox.gate.pending, pending != held {
                     for remaining in calls.dropFirst(index + 1) {
                         append(.tool(remaining.id, AgentToolbox.error("Cancelled: waiting for user confirmation.")))
@@ -1123,7 +1135,7 @@ public final class VoiceBrain: ObservableObject {
     static func liveFacts(_ agents: [BrainAgent], others: OtherAgents = OtherAgents(), limit: Int = 1500) -> String {
         func note(_ status: BrainAgent.Status) -> String { status == .waiting ? "waiting for the user" : status.note }
         var items = agents.map { agent in
-            "\(agent.spokenName) (\(agent.kind.rawValue), \(note(agent.status))\(agent.isCurrent ? ", on screen" : ""))"
+            "\(agent.spokenName) (\(agent.kind.rawValue), \(note(agent.status))\(agent.isCurrent ? ", focused on host" : ""))"
         }
         let total = agents.count + others.agents.count
         items += others.agents.map { "\($0.spokenName) (\(note($0.status)), \($0.place))" }
@@ -1391,11 +1403,11 @@ public final class VoiceBrain: ObservableObject {
         return clipped.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
     }
 
-    private func readFull(_ reply: AgentReply, id: Int) {
-        let text = reply.spoken
+    private func speakReply(_ text: String, id: Int) {
+        live?.isYielding = true
         replyID += 1
         replies.append(Reply(id: replyID))
-        if timing?.turn == id { timing?.firstToken = clock() }
+        if timing?.turn == id, timing?.firstToken == nil { timing?.firstToken = clock() }
         mouth.stream(text, reply: replyID)
         mouth.finish()
         record(.reply(turn: id, reply: replyID, generated: text, toolCalls: []))

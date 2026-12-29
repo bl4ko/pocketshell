@@ -71,8 +71,22 @@ class Handler(BaseHTTPRequestHandler):
             result = json.loads(said or "{}")
             if isinstance(result.get("agents"), list):
                 text = "All quiet on localbox."
+            elif result.get("source") == "phone":
+                screen = result["screen"]
+                if "New Codex fixture" in screen:
+                    text = "Phone shows the new Codex."
+                elif "VIEWROW400" in screen:
+                    text = "Phone shows the last row."
+                elif "VIEWROW" in screen:
+                    text = "Phone shows history."
+                else:
+                    text = "Phone shows another tab."
             elif result.get("status") in ("needs_confirmation", "announced"):
                 text = result.get("question") or result["announcement"]
+            elif "error" in result:
+                text = result["error"]
+            elif result.get("opened") == "herdr_tab" and result.get("shown"):
+                text = result["done"]
             elif "opened" in result:
                 text = "Opened it."
             elif "done" in result:
@@ -86,10 +100,14 @@ class Handler(BaseHTTPRequestHandler):
             name, arguments = "list_agents", {}
             if said.startswith("open a shell tab called "):
                 name, arguments = "new_session", {"kind": "shell_tab", "name": said.split()[-1]}
+            elif said == "open a new codex tab":
+                name, arguments = "new_session", {"kind": "herdr_tab", "agent": "codex"}
             elif said.startswith("close the "):
                 name, arguments = "close", {"target": said[len("close the "):]}
             elif said in VIEW:
                 name, arguments = "view", {"action": VIEW[said]}
+            elif said == "read this screen":
+                name = "read_screen"
             elif said.startswith("go to the "):
                 name, arguments = "focus_session", {"target": said[len("go to the "):]}
             call = {

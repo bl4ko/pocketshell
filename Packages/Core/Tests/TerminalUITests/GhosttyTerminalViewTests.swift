@@ -550,6 +550,32 @@
             #expect(bridge.inputEvents == 0)
         }
 
+        @Test func voicePaneReadUsesTerminalColumnsAfterAWideSidebarGlyph() {
+            let bridge = TerminalBridge()
+            let view = makeGhostty()
+            bridge.view = view
+            view.feed(Data("🟠 │Codex│Claude".utf8))
+            #expect(bridge.visibleText(row: 0, columns: 4..<9) == "Codex")
+        }
+
+        @Test func voiceFocusRenewsOnlyALiveAlternateScreenThatRequestedFocusReports() {
+            let bridge = TerminalBridge()
+            let view = makeGhostty()
+            bridge.view = view
+            var sent: [Data] = []
+            bridge.sendToHost = { sent.append($0) }
+            #expect(!bridge.renewHostFocus())
+            view.feed(Data("\u{1b}[?1049h".utf8))
+            #expect(!bridge.renewHostFocus())
+            view.feed(Data("\u{1b}[?1004h".utf8))
+            bridge.setLive(false)
+            #expect(!bridge.renewHostFocus())
+            bridge.setLive(true)
+            #expect(bridge.renewHostFocus())
+            #expect(sent == [Data("\u{1b}[O\u{1b}[I".utf8)])
+            #expect(bridge.inputEvents == 0)
+        }
+
         @Test func brainViewWheelsReachAMouseReportingHostInOneWrite() {
             let bridge = TerminalBridge()
             let view = makeGhostty()

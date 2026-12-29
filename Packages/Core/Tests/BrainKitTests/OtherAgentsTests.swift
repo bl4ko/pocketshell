@@ -101,6 +101,7 @@ private let laptop = snapshot([
     let rig = try await OtherRig(["m1": laptop, "m2": nil])
     let answer = await rig.call("read_answer", #"{"agent":"Claude Fix the header"}"#)
     #expect(answer.contains("Fixed the header."))
+    #expect(answer.contains(#""source":"host""#))
     #expect(!answer.contains("│"))
     try #require(rig.commands.count == 1)
     #expect(rig.commands[0].contains("--machine 'm1' pane read 'w1:p1'"))
@@ -379,11 +380,12 @@ private let laptop = snapshot([
 
 @MainActor
 @Test func theLiveVoiceKnowsHowManyAgentsAreOpenAlsoWhenTheListIsCut() {
-    let local = (0..<8).map { index in
+    var local = (0..<8).map { index in
         BrainAgent(
             kind: .claude, name: "", title: "Local task number \(index)",
             location: .herdr(session: "default", paneID: "p\(index)", tabID: "t", workspaceID: "w"), status: .idle)
     }
+    local[0].isCurrent = true
     var others = OtherAgents()
     others.agents = (0..<40).map {
         OtherAgent(
@@ -392,6 +394,8 @@ private let laptop = snapshot([
     }
     others.unreachable = ["studio"]
     let facts = VoiceBrain.liveFacts(local, others: others)
+    #expect(facts.contains("focused on host"))
+    #expect(!facts.contains("on screen"))
     #expect(facts.hasPrefix("Agents now: 48 open (8 the app can control, 40 on laptop it can only read)."))
     #expect(facts.contains("Codex Remote task number 3 (done, not looked at yet, on laptop)."))
     #expect(facts.contains("more that only the app can name."))

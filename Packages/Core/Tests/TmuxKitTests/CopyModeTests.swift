@@ -5,7 +5,8 @@ import Testing
 
 @Test func copyModeCommandsTargetThePane() {
     #expect(
-        Tmux.leaveCopyModeCommand(target: "a'b") == "\(Tmux.tmux) send-keys -t 'a'\\''b' -X cancel 2>/dev/null; true")
+        Tmux.leaveCopyModeCommand(target: "a'b") == "\(Tmux.tmux) send-keys -t 'a'\\''b' -X cancel 2>/dev/null; "
+            + "[ \"$(\(Tmux.tmux) display-message -p -t 'a'\\''b' '#{pane_in_mode}')\" = 0 ]")
     #expect(
         Tmux.historyTopCommand(target: "w-psh-1")
             == "\(Tmux.tmux) copy-mode -e -t 'w-psh-1' \\; send-keys -t 'w-psh-1' -X history-top")
@@ -83,5 +84,6 @@ import Testing
         #expect(top.count == 3 && top[1] == top[2])
         _ = try await shell(Tmux.leaveCopyModeCommand(target: target), environment)
         #expect(try await state().hasPrefix("0 "))
+        #expect(try await shell(Tmux.leaveCopyModeCommand(target: "gone"), environment).1 != 0)
     }
 #endif

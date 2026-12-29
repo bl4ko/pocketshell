@@ -622,7 +622,11 @@ struct HostTabsScreen: View {
         SessionToolbox.IO(
             exec: { await brainExec($0) },
             tabs: { brainTabs },
-            screen: { brainTab($0)?.controller.bridge.visibleText() },
+            screen: { id in
+                guard let tab = brainTab(id) else { return nil }
+                if tab.id == selectedTab, voiceBrain.expanded || !tab.controller.bridge.isOnScreen { return nil }
+                return tab.controller.bridge.visibleText()
+            },
             type: { id, text in
                 guard let tab = brainTab(id), tab.controller.phase == .attached else { return false }
                 tab.controller.sendText(text)
@@ -657,14 +661,16 @@ struct HostTabsScreen: View {
 
     private func brainView(_ action: ViewAction, pages: Int) async -> String? {
         guard let controller = activeController else { return "No tab is open." }
+        voiceBrain.expanded = false
+        guard await controller.waitForTerminal(), activeController === controller else {
+            return "The selected terminal is not on screen."
+        }
         let bridge = controller.bridge
         switch action {
-        case .bottom:
-            await controller.scrollToInput()
-        case .top:
-            await controller.scrollToHistoryTop()
-        case .pageUp, .pageDown:
-            bridge.scrollPages(up: action == .pageUp, count: pages)
+        case .bottom, .top, .pageUp, .pageDown:
+            guard await controller.scrollForVoice(action, pages: pages), activeController === controller else {
+                return "I couldn't verify the scroll position on the phone."
+            }
         case .showKeyboard, .hideKeyboard:
             bridge.setTerminalFocused(action == .showKeyboard)
         case .showShortcuts, .hideShortcuts:
@@ -705,29 +711,42 @@ struct HostTabsScreen: View {
     }
 
     private func focusSession(_ place: BrainSession.Place) async -> Bool {
+        voiceBrain.expanded = false
         switch place {
         case .tab(let id, _):
             guard let tab = brainTab(id) else { return false }
             selectedTab = tab.id
-            return true
         case .tmuxSession(let session):
             guard !herdrOnly else { return false }
             openWindowInNewTab(session: session, windowIndex: nil)
-            return true
         case .tmuxWindow(let session, let windowIndex, let windowID, _):
             guard !herdrOnly else { return false }
             openWindowInNewTab(session: session, windowIndex: windowIndex, windowID: windowID)
-            return true
-        case .herdrWorkspace(let session, let workspaceID), .herdrTab(let session, let workspaceID, _),
-            .herdrPane(let session, let workspaceID, _, _):
-            if let tab = tabs.first(where: { $0.controller.herdrTarget?.session.localSession == session }) {
-                selectedTab = tab.id
-                return await tab.controller.showOwnHerdr()
-            }
-            guard !herdrOnly else { return false }
-            openHerdrSessionInNewTab(session: .local(session), workspaceID: workspaceID.isEmpty ? nil : workspaceID)
-            return true
+        case .herdrWorkspace(let session, let id):
+            return await showHerdr(session, target: .workspace(id))
+        case .herdrTab(let session, _, let id):
+            return await showHerdr(session, target: .tab(id))
+        case .herdrPane(let session, _, _, let id):
+            return await showHerdr(session, target: .pane(id))
         }
+        guard let controller = activeController, await controller.waitForTerminal() else { return false }
+        if case .tmuxWindow(_, _, let id, _) = place, await controller.currentTmuxPaneMetadata()?.windowID != id {
+            return false
+        }
+        return activeController === controller
+    }
+
+    private func showHerdr(_ session: String, target: HerdrTarget) async -> Bool {
+        if let tab = tabs.first(where: { $0.controller.herdrTarget?.session.localSession == session }) {
+            selectedTab = tab.id
+        } else {
+            guard !herdrOnly else { return false }
+            openHerdrSessionInNewTab(session: .local(session), workspaceID: nil)
+        }
+        guard let controller = activeController, controller.herdrTarget?.session.localSession == session,
+            await controller.waitForTerminal(), activeController === controller
+        else { return false }
+        return await controller.showHerdrForVoice(target) && activeController === controller
     }
 
     private func openShellTab(directory: String?, name: String?) -> Bool {
@@ -795,18 +814,10 @@ struct HostTabsScreen: View {
 
     private func focusAgent(_ agent: BrainAgent) async -> Bool {
         switch agent.location {
-        case .tmux(let session, let windowIndex, let windowID, _):
-            guard !herdrOnly else { return false }
-            openWindowInNewTab(session: session, windowIndex: windowIndex, windowID: windowID)
-            return true
-        case .herdr(let session, let paneID, _, _):
-            guard let tab = tabs.first(where: { $0.controller.herdrTarget?.session.localSession == session }) else {
-                if herdrOnly { return false }
-                openHerdrSessionInNewTab(session: .local(session), workspaceID: nil)
-                return true
-            }
-            selectedTab = tab.id
-            return await tab.controller.focusOwnHerdrPane(paneID)
+        case .tmux(let session, let index, let window, let pane):
+            return await focusSession(.tmuxWindow(session: session, windowIndex: index, windowID: window, paneID: pane))
+        case .herdr(let session, let pane, let tab, let workspace):
+            return await focusSession(.herdrPane(session: session, workspaceID: workspace, tabID: tab, paneID: pane))
         }
     }
 

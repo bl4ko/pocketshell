@@ -127,10 +127,32 @@
             view?.isAlternateScreen ?? false
         }
 
+        public var isOnScreen: Bool {
+            guard gate.isLive, let view, !view.layer.isHidden, let window = view.window, !window.isHidden else {
+                return false
+            }
+            return window.windowScene?.activationState == .foregroundActive
+        }
+
+        public func renewHostFocus() -> Bool {
+            guard gate.isLive, let view, view.isAlternateScreen, view.terminal.focusReporting, let sendToHost else {
+                return false
+            }
+            // Herdr ignores duplicate focus-in reports. A transition reclaims the shared tab's size for this client.
+            sendToHost(Data(view.terminal.encodeFocus(false) + view.terminal.encodeFocus(true)))
+            return true
+        }
+
         public func visibleText() -> String {
             flushTask?.cancel()
             flushPending()
             return view?.screenLines().joined(separator: "\n") ?? ""
+        }
+
+        public func visibleText(row: Int, columns: Range<Int>) -> String {
+            guard let view else { return "" }
+            return view.terminal.lineCells(row: row, tag: .viewport)
+                .filter { columns.contains($0.col) }.map(\.text).joined()
         }
 
         public func promptLines() -> [String] {

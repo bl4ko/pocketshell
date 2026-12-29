@@ -39,6 +39,17 @@ public struct BrainSession: Equatable, Sendable, Identifiable {
         case herdrWorkspace(session: String, workspaceID: String)
         case herdrTab(session: String, workspaceID: String, tabID: String)
         case herdrPane(session: String, workspaceID: String, tabID: String, paneID: String)
+
+        var id: String {
+            switch self {
+            case .tab(let id, _): "tab:\(id)"
+            case .tmuxSession(let name): "tmux-session:\(name)"
+            case .tmuxWindow(_, _, let windowID, _): "window:\(windowID)"
+            case .herdrWorkspace(let session, let workspaceID): "herdr-workspace:\(session):\(workspaceID)"
+            case .herdrTab(let session, _, let tabID): "herdr-tab:\(session):\(tabID)"
+            case .herdrPane(let session, _, _, let paneID): "herdr-pane:\(session):\(paneID)"
+            }
+        }
     }
 
     public enum Kind: String, Sendable, CaseIterable {
@@ -116,16 +127,7 @@ public struct BrainSession: Equatable, Sendable, Identifiable {
         }
     }
 
-    public var id: String {
-        switch place {
-        case .tab(let id, _): "tab:\(id)"
-        case .tmuxSession(let name): "tmux-session:\(name)"
-        case .tmuxWindow(_, _, let windowID, _): "window:\(windowID)"
-        case .herdrWorkspace(let session, let workspaceID): "herdr-workspace:\(session):\(workspaceID)"
-        case .herdrTab(let session, _, let tabID): "herdr-tab:\(session):\(tabID)"
-        case .herdrPane(let session, _, _, let paneID): "herdr-pane:\(session):\(paneID)"
-        }
-    }
+    public var id: String { place.id }
 
     public var spokenName: String {
         let base = (paneSide.map { "\($0) " } ?? "") + "\(name) \(kind.spoken)"
@@ -528,6 +530,7 @@ public enum SessionResolver {
     public static func resolve(_ name: String?, in sessions: [BrainSession]) -> Match {
         let key = AgentResolver.normalize(name ?? "")
         if let exact = sessions.first(where: { $0.id == name }) { return .found(exact) }
+        if ExactTarget.isID(name) { return .none }
         let words = key.split(separator: " ").map(String.init)
         let kinds = mentionedKinds(words)
         if let positioned = positional(words, in: sessions) { return .found(positioned) }

@@ -1,44 +1,98 @@
+import BrainKit
 import Foundation
 import HerdrKit
 import TerminalUI
 import TmuxKit
 
 extension ConnectionController {
-    func scrollToInput() async {
+    func waitForTerminal() async -> Bool {
+        for _ in 0..<40 {
+            guard !Task.isCancelled else { return false }
+            if phase == .attached, bridge.isOnScreen, !isHerdrAttached || bridge.isFullScreenApp { return true }
+            if case .failed = phase { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
+
+    func showHerdrForVoice(_ target: HerdrTarget) async -> Bool {
+        guard let own = herdrTarget?.session, own.machine == nil else { return false }
+        let switched: Bool
+        switch target {
+        case .workspace(let id):
+            switched = await jumpHerdr(to: own, Herdr.focusWorkspaceCommand(session: own, workspaceID: id)) == .shown
+        case .tab(let id):
+            switched = await jumpHerdr(to: own, Herdr.focusTabCommand(session: own, tabID: id)) == .shown
+        case .pane(let id):
+            switched = await focusOwnHerdrPane(id)
+        }
+        guard switched, await waitForTerminal(), herdrServer == own else { return false }
         bridge.scrollToBottom()
-        if let clone = tmuxCloneTarget {
-            _ = await run(Tmux.leaveCopyModeCommand(target: clone))
-        } else if isHerdrAttached {
-            await scrollHerdrPane(toBottom: true)
-        }
+        guard bridge.renewHostFocus() else { return false }
+        return await verifiedViewport(server: own, target: target) != nil
     }
 
-    func scrollToHistoryTop() async {
-        if let clone = tmuxCloneTarget {
-            _ = await run(Tmux.historyTopCommand(target: clone))
-        } else if isHerdrAttached {
-            await scrollHerdrPane(toBottom: false)
-        } else {
+    func scrollForVoice(_ action: ViewAction, pages: Int) async -> Bool {
+        if action == .bottom { bridge.scrollToBottom() }
+        if isHerdrAttached { return await scrollHerdrPane(action, pages: pages) }
+        switch action {
+        case .bottom:
+            if let clone = tmuxCloneTarget, await run(Tmux.leaveCopyModeCommand(target: clone)) == nil { return false }
+            return bridge.isScrolledToBottom
+        case .top:
+            if let clone = tmuxCloneTarget { return await run(Tmux.historyTopCommand(target: clone)) != nil }
             bridge.scrollToTop()
+        case .pageUp, .pageDown:
+            bridge.scrollPages(up: action == .pageUp, count: pages)
+        default: return false
         }
+        return true
     }
 
-    private func scrollHerdrPane(toBottom: Bool) async {
-        guard bridge.wheelReachesHost else { return }
-        let lines = await herdrScrollLines()
-        var previous: Int?
-        for _ in 0..<4 {
-            guard let snapshot = await currentHerdrSnapshot(),
-                let pane = snapshot.panes?.first(where: { $0.paneID == snapshot.focusedPaneID })
-                    ?? snapshot.panes?.first(where: \.focused),
-                let scroll = pane.scroll
-            else { return }
-            let wheels = scroll.wheels(toBottom: toBottom, linesPerWheel: lines)
-            guard wheels > 0, scroll.offsetFromBottom != previous else { return }
-            previous = scroll.offsetFromBottom
-            bridge.sendWheel(up: !toBottom, count: min(wheels, 2000))
-            try? await Task.sleep(for: .milliseconds(150))
+    private func scrollHerdrPane(_ action: ViewAction, pages: Int) async -> Bool {
+        guard let server = herdrServer, server.machine == nil, bridge.renewHostFocus(),
+            let view = await verifiedViewport(server: server),
+            let scroll = view.pane.scroll,
+            let offset = action.offset(in: scroll, rows: bridge.currentSize.rows, pages: pages)
+        else { return false }
+        if scroll.offsetFromBottom == offset { return action == .top || action == .bottom }
+        let id = view.pane.paneID
+        if let status = await herdrExec({ "command -v nc >/dev/null && " + Herdr.serverStatusCommand(session: $0) }),
+            let command = Herdr.scrollCommand(serverStatus: status, paneID: id, offset: offset)
+        {
+            guard !Task.isCancelled, bridge.isOnScreen, herdrServer == server, let output = await run(command),
+                Herdr.parseActionResult(output) == .done(paneID: id)
+            else { return false }
+        } else {
+            guard view.singlePane, bridge.wheelReachesHost, action == .bottom || action == .top else { return false }
+            let lines = await herdrScrollLines()
+            let wheels = scroll.wheels(toBottom: action == .bottom, linesPerWheel: lines)
+            guard !Task.isCancelled, bridge.isOnScreen, herdrServer == server, wheels <= 2000 else { return false }
+            bridge.sendWheel(up: action == .top, count: wheels)
         }
+        return await verifiedViewport(server: server, target: .pane(id), offset: offset) != nil
+    }
+
+    private func verifiedViewport(server: HerdrServer, target: HerdrTarget? = nil, offset: Int? = nil) async
+        -> HerdrViewport?
+    {
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(120)) }
+            guard !Task.isCancelled, bridge.isOnScreen, let snapshot = await currentHerdrSnapshot(force: true),
+                herdrServer == server, let viewport = HerdrViewport(snapshot, target: target)
+            else { return nil }
+            if let offset, viewport.pane.scroll?.offsetFromBottom != offset { continue }
+            guard
+                let text = await herdrExec({
+                    Herdr.paneReadCommand(session: $0, paneID: viewport.pane.paneID, ansi: false)
+                }),
+                !Task.isCancelled, bridge.isOnScreen, phase == .attached, herdrServer == server
+            else { return nil }
+            if viewport.matches(paneText: text, size: bridge.currentSize, read: bridge.visibleText(row:columns:)) {
+                return viewport
+            }
+        }
+        return nil
     }
 
     private func herdrScrollLines() async -> Int {

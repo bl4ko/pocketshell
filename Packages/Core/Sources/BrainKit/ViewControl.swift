@@ -1,4 +1,21 @@
 import Foundation
+import HerdrKit
+
+extension AgentToolbox {
+    static func unverifiedView(_ message: String) -> String {
+        json(["shown": false, "error": message])
+    }
+
+    static func displayFailure(_ result: String) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
+            object["shown"] as? Bool == false
+        else { return nil }
+        if object["opened"] != nil {
+            return "The new session exists. I couldn't verify it on the phone."
+        }
+        return object["error"] as? String
+    }
+}
 
 public enum ViewAction: String, Equatable, Sendable, CaseIterable {
     case bottom
@@ -17,7 +34,8 @@ public enum ViewAction: String, Equatable, Sendable, CaseIterable {
 
     public var acknowledgement: String {
         switch self {
-        case .bottom, .pageDown: "Scrolled down."
+        case .bottom: "At the bottom."
+        case .pageDown: "Scrolled down."
         case .pageUp: "Scrolled up."
         case .top: "At the top."
         case .showKeyboard: "Keyboard's up."
@@ -29,6 +47,20 @@ public enum ViewAction: String, Equatable, Sendable, CaseIterable {
         case .fontBigger: "Bigger."
         case .fontSmaller: "Smaller."
         case .fontReset: "Font's reset."
+        }
+    }
+
+    public func offset(in scroll: HerdrScroll, rows: Int, pages: Int) -> Int? {
+        let current = scroll.offsetFromBottom
+        let top = scroll.maxOffsetFromBottom
+        guard current >= 0, top >= current else { return nil }
+        let lines = min(65535, max(1, scroll.viewportRows ?? rows)) * min(20, max(1, pages))
+        switch self {
+        case .bottom: return 0
+        case .top: return top
+        case .pageUp: return current + min(top - current, lines)
+        case .pageDown: return max(0, current - lines)
+        default: return nil
         }
     }
 }
@@ -43,7 +75,7 @@ extension SessionToolbox {
         guard let target else { return .done(await apply(action, pages: pages)) }
         if !ingested { await refresh() }
         return await withTarget(target, refresh: refresh) { session in
-            if !session.isCurrent {
+            if !session.isCurrent || session.isHerdr {
                 let shown = await self.focus(session)
                 if AgentToolbox.failure(shown) != nil { return .done(shown) }
             }
@@ -52,7 +84,7 @@ extension SessionToolbox {
     }
 
     private func apply(_ action: ViewAction, pages: Int) async -> String {
-        if let failure = await io.view(action, pages) { return Self.error(failure) }
+        if let failure = await io.view(action, pages) { return AgentToolbox.unverifiedView(failure) }
         return AgentToolbox.done(action.acknowledgement)
     }
 

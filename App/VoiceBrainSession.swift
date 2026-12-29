@@ -138,6 +138,7 @@ enum BrainSettings {
 @MainActor
 final class VoiceBrainSession: ObservableObject {
     @Published private(set) var brain: VoiceBrain?
+    @Published var expanded = false
     private(set) var testEars: TextEars?
     private var audio: AnyObject?
     private var report_: () -> String = { "-" }
@@ -244,6 +245,7 @@ final class VoiceBrainSession: ObservableObject {
         parts.interruptions? { [weak brain] began in brain?.audioInterrupted(began) }
         let conversationLog = startLog(brain: brain, host: host, providers: providers, exec: exec)
         brain.onEnded = { [weak self] in
+            self?.expanded = false
             MicModeMonitor.shared.voiceModeEnded()
             self?.finishLog(conversationLog)
         }

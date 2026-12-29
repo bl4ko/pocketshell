@@ -117,7 +117,7 @@ public enum SessionCommands {
         switch endpoint {
         case .tmux(let target): "\(tmux) capture-pane -p -t \(quote(target))"
         case .herdr(let session, let pane):
-            "\(Herdr.commandPrefix(session: .local(session))) pane read \(quote(pane)) --source visible"
+            Herdr.paneReadCommand(session: .local(session), paneID: pane, ansi: false)
         case .local: nil
         }
     }
@@ -207,14 +207,18 @@ public enum SessionCommands {
         ].joined(separator: "; ")
     }
 
-    static func cleanScreen(_ text: String, lines: Int = 60, characters: Int = 4000) -> String {
+    static func screenRows(_ text: String) -> [String] {
         var rows = text.replacingOccurrences(of: "\u{0}", with: " ").split(
             separator: "\n", omittingEmptySubsequences: false
         )
         .map { String($0).replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
         while rows.last?.isEmpty == true { rows.removeLast() }
         while rows.first?.isEmpty == true { rows.removeFirst() }
-        let joined = rows.suffix(lines).joined(separator: "\n")
+        return rows
+    }
+
+    static func cleanScreen(_ text: String, lines: Int = 60, characters: Int = 4000) -> String {
+        let joined = screenRows(text).suffix(lines).joined(separator: "\n")
         return joined.count > characters ? "…" + String(joined.suffix(characters)) : joined
     }
 }
@@ -328,7 +332,11 @@ public final class SessionToolbox {
             if !refreshed { await refresh() }
             return .done(AgentToolbox.json(["sessions": sessions.prefix(80).map(SessionCatalog.summary)]))
         case "focus_session":
-            return await withTarget(target, refresh: refresh) { .done(await self.focus($0)) }
+            return await withTarget(target, refresh: refresh) { session in
+                let result = await self.focus(session)
+                if session.isHerdr { await refresh() }
+                return .done(result)
+            }
         case "read_screen":
             return await withTarget(target, refresh: refresh) { .done(await self.read($0)) }
         case "send_text":
@@ -429,7 +437,7 @@ public final class SessionToolbox {
     }
 
     public func perform(_ action: SessionAction, refresh: @MainActor () async -> Void) async -> String {
-        if case .create(let new) = action { return await create(new) }
+        if case .create(let new) = action { return await create(new, refresh: refresh) }
         if case .snippet(let name, .none) = action {
             guard let snippet = snippet(named: name) else { return Self.error("That snippet is gone.") }
             guard let output = await io.exec(snippet.command) else { return Self.error("The host is not connected.") }
@@ -477,21 +485,33 @@ public final class SessionToolbox {
         }
     }
 
-    public func herdrStart(
-        kind: AgentKind, directory: String?, current: CurrentTarget?, hasTmux: Bool,
+    func startAgent(
+        kind: AgentKind, directory: String?, current: CurrentTarget?, tmux: String?,
         refresh: @MainActor () async -> Void
-    ) async -> String? {
+    ) async -> String {
         if !ingested { await refresh() }
-        guard let host = current?.herdrSession ?? (hasTmux ? nil : layout.herdrSessions.first) else { return nil }
-        var new = NewSession(
-            kind: .herdrTab, agent: kind, herdrSession: host, workspaceID: layout.snapshot(host)?.focusedWorkspaceID)
+        var new: NewSession
+        let selected = sessions.first { $0.kind == .tab && $0.isCurrent }
+        let session = current?.tmuxSession ?? tmux
+        if let host = current?.herdrSession ?? selected.flatMap(herdrSession)
+            ?? (session == nil ? layout.herdrSessions.first : nil)
+        {
+            guard let workspace = layout.snapshot(host)?.focusedWorkspaceID else {
+                return Self.error("There is no Herdr workspace for a new tab.")
+            }
+            new = NewSession(kind: .herdrTab, agent: kind, herdrSession: host, workspaceID: workspace)
+        } else if let session {
+            new = NewSession(kind: .tmuxWindow, agent: kind, tmuxSession: session)
+        } else {
+            return Self.error("There is no session to start an agent in.")
+        }
         if let directory {
             switch await resolveDirectory(directory) {
             case .success(let path): new.directory = path ?? directory
             case .failure(let failure): return Self.error(failure.message)
             }
         }
-        return await create(new)
+        return await create(new, refresh: refresh)
     }
 
     private func newSession(_ arguments: [String: Any], refresh: @MainActor () async -> Void) async -> Outcome {
@@ -557,12 +577,14 @@ public final class SessionToolbox {
         }
     }
 
-    private func create(_ new: NewSession) async -> String {
-        var result: [String: Any] = ["opened": new.kind.rawValue, "done": "Opened."]
+    private func create(_ new: NewSession, refresh: @MainActor () async -> Void) async -> String {
+        let place: BrainSession.Place
+        var problems: [String] = []
+        var receipt = "Opened."
         switch new.kind {
         case .shellTab:
             guard await io.newTab(new.directory, new.name) else { return Self.error("A new tab cannot open here.") }
-            return AgentToolbox.json(result)
+            return AgentToolbox.done(receipt, ["opened": new.kind.rawValue])
         case .tmuxWindow, .tmuxSession:
             guard let raw = await io.exec(AgentControl.checked(SessionCommands.newTmux(new, session: new.tmuxSession)))
             else { return Self.error("The host is not connected.") }
@@ -575,13 +597,10 @@ public final class SessionToolbox {
                     "tmux did not open it. " + output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(200))
             }
             let session = Tmux.baseSessionName(fields[0..<(fields.count - 3)].joined(separator: "|"))
-            if let agent = new.agent { result["done"] = "Started \(agent.displayName)." }
-            let shown = await io.focus(
-                .tmuxWindow(
-                    session: session, windowIndex: index, windowID: fields[fields.count - 2],
-                    paneID: fields[fields.count - 1]))
-            result["shown"] = shown
-            return AgentToolbox.json(result)
+            if let agent = new.agent { receipt = "Started \(agent.displayName)." }
+            place = .tmuxWindow(
+                session: session, windowIndex: index, windowID: fields[fields.count - 2],
+                paneID: fields[fields.count - 1])
         case .herdrTab, .herdrSplit, .herdrWorkspace:
             guard let host = new.herdrSession else { return Self.error("Herdr is not running on this host.") }
             let item: HerdrNewItem
@@ -594,12 +613,19 @@ public final class SessionToolbox {
                 let output = await io.exec(
                     Herdr.createCommand(session: .local(host), item: item, label: new.name ?? "", cwd: new.directory))
             else { return Self.error("The host is not connected.") }
-            guard case .done(let created) = Herdr.parseActionResult(output), let pane = created else {
-                if case .failed(_, let message) = Herdr.parseActionResult(output) { return Self.error(message) }
-                return Self.error("Herdr did not open it.")
+            let pane: String
+            switch Herdr.parseActionResult(output) {
+            case .failed(_, let message): return Self.error(message)
+            case .done(nil):
+                return Self.error("Herdr opened it without returning a pane ID. Check the list before trying again.")
+            case .done(let id?): pane = id
             }
+            place = .herdrPane(session: host, workspaceID: new.workspaceID ?? "", tabID: "", paneID: pane)
             if item.isSplit, let name = new.name {
-                _ = await io.exec(Herdr.renameCommand(session: .local(host), target: .pane(pane), label: name))
+                let command = Herdr.renameCommand(session: .local(host), target: .pane(pane), label: name)
+                if case .failed(_, let message) = Herdr.parseActionResult(await io.exec(command) ?? "") {
+                    problems.append("Could not name the pane. \(message)")
+                }
             }
             if let agent = new.agent {
                 let taken = layout.snapshot(host)?.agents.compactMap(\.name) ?? []
@@ -610,13 +636,24 @@ public final class SessionToolbox {
                         paneID: pane))
                 let parsed =
                     started.map(Herdr.parseActionResult) ?? .failed(code: "", message: "The host is not connected.")
-                if !Herdr.agentStarted(parsed), case .failed(_, let message) = parsed { return Self.error(message) }
-                result["done"] = "Started \(agent.displayName)."
+                switch parsed {
+                case .done:
+                    receipt = "Started \(agent.displayName)."
+                case .failed("agent_not_ready", _):
+                    problems.append("\(agent.displayName) started but is not ready for prompts.")
+                case .failed(_, let message):
+                    problems.append("Could not confirm that \(agent.displayName) started. \(message)")
+                }
             }
-            result["shown"] = await io.focus(
-                .herdrPane(session: host, workspaceID: new.workspaceID ?? "", tabID: "", paneID: pane))
-            return AgentToolbox.json(result)
         }
+        let shown = await io.focus(place)
+        await refresh()
+        var result: [String: Any] = ["opened": new.kind.rawValue, "target": place.id, "shown": shown]
+        if !shown { problems.append("I couldn't verify the view on the phone.") }
+        if problems.isEmpty { return AgentToolbox.done(receipt, result) }
+        result["error"] = ([receipt] + problems).joined(separator: " ")
+        result["instruction"] = "It already exists. Use focus_session with the returned target, never create it again."
+        return AgentToolbox.json(result)
     }
 
     func focus(_ session: BrainSession) async -> String {
@@ -628,39 +665,34 @@ public final class SessionToolbox {
             place = .tmuxWindow(
                 session: name, windowIndex: window.index, windowID: window.windowID, paneID: window.paneID)
         }
-        guard await io.focus(place) else { return Self.error("Could not show the \(session.spokenName).") }
-        if let command = herdrFocusCommand(place) {
-            let switched = await run(command, herdr: true) { AgentToolbox.done("Done.") }
-            if AgentToolbox.failure(switched) != nil {
-                return Self.error("Could not switch Herdr to the \(session.spokenName).")
-            }
+        if case .tab(_, .herdr(let host, _)) = place {
+            guard let snapshot = layout.snapshot(host),
+                let pane = snapshot.panes?.first(where: { $0.paneID == snapshot.focusedPaneID })
+            else { return AgentToolbox.unverifiedView("I couldn't identify the Herdr pane for that tab.") }
+            place = .herdrPane(session: host, workspaceID: pane.workspaceID, tabID: pane.tabID, paneID: pane.paneID)
         }
-        return AgentToolbox.done("Done.")
-    }
-
-    private func herdrFocusCommand(_ place: BrainSession.Place) -> String? {
-        switch place {
-        case .herdrWorkspace(let host, let id): Herdr.focusWorkspaceCommand(session: .local(host), workspaceID: id)
-        case .herdrTab(let host, _, let id): Herdr.focusTabCommand(session: .local(host), tabID: id)
-        case .herdrPane(let host, _, _, let pane):
-            layout.snapshot(host).map { Herdr.focusCommand(session: .local(host), paneID: pane, in: $0) }
-                ?? Herdr.zoomFocusCommand(session: .local(host), paneID: pane)
-        case .tab, .tmuxSession, .tmuxWindow: nil
+        guard await io.focus(place) else {
+            return AgentToolbox.unverifiedView("I couldn't verify the \(session.spokenName) on the phone.")
         }
+        let name = session.kind == .tab ? session.aka ?? session.name : session.name
+        return AgentToolbox.done("Switched to \(name).")
     }
 
     private func read(_ session: BrainSession) async -> String {
-        guard let endpoint = endpoint(session) else { return Self.error("There is no screen to read there.") }
-        let text: String?
-        if case .local(let tab) = endpoint {
-            text = io.screen(tab)
-        } else if let command = SessionCommands.read(endpoint) {
-            text = await io.exec(command)
-        } else {
-            text = nil
+        if case .tab(let id, _) = session.place, session.isCurrent {
+            guard let text = io.screen(id) else {
+                return AgentToolbox.unverifiedView("The phone's terminal is not visible.")
+            }
+            let screen = AgentToolbox.clip(SessionCommands.screenRows(text).joined(separator: "\n"), limit: 12000)
+            return AgentToolbox.json([
+                "target": session.spokenName, "source": "phone", "screen": screen.text, "truncated": screen.truncated,
+            ])
         }
-        guard let text else { return Self.error("The host is not connected.") }
-        var result: [String: Any] = ["target": session.spokenName, "screen": SessionCommands.cleanScreen(text)]
+        guard let text = await screenText(session) else { return Self.error("There is no screen to read there.") }
+        var result: [String: Any] = [
+            "target": session.spokenName, "source": session.isShellTab ? "background tab" : "host",
+            "screen": SessionCommands.cleanScreen(text),
+        ]
         if let status = session.status { result["status"] = status.rawValue }
         return AgentToolbox.json(result)
     }
@@ -1017,7 +1049,7 @@ public final class SessionToolbox {
             "Show a tab, tmux window or session, or Herdr workspace, tab, or pane on the phone screen.",
             ["target": targetParameter]),
         tool(
-            "read_screen", "Read the visible text of any tab, window, or pane, plain shells included.",
+            "read_screen", "Omit target for the phone's terminal. A named remote pane or window reads the host only.",
             ["target": targetParameter]),
         tool(
             "send_text", "Type text into any tab, window, or pane. Set enter to press Return after the text.",
@@ -1028,7 +1060,7 @@ public final class SessionToolbox {
         tool(
             "new_session",
             "Open a new terminal: a shell tab, a tmux window or session, or a Herdr tab, split, or workspace. Omit kind "
-                + "to open the same kind as the current tab. It opens on the phone screen.",
+                + "to open the same kind as the current tab. Check shown before claiming visibility.",
             [
                 "kind": .object([
                     "type": "string", "enum": .array(NewSession.Kind.allCases.map { .string($0.rawValue) }),
@@ -1103,12 +1135,16 @@ public final class SessionToolbox {
     nonisolated public static let prompt = """
         The app also lists every terminal session in notes like "[app: Sessions now: ...]": the app's tabs, tmux \
         windows that no tab shows, and Herdr tabs and split panes. A name in quotes is the session's own name, \
-        "aka" its other name; both match. A pane marked "no agent" is a plain shell. "This tab" is the current tab. \
-        For "the second tab", "tab 2", or "next tab", pass those words as the target: they mean the Herdr tab bar \
-        when the current tab shows Herdr, else the app's tab strip; "window 2" means the current tmux session's \
-        window. You can show, read, type into, open, rename, and close any of them with the session tools. Use read_screen to answer what \
-        a tab or window shows, and summarize it. When the user asks for a new tab, call new_session without a kind \
-        unless they name one; pass a folder name as directory when they name a folder.
+        "aka" its other name. Both match. A pane marked "no agent" is a plain shell. Use the reported side for \
+        "left pane" or "right pane". "This tab" is the current tab. Pass "second tab", "tab 2", or "next tab" \
+        as spoken. They mean the Herdr tab bar in Herdr and the app's tab strip elsewhere. "Window 2" means \
+        the current tmux session's window. You can show, \
+        read, type into, open, rename, and close any of them with the session tools. Use read_screen to answer what \
+        a tab or window shows, and summarize it. Only read_screen without a target checks the phone's terminal. \
+        A host's current pane can differ from the phone. If the user reports a mismatch, check the phone, use \
+        focus_session with the exact returned target, and report any failure. Do not retry creation or assume \
+        scrolling switches tabs. When the user asks for a new tab, call new_session without a kind \
+        unless they name one. Pass a folder name as directory when they name a folder.
         """
 }
 

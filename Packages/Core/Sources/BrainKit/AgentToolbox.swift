@@ -208,13 +208,14 @@ public final class AgentToolbox {
             return await sessions.perform(sessionAction) { await self.listAgents() }
         }
         if case .start(let kind, let directory) = action {
-            if let herdr = await sessions?.herdrStart(
-                kind: kind, directory: directory, current: io.current(), hasTmux: io.tmuxSession() != nil,
+            let tmux = io.tmuxSession() ?? agents.compactMap(Self.tmuxSession).first
+            if let result = await sessions?.startAgent(
+                kind: kind, directory: directory, current: io.current(), tmux: tmux,
                 refresh: { await self.listAgents() })
             {
-                return herdr
+                return result
             }
-            guard let session = io.tmuxSession() ?? agents.compactMap(Self.tmuxSession).first else {
+            guard let session = tmux else {
                 return Self.error("There is no tmux session to start an agent in.")
             }
             guard
@@ -244,8 +245,10 @@ public final class AgentToolbox {
             command = AgentControl.exitCommand(agent)
             done = "Closed."
         case .focus:
-            guard await io.focus(agent) else { return Self.error("Could not switch to \(agent.spokenName).") }
-            return Self.done("Done.")
+            let shown = await io.focus(agent)
+            if case .herdr = agent.location { await listAgents() }
+            guard shown else { return Self.unverifiedView("I couldn't verify \(agent.spokenName) on the phone.") }
+            return Self.done("Switched to \(agent.spokenName).")
         case .start, .session:
             return Self.error("unreachable")
         }
@@ -368,7 +371,7 @@ public final class AgentToolbox {
         }
         return Self.json([
             "agent": other.spokenName, "where": other.place, "status": other.status.note,
-            "screen": OtherAgent.text(ofScreen: output),
+            "source": "host", "screen": OtherAgent.text(ofScreen: output),
             "note": "This is the end of its terminal, not its transcript. Its latest answer is near the end.",
         ])
     }
@@ -579,7 +582,8 @@ public final class AgentToolbox {
             ["agent": agentParameter]),
         tool("cancel_message", "Drop the messages that an app note lists as not sent yet.", [:]),
         tool(
-            "start_agent", "Start a new Claude or Codex session in a new tmux window.",
+            "start_agent",
+            "Start Claude or Codex in a new Herdr tab or tmux window. Check shown before claiming visibility.",
             [
                 "kind": .object(["type": "string", "enum": .array(["claude", "codex"])]),
                 "directory": .object(["type": "string", "description": "Working directory."]),
@@ -646,6 +650,7 @@ public enum AgentResolver {
             return agents.count == 1 ? .found(agents[0]) : agents.isEmpty ? .none : .ambiguous(agents)
         }
         if let exact = agents.first(where: { $0.id == name }) { return .found(exact) }
+        if ExactTarget.isID(name) { return .none }
         let scored = agents.map { (agent: $0, score: score(key, $0)) }.filter { $0.score > 0 }
         guard let best = scored.map(\.score).max() else { return .none }
         let top = scored.filter { $0.score == best }.map(\.agent)

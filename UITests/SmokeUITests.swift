@@ -76,7 +76,7 @@ final class SmokeUITests: XCTestCase {
                 #"{"sessions":[{"name":"psh-uitest-kbd","default":false,"running":true}]}"#
         }
         if name.contains("testHerdrSelectDrag") || name.contains("testHerdrLongPress")
-            || name.contains("testKeyboardKeepsHerdr")
+            || name.contains("testKeyboardKeepsHerdr") || name.contains("testVoiceBrainShowsHerdr")
             || name.contains("testZHerdrNative") || name.contains("testTmuxNewSession"),
             let session = ProcessInfo.processInfo.environment["PS_TEST_HERDR_SELECT"]
         {
@@ -2437,7 +2437,7 @@ final class SmokeUITests: XCTestCase {
         open("voicetwo")
 
         say("go to the previous tab")
-        XCTAssertTrue(waitForLabel(caption, containing: "Done"))
+        XCTAssertTrue(waitForLabel(caption, containing: "Switched to voiceone"))
         let selected = NSPredicate(format: "isSelected == true")
         XCTAssertEqual(
             XCTWaiter.wait(
@@ -2482,7 +2482,7 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(caption, containing: "Scrolled up."))
         say("scroll down to the input")
         XCTAssertTrue(waitForValue(terminal, "bottom"), "the brain must scroll back to the input")
-        XCTAssertTrue(waitForLabel(caption, containing: "Scrolled down."))
+        XCTAssertTrue(waitForLabel(caption, containing: "At the bottom."))
         say("show the keyboard")
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
         XCTAssertEqual(
@@ -2493,6 +2493,46 @@ final class SmokeUITests: XCTestCase {
 
         app.buttons["voice.end"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["voice.bar"].waitForNonExistence(timeout: 5))
+    }
+
+    func testVoiceBrainShowsHerdrAndReadsThePhonesScrollPosition() throws {
+        guard ProcessInfo.processInfo.environment["PS_TEST_BRAIN_URL"] != nil else {
+            throw XCTSkip("PS_TEST_BRAIN_URL not set; mock brain test skipped")
+        }
+        let terminal = try openHerdrSelectionFixture()
+        let farMachine = try XCTUnwrap(ProcessInfo.processInfo.environment["PS_TEST_HERDR_FAR"])
+        app.buttons["terminal.keyboard"].tap()
+        type("sh '\(farMachine)'\n", into: terminal)
+        app.buttons["herdr-switcher"].tap()
+        XCTAssertTrue(app.navigationBars.staticTexts["psh-uitest-far"].waitForExistence(timeout: 20))
+        let done = app.buttons["herdr-switcher-done"]
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+
+        tapVoiceToggle()
+        let input = app.textFields["voice.testInput"]
+        let caption = app.staticTexts["voice.caption"]
+        func say(_ text: String, expect reply: String, timeout: TimeInterval = 10) {
+            XCTAssertTrue(input.waitForExistence(timeout: 5))
+            input.tap()
+            input.typeText(text + "\n")
+            XCTAssertTrue(
+                waitForLabel(caption, containing: reply, timeout: timeout), "\(text) returned \(caption.label)")
+        }
+
+        say("go to the second tab", expect: "Switched to second")
+        say("read this screen", expect: "Phone shows the last row.")
+        say("scroll up a page", expect: "Scrolled up.")
+        say("read this screen", expect: "Phone shows history.")
+        say("scroll down to the input", expect: "At the bottom.")
+        say("read this screen", expect: "Phone shows the last row.")
+        keepScreenshot("voice-herdr-bottom")
+        say("open a new codex tab", expect: "Started Codex.", timeout: 40)
+        say("read this screen", expect: "Phone shows the new Codex.")
+        keepScreenshot("voice-herdr-codex")
+        say("go to the first tab", expect: "Switched to")
+        say("read this screen", expect: "Phone shows another tab.")
+        app.buttons["voice.end"].tap()
     }
 
     func testVoiceBrainFullViewShowsTheTranscript() throws {
@@ -2516,6 +2556,11 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(caption.waitForExistence(timeout: 5))
         XCTAssertTrue(waitForLabel(caption, containing: "All quiet on localbox"))
         XCTAssertTrue(app.descendants(matching: .any)["voice.orb.large"].exists)
+        let fullEnd = app.buttons["voice.end.full"]
+        let compactEnd = app.buttons["voice.end"]
+        XCTAssertTrue(fullEnd.isHittable)
+        XCTAssertTrue(app.buttons["voice.mute.full"].isHittable)
+        XCTAssertFalse(compactEnd.exists && compactEnd.isHittable, "the covered End button must not be tappable")
         let lines = app.staticTexts.matching(identifier: "voice.transcript.line")
         XCTAssertGreaterThanOrEqual(lines.count, 2)
         XCTAssertEqual(lines.element(boundBy: lines.count - 2).label, "You: what are my agents doing")
@@ -2527,8 +2572,16 @@ final class SmokeUITests: XCTestCase {
                 .firstMatch.exists, "tool results and app notes stay out of the transcript")
 
         app.buttons["voice.collapse"].tap()
+        XCTAssertTrue(caption.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["voice.caption"].waitForExistence(timeout: 5))
-        app.buttons["voice.end"].tap()
+        app.descendants(matching: .any)["voice.orb"].tap()
+        XCTAssertTrue(caption.waitForExistence(timeout: 5))
+        fullEnd.tap()
+        XCTAssertTrue(caption.waitForNonExistence(timeout: 5))
+        tapVoiceToggle()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertTrue(input.isHittable, "a new call should leave the terminal visible")
+        compactEnd.tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: bar)
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed)
     }
@@ -3396,9 +3449,12 @@ final class SmokeUITests: XCTestCase {
         return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: 10) == .completed
     }
 
-    private func waitForLabel(_ element: XCUIElement, containing text: String, present: Bool = true) -> Bool {
+    private func waitForLabel(
+        _ element: XCUIElement, containing text: String, present: Bool = true, timeout: TimeInterval = 10
+    ) -> Bool {
         let predicate = NSPredicate(format: present ? "label CONTAINS %@" : "NOT (label CONTAINS %@)", text)
-        return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: 10) == .completed
+        return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: timeout)
+            == .completed
     }
 
     func testZZCloudRefreshKeepsRemoteDeletion() {

@@ -407,6 +407,112 @@ private func call(_ id: String, _ name: String, _ arguments: String = "{}") -> T
     #expect(rig.model.requests.isEmpty)
 }
 
+@Test func stopVoiceModeIsUnderstoodAsAnOrderAndNotAsATopic() {
+    for order in [
+        "Stop voice mode.", "Okay, stop voice mode, please.", "stop the voice mode now", "End voice mode",
+        "Exit voicemode.",
+        "Quit voice mode", "Turn off voice mode.", "turn voice mode off please", "Close voice mode.",
+        "No, stop voice mode.",
+        "Uh, can you stop voice mode?", "Okay, that's it. Stop voice mode, thanks.", "okay that's all stop voice mode",
+        "Stop, stop voice mode.", "Stop. Voice mode.", "Voice mode off.", "I said, stop voice mode.",
+        "Stop the voice moved.",
+        "Stop voicemail.", "Stop voice mode. Bye.", "Stop voice mode, I have to go.", "Can we stop voice mode?",
+        "I would like to stop voice mode.", "Hey Claude stop voice mode", "Stop voice mode, that's all for today.",
+    ] {
+        #expect(StopCommand.isGiven(in: order), "\(order)")
+    }
+    for other in [
+        "The stop voice mode command does not work.", "Don't stop voice mode.", "Stop.", "Voice mode.",
+        "I guess these things stop the voice moved on, it doesn't stop the voice mode.",
+        "Stop voice mode. It does not work.", "Stop voice mode, I mean, that phrase.", "Stop voice mode? No, not now.",
+        "When I say, stop voice mode, nothing happens.", "When I say, stop voice mode.", "How do I stop voice mode?",
+        "Should I stop voice mode?", "Tell Claude that stop voice mode is broken.", "Tell Claude to stop voice mode.",
+        "Stop voice mode from talking over me.", "Stop the tests in voice mode.", "Can I mute you in voice mode?",
+        "Add support for that in voice mode.", "Close the voice mode tab.", "Close the voice mode session.", "",
+    ] {
+        #expect(!StopCommand.isGiven(in: other), "\(other)")
+    }
+}
+
+@MainActor
+@Test func aStopCommandSplitByAPauseEndsVoiceMode() async throws {
+    func mode(_ first: String, _ second: String, after pause: TimeInterval) async throws -> VoiceBrain.Mode {
+        let rig = try await StagedRig(
+            ScriptedModel(Array(repeating: .success([.text("Okay."), .finished("stop")]), count: 3)))
+        rig.ears.phrase(first)
+        rig.time += pause
+        rig.ears.phrase(second)
+        return rig.brain.mode
+    }
+    #expect(try await mode("Stop.", "Voice mode.", after: 1) == .off)
+    #expect(try await mode("Please stop voice", "mode.", after: 1) == .off)
+    #expect(try await mode("Yep. Add support to that in.", "Voice mode.", after: 1) == .conversing)
+    #expect(try await mode("Stop.", "Voice mode.", after: 20) == .conversing)
+    #expect(try await mode("It fails when I say", "stop voice mode.", after: 1) == .conversing)
+    #expect(try await mode("Please don't", "stop voice mode.", after: 1) == .conversing)
+    #expect(try await mode("I said", "stop voice mode.", after: 1) == .off)
+    #expect(try await mode("What is Claude doing?", "Stop voice mode.", after: 1) == .off)
+}
+
+@MainActor
+@Test func voiceModeAloneIsTheStopCommandOnlyAfterTheVoiceNamedIt() async throws {
+    let offer = "I can't mute myself, but you can say \"stop voice mode\" to end our conversation."
+    for (reply, answer, ends) in [
+        (offer, "voice mode.", true), (offer, "Yes.", false), ("Stop voice mode?", "Yes.", true),
+        ("Say \"stop voice mode\". Do you want me to pass the bug on?", "Yes.", false),
+        ("Should I stop voice mode?", "Yes.", true), ("Should I tell Claude to stop voice mode?", "Yes.", false),
+        ("Stop voice mode?", "Voice mode.", true), ("Stop voice mode?", "No.", false),
+        ("What is the bug about?", "Voice mode.", false),
+    ] {
+        let rig = try await StagedRig(
+            ScriptedModel(Array(repeating: .success([.text(reply), .finished("stop")]), count: 3)))
+        rig.ears.phrase("can I mute you now")
+        #expect(await eventually { rig.brain.conversation.messages.last?.content == reply })
+        rig.mouth.hear(reply, reply: rig.mouth.reply)
+        rig.mouth.settle()
+        rig.time += 5
+        rig.ears.phrase(answer)
+        #expect((rig.brain.mode == .off) == ends, "\(reply) \(answer)")
+    }
+}
+
+@MainActor
+@Test func theStopQuestionOfTheLastCallDoesNotEndTheNextOne() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("brain-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = ConversationStore(directory: directory)
+    let start = Date()
+    let first = try Rig(
+        ScriptedModel([.success([.text("Stop voice mode?"), .finished("stop")])]), store: store, now: start)
+    await first.brain.start()
+    first.phrase("voice mode")
+    #expect(await eventually { first.brain.phase == .listening && first.spoken.count == 2 })
+    first.phrase("Yes.")
+    #expect(first.brain.mode == .off)
+    let again = try Rig(
+        ScriptedModel([.success([.text("It runs the tests."), .finished("stop")])]), store: store,
+        now: start.addingTimeInterval(60))
+    await again.brain.start()
+    #expect(again.spoken.last?.content == "Stop voice mode?")
+    again.phrase("Okay, what is Claude doing?")
+    #expect(again.brain.mode == .conversing)
+    #expect(await eventually { again.model.requests.count == 1 })
+    again.brain.end()
+}
+
+@MainActor
+@Test func aStopCommandWhileTheVoiceSpeaksWinsOverTheHeldAction() async throws {
+    let rig = try await composedRig()
+    #expect(await announced(rig))
+    #expect(rig.mouth.isSpeaking)
+    rig.ears.partial("stop")
+    rig.ears.phrase("Stop voice mode.")
+    #expect(rig.brain.mode == .off)
+    rig.time += UserOrder.stopWindow + 60
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(sentTexts(rig).isEmpty)
+}
+
 @MainActor
 @Test func restartWithinAnHourContinuesTheConversation() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("brain-\(UUID().uuidString)")

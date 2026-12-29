@@ -110,6 +110,9 @@ public final class VoiceBrain: ObservableObject {
     private var stopWindow: StopWindow?
     private var heldSpeech: HeldSpeech?
     private var phraseSince: TimeInterval?
+    private var lastPhrase: (text: String, at: TimeInterval)?
+    /// What the brain said last in this call, until the user's next turn.
+    private var lastReply: String?
     private var menuAnswer: Task<String, Never>?
     private var saying = ""
     private var handedOver = false
@@ -224,6 +227,8 @@ public final class VoiceBrain: ObservableObject {
         saying = ""
         handedOver = false
         left = nil
+        lastPhrase = nil
+        lastReply = nil
         ears.onEvent = { [weak self] in self?.hear($0) }
         mouth.onEvent = { [weak self] in self?.mouthChanged($0) }
         ears.muted = muted
@@ -434,10 +439,13 @@ public final class VoiceBrain: ObservableObject {
         refreshPendingSend()
     }
 
-    static func isStopCommand(_ text: String) -> Bool {
-        let words = AgentResolver.normalize(text)
-        return ["stop voice mode", "end voice mode", "exit voice mode", "turn off voice mode", "quit voice mode"]
-            .contains { words.contains($0) }
+    private func endsVoiceMode(_ text: String) -> Bool {
+        let before = lastPhrase.flatMap { (phraseSince ?? clock()) - $0.at < Self.joinWithin ? $0.text : nil }
+        if StopCommand.isGiven(in: text) { return before.map { !StopCommand.leavesOpen($0) } ?? true }
+        if let before, StopCommand.isGiven(in: before + " " + text) { return true }
+        guard let reply = lastReply else { return false }
+        return StopCommand.isOffered(in: reply) && StopCommand.namesOnlyVoiceMode(text)
+            || StopCommand.isAsked(in: reply) && ConfirmationGate.isAffirmative(text)
     }
 
     private func hear(_ event: EarsEvent) {
@@ -633,10 +641,11 @@ public final class VoiceBrain: ObservableObject {
 
     private func respond(_ text: String) {
         caption = Caption(.user, text)
-        if Self.isStopCommand(text) {
+        if endsVoiceMode(text) {
             end(reason: "voice command")
             return
         }
+        lastPhrase = (text, clock())
         turnID += 1
         let id = turnID
         if case .dictation = mode {
@@ -1362,6 +1371,7 @@ public final class VoiceBrain: ObservableObject {
 
     private func append(_ message: ChatMessage) {
         conversation.append(message, at: now())
+        lastReply = message.role == .assistant && message.content?.isEmpty == false ? message.content : nil
     }
 
     static func describe(_ action: AgentAction) -> String {
@@ -1506,7 +1516,9 @@ public enum BrainPrompt {
         One of your earlier replies that ends with "…" was interrupted: the user did not hear the rest of it.
 
         Text in square brackets that starts with "app:" comes from the app, not from the user; never say it aloud. \
-        When the user says "stop voice mode", the app ends the conversation.
+        When the user says "stop voice mode", the app ends the conversation. When the user's message is only "voice \
+        mode" (recognition lost the word before it), or when they want to end the conversation in other words, ask \
+        "Stop voice mode?", also when a live voice talks.
         """
     }
 }

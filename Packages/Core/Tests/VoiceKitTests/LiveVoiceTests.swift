@@ -423,7 +423,7 @@ private final class LiveRig {
 
 @Test func aFlushedPhraseKeepsTheWordsOfItsPreview() {
     func repaired(_ previews: [String], _ phrase: String) -> EarsEvent {
-        var repair = PhraseRepair(isOn: true)
+        var repair = PhraseRepair(watch: QuietWatch(after: 0.5))
         for preview in previews { _ = repair.partial(preview) }
         return repair.phrase(phrase)
     }
@@ -431,11 +431,11 @@ private final class LiveRig {
     #expect(repaired(["Close the website session"], ".. Close the website.") == .phrase("Close the website session"))
     #expect(repaired(["Tell api"], ",... Tell api to run.") == .phrase("Tell api to run."))
     #expect(repaired([], "...") == .partial(""))
-    var off = PhraseRepair(isOn: false)
+    var off = PhraseRepair(watch: nil)
     _ = off.partial("Close billing.")
     #expect(off.phrase("...") == .phrase("..."), "ears that never flush pass every phrase on")
     #expect(repaired(["Close billing.", ""], "No.") == .phrase("No."), "an ended preview must not come back")
-    var repair = PhraseRepair(isOn: true)
+    var repair = PhraseRepair(watch: QuietWatch(after: 0.5))
     _ = repair.partial("Close billing now.")
     _ = repair.phrase("Close billing now.")
     #expect(repair.phrase("No.") == .phrase("No."))
@@ -445,7 +445,7 @@ private final class LiveRig {
     for noise in [Float(0.0005), 0.008] {
         let watch = QuietWatch(after: 0.5)
         func run(_ level: Float, _ seconds: Double) -> Int {
-            (0..<Int(seconds / 0.02)).filter { _ in watch.append(level: level, seconds: 0.02) }.count
+            (0..<Int(seconds / 0.02)).filter { _ in watch.append(level: level, seconds: 0.02, at: 0) }.count
         }
         _ = run(noise, 40)
         #expect(run(noise, 5) == 0, "the room itself is not speech")
@@ -455,4 +455,34 @@ private final class LiveRig {
         #expect(run(noise, 5) == 1)
         #expect(run(0.08, 0.04) + run(noise, 2) == 0, "a click is not speech")
     }
+}
+
+@available(iOS 26, macOS 26, *)
+@Test func aPhraseStartsWithItsFirstWordAndNotWithTheQuietBeforeIt() {
+    let watch = QuietWatch(after: 0.5)
+    var now: TimeInterval = 100
+    func run(_ level: Float, _ seconds: Double) {
+        for _ in 0..<Int((seconds / 0.02).rounded()) {
+            now += 0.02
+            _ = watch.append(level: level, seconds: 0.02, at: now)
+        }
+    }
+    run(0.0005, 1)
+    run(0.08, 1)
+    run(0.0005, 1)
+    run(0.08, 0.04)
+    run(0.0005, 1)
+    let yes = now
+    run(0.08, 0.4)
+    run(0.0005, 1)
+    var repair = PhraseRepair(watch: watch)
+    func start(_ from: TimeInterval, _ to: TimeInterval) -> TimeInterval {
+        guard case .spoken(let start, _) = repair.event(.spoken(start: from, end: to)) else { return -1 }
+        return start
+    }
+    #expect(abs(start(yes - 1.2, yes + 0.6) - yes) < 0.03, "the click before it is not speech")
+    #expect(start(yes + 0.1, yes + 0.6) == yes + 0.1, "a start after the sound began stays")
+    #expect(abs(start(100, 102.5) - 101) < 0.03)
+    var off = PhraseRepair(watch: nil)
+    #expect(off.event(.spoken(start: 100, end: 102.5)) == .spoken(start: 100, end: 102.5))
 }

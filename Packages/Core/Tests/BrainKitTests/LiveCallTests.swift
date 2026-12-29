@@ -49,8 +49,8 @@
         func start() async throws {
             let stream = try await SpeechStream.make(contextualStrings: ["Claude", "Codex", "tmux"])
             self.stream = stream
-            task = Task { [weak self] in
-                var repair = PhraseRepair(isOn: true)
+            task = Task { [weak self, quiet] in
+                var repair = PhraseRepair(watch: quiet)
                 do {
                     for try await event in stream.events { self?.onEvent?(repair.event(event)) }
                 } catch {}

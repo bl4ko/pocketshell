@@ -205,9 +205,8 @@
             }
             flush = { await stream.flush() }
             finish = { await stream.finish() }
-            let flushes = flushAfter != nil
             listenTask = Task { [weak self] in
-                var repair = PhraseRepair(isOn: flushes)
+                var repair = PhraseRepair(watch: quiet)
                 do {
                     for try await event in stream.events { self?.onEvent?(repair.event(event)) }
                 } catch {

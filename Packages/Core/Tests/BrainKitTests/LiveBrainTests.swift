@@ -69,6 +69,8 @@ private final class LiveCallRig {
 
     init(_ answers: [(words: String, seconds: Double)], thinking: Duration = .zero) async throws {
         let list = try fixture("list-agents.txt")
+            .replacingOccurrences(of: "✻ Migrating… (12s · ↓ 1.2k tokens · esc to interrupt)", with: "")
+            .replacingOccurrences(of: #""status":"busy""#, with: #""status":"idle""#)
         let line = InstantLine()
         let server = ScriptedLive(answers)
         self.server = server

@@ -49,6 +49,16 @@ public struct BrainSession: Equatable, Sendable, Identifiable {
         case herdrTab = "herdr_tab"
         case herdrPane = "herdr_pane"
 
+        var noun: String {
+            switch self {
+            case .tab, .herdrTab: "tab"
+            case .tmuxSession: "session"
+            case .tmuxWindow: "window"
+            case .herdrWorkspace: "workspace"
+            case .herdrPane: "pane"
+            }
+        }
+
         var spoken: String {
             switch self {
             case .tab: "tab"
@@ -139,6 +149,7 @@ public struct HostLayout: Equatable, Sendable {
         public var active: Bool
         public var name: String
         public var title: String?
+        public var panes = 1
     }
 
     public var windows: [Window] = []
@@ -205,10 +216,13 @@ public struct HostLayout: Equatable, Sendable {
     public static func parse(_ output: String) -> HostLayout {
         var layout = HostLayout()
         var seen: [String: Int] = [:]
+        var panes: [String: Set<String>] = [:]
         for section in sections(output) {
             if section.marker == windowsMarker {
                 for line in section.lines {
-                    guard let fields = paneFields(line), fields[0] == "1", let index = Int(fields[3]) else { continue }
+                    guard let fields = paneFields(line) else { continue }
+                    panes[fields[4], default: []].insert(fields[5])
+                    guard fields[0] == "1", let index = Int(fields[3]) else { continue }
                     let session = Tmux.baseSessionName(fields[2])
                     let clone = session != fields[2]
                     let window = Window(
@@ -229,6 +243,9 @@ public struct HostLayout: Equatable, Sendable {
                     layout.herdr.append((session, snapshot))
                 }
             }
+        }
+        for index in layout.windows.indices {
+            layout.windows[index].panes = panes[layout.windows[index].windowID]?.count ?? 1
         }
         layout.windows.sort { ($0.session, $0.index) < ($1.session, $1.index) }
         return layout
@@ -451,7 +468,11 @@ public enum SessionCatalog {
 
     private static func flags(_ session: BrainSession) -> [String] {
         var flags: [String] = []
-        if let agent = session.agent { flags.append(agent) }
+        if let agent = session.agent {
+            flags.append(agent)
+        } else if session.kind == .herdrPane {
+            flags.append("no agent")
+        }
         if let status = session.status, status != .idle, status != .unknown { flags.append(status.rawValue) }
         if session.unseen, session.status != .done { flags.append("unseen") }
         if session.isCurrent { flags.append("current") }
@@ -504,6 +525,8 @@ public enum SessionResolver {
         let words = key.split(separator: " ").map(String.init)
         let kinds = mentionedKinds(words)
         if let positioned = positional(words, in: sessions) { return .found(positioned) }
+        let spoken = sessions.filter { AgentResolver.normalize($0.spokenName) == key }
+        if spoken.count == 1 { return .found(spoken[0]) }
         let core = words.filter { !kindWords.keys.contains($0) && !fillers.contains($0) && !currentWords.contains($0) }
         let named = sessions.filter { session in
             !key.isEmpty && [session.name, session.aka].contains { AgentResolver.normalize($0 ?? "") == key }
@@ -526,7 +549,7 @@ public enum SessionResolver {
         let tabs = top.filter { $0.kind == .tab }
         if tabs.count == 1, kinds.isEmpty || kinds.contains(.tab) { return .found(tabs[0]) }
         if let current = top.first(where: \.isCurrent) { return .found(current) }
-        let ranked = top.map { (session: $0, rank: tieRank.firstIndex(of: $0.kind) ?? tieRank.count) }
+        let ranked = top.map { (session: $0, rank: rank($0)) }
         let bestRank = ranked.map(\.rank).min()
         let preferred = ranked.filter { $0.rank == bestRank }
         if preferred.count == 1 { return .found(preferred[0].session) }
@@ -630,6 +653,11 @@ public enum SessionResolver {
 
     static let tieRank: [BrainSession.Kind] = [.tab, .tmuxWindow, .herdrTab, .herdrPane, .tmuxSession, .herdrWorkspace]
 
+    static func rank(_ session: BrainSession) -> Int { tieRank.firstIndex(of: session.kind) ?? tieRank.count }
+
+    /// Words for a pane or window where no agent runs.
+    static let withoutAgent = ["empty", "shell", "without", "no"]
+
     static let kindWords: [String: [BrainSession.Kind]] = [
         "tab": [.tab, .herdrTab], "tabs": [.tab, .herdrTab], "window": [.tmuxWindow], "session": [.tmuxSession],
         "workspace": [.herdrWorkspace], "pane": [.herdrPane, .tmuxWindow], "split": [.herdrPane],
@@ -654,6 +682,17 @@ public enum SessionResolver {
         return kinds.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
+    /// The kinds a name states. "Session" alone is what people call anything, so it counts only with "tmux".
+    static func statedKinds(_ words: [String]) -> [BrainSession.Kind] {
+        let nouns = words.filter { !["tmux", "herdr", "session", "shell"].contains($0) }.flatMap { kindWords[$0] ?? [] }
+        let owners: [BrainSession.Kind] =
+            words.contains("tmux")
+            ? words.contains("session") ? [.tmuxSession] : [.tmuxWindow, .tmuxSession]
+            : words.contains("herdr") ? [.herdrTab, .herdrPane, .herdrWorkspace] : []
+        let both = owners.filter { nouns.contains($0) || ($0 == .tmuxWindow && words.contains("tab")) }
+        return owners.isEmpty || nouns.isEmpty ? nouns + owners : both
+    }
+
     static func score(_ key: String, words: [String], kinds: [BrainSession.Kind], _ session: BrainSession) -> Int {
         let name = AgentResolver.normalize(session.name)
         let aka = AgentResolver.normalize(session.aka ?? "")
@@ -667,6 +706,11 @@ public enum SessionResolver {
             }.max() ?? 0
         if !folder.isEmpty, words.contains(folder) || key == folder { score += 30 }
         if let agent = session.agent, words.contains(agent.lowercased()) { score += 20 }
+        if session.agent == nil, kinds.contains(session.kind), [.herdrPane, .tmuxWindow].contains(session.kind),
+            words.contains(where: withoutAgent.contains)
+        {
+            score += 20
+        }
         if !parent.isEmpty,
             words.contains(where: { $0.count > 2 && parent.split(separator: " ").contains(Substring($0)) })
         {

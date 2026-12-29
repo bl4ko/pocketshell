@@ -9,6 +9,18 @@ if [ "${1:-}" = --phone ]; then
     PHONE=${IOS_UDID:?no reserved phone}
 fi
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+SIM=${PS_TEST_SIM:-iPhone 17}
+. "$REPO/Scripts/uitest-host.sh"
+if [ -z "$PHONE" ]; then
+    reserve_test_host --simulator "$SIM" "$REPO/Scripts/uitest.sh" "$@"
+    check_ui_selection "$@" || {
+        rc=$?
+        if [ "$rc" = 64 ]; then
+            echo "Invalid simulator options. Keep the reserved destination, 1 or 2 jobs and serial tests." >&2
+        fi
+        exit "$rc"
+    }
+fi
 DIR=$(mktemp -d)
 . "$REPO/Scripts/uitest-wait.sh"
 if [ -n "${PS_TEST_PORT_RANGE:-}" ]; then
@@ -22,7 +34,6 @@ else
     FILES_PORT=24224
     TUNNEL_PORT=24225
 fi
-SIM=${PS_TEST_SIM:-iPhone 17}
 TMUX_SESSION="psh-uitest-$$"
 STATUS_STABLE="$TMUX_SESSION-stable"
 STATUS_CHURN="$TMUX_SESSION-churn"
@@ -390,6 +401,7 @@ PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os
     | "\(.udid) \(.name)"')
 [ -n "$PICK" ] || { echo "no available iPhone simulator" >&2; exit 1; }
 UDID=${PICK%% *}
+check_test_simulator "$UDID"
 [ "${PICK#* }" = "$SIM" ] || echo "PS_TEST_SIM not available, using: ${PICK#* }"
 DEST="id=$UDID"
 boot_sim() {
@@ -417,7 +429,7 @@ xcrun simctl uninstall "$UDID" com.bl4ko.pocketshell 2>/dev/null || true
 if [ "$#" -eq 0 ]; then
     set -- "-only-testing:pocketshellUITests"
 fi
-xcodebuild test \
+xcodebuild test ${ui_jobs:+-jobs "$ui_jobs"} ${ui_serial:+-parallel-testing-enabled "$ui_serial"} \
   -scheme pocketshell \
   -derivedDataPath "${PS_TEST_DERIVED:-$HOME/Library/Developer/Xcode/DerivedData/pocketshell-uitest}" \
   -destination "$DEST" \

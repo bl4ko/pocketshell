@@ -2708,35 +2708,40 @@ final class SmokeUITests: XCTestCase {
         }
 
         openHost("localbox")
-        let keyboardButton = app.buttons["terminal.keyboard"]
-        guard keyboardButton.waitForExistence(timeout: 15) else {
-            throw XCTSkip("terminal toolbar never appeared")
-        }
-        keyboardButton.tap()
-        guard app.keyboards.element.waitForExistence(timeout: 5) else {
-            throw XCTSkip("no software keyboard on this simulator")
-        }
-        let globe = app.buttons["Next keyboard"]
-        for _ in 0..<3 where globe.exists && !app.otherElements["terminal.composition"].exists {
-            globe.tap()
-            _ = app.keys["n"].waitForExistence(timeout: 2)
-        }
-        guard app.keys["n"].exists else {
-            throw XCTSkip("no Japanese keyboard on this simulator")
-        }
+        let terminal = app.textViews["terminal.view"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 15))
+        terminal.tap()
+        waitForShownKeyboard(terminal)
+        let capture = "/tmp/psh-ime-\(UUID().uuidString)"
+        defer { HostFiles.remove(capture) }
+        type("IFS= read -r line; printf '%s' \"$line\" > '\(capture)'\n", into: terminal)
 
+        selectKeyboard("日本語ローマ字")
+        addTeardownBlock { @MainActor [self] in selectKeyboard("English (US)") }
+        XCTAssertTrue(app.keys["n"].waitForExistence(timeout: 5))
         app.keys["n"].tap()
         app.keys["i"].tap()
         let composition = app.otherElements["terminal.composition"]
-        guard composition.waitForExistence(timeout: 3), composition.value as? String == "に" else {
-            throw XCTSkip(
-                "Japanese IME did not compose here: \(composition.value as? String ?? "no overlay")")
-        }
+        XCTAssertTrue(waitForValue(composition, "に"), "the terminal must show the uncommitted kana")
+        XCTAssertTrue(terminal.frame.intersects(composition.frame))
+        let commit = app.keyboards.element.buttons["Return"]
+        XCTAssertTrue(commit.waitForExistence(timeout: 3), app.keyboards.element.debugDescription)
+        commit.tap()
+        let cleared = NSPredicate(format: "exists == false OR value == ''")
+        wait(for: [expectation(for: cleared, evaluatedWith: composition)], timeout: 3)
+        app.buttons["terminal.enter"].tap()
+        let received = NSPredicate { _, _ in HostFiles.text(capture) == "に" }
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: received, object: nil)], timeout: 5), .completed)
+    }
 
-        app.keys["return"].firstMatch.tap()
-        let cleared = NSPredicate(format: "value == '' OR exists == false")
-        expectation(for: cleared, evaluatedWith: composition)
-        waitForExpectations(timeout: 3)
+    private func selectKeyboard(_ language: String) {
+        let globe = app.buttons["Next keyboard"]
+        XCTAssertTrue(globe.waitForExistence(timeout: 5))
+        globe.press(forDuration: 1)
+        let item = app.staticTexts[language]
+        XCTAssertTrue(item.waitForExistence(timeout: 3), app.tables.debugDescription)
+        item.tap()
     }
 
     func testSettingsVoiceRowsSwitchSpeechProviders() {
@@ -3446,7 +3451,8 @@ final class SmokeUITests: XCTestCase {
 
     private func waitForValue(_ element: XCUIElement, _ value: String) -> Bool {
         let predicate = NSPredicate(format: "value == %@", value)
-        return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: 10) == .completed
+        let match = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter.wait(for: [match], timeout: 10) == .completed
     }
 
     private func waitForLabel(

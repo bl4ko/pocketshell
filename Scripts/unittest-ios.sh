@@ -5,6 +5,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 SIM=${PS_TEST_SIM:-iPhone 17 Pro}
 . "$REPO/Scripts/uitest-host.sh"
 reserve_test_host --simulator "$SIM" "$REPO/Scripts/unittest-ios.sh" "$@"
+require_simulator_fallback
 BUILD=${PS_BUILD_DIR:-$REPO/DerivedData}
 PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os "${PS_TEST_SIM_OS:-}" '
     [.devices | to_entries | sort_by(.key) | reverse[]
@@ -37,19 +38,21 @@ cd "$REPO"
 
 xcodegen generate
 status=0
-xcodebuild test \
+set --
+if [ -n "$host_jobs" ]; then set -- -jobs "$host_jobs" -parallel-testing-enabled NO; fi
+xcodebuild test "$@" \
     -project pocketshell.xcodeproj \
     -scheme pocketshell \
     -destination "$DEST" \
     -derivedDataPath "$BUILD/dd-app" \
     -only-testing:pocketshellTests || status=1
 cd Packages/Core
-xcodebuild test \
+xcodebuild test "$@" \
     -scheme Core-Package \
     -destination "$DEST" \
     -derivedDataPath "$BUILD/dd-core" \
     || status=1
-xcodebuild test \
+xcodebuild test "$@" \
     -scheme Core-Package \
     -destination 'platform=macOS,variant=Mac Catalyst' \
     -derivedDataPath "$BUILD/dd-core-catalyst" \

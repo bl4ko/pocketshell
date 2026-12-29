@@ -13,6 +13,13 @@ SIM=${PS_TEST_SIM:-iPhone 17}
 . "$REPO/Scripts/uitest-host.sh"
 if [ -z "$PHONE" ]; then
     reserve_test_host --simulator "$SIM" "$REPO/Scripts/uitest.sh" "$@"
+    check_ui_selection "$@" || {
+        rc=$?
+        if [ "$rc" = 64 ]; then
+            echo "Invalid simulator options. Keep the reserved destination, 1 or 2 jobs and serial tests." >&2
+        fi
+        exit "$rc"
+    }
 fi
 DIR=$(mktemp -d)
 . "$REPO/Scripts/uitest-wait.sh"
@@ -401,7 +408,7 @@ xcrun simctl uninstall "$UDID" com.bl4ko.pocketshell 2>/dev/null || true
 if [ "$#" -eq 0 ]; then
     set -- "-only-testing:pocketshellUITests"
 fi
-xcodebuild test \
+xcodebuild test ${ui_jobs:+-jobs "$ui_jobs"} ${ui_serial:+-parallel-testing-enabled "$ui_serial"} \
   -scheme pocketshell \
   -derivedDataPath "${PS_TEST_DERIVED:-$HOME/Library/Developer/Xcode/DerivedData/pocketshell-uitest}" \
   -destination "$DEST" \

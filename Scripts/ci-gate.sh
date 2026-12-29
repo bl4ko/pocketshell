@@ -170,7 +170,7 @@ fi
 
 calm
 step "swift test"
-run swift test --package-path Packages/Core --scratch-path "$build/core" ${skip:+--skip "$skip"} \
+run swift test ${host_jobs:+--jobs "$host_jobs"} --package-path Packages/Core --scratch-path "$build/core" ${skip:+--skip "$skip"} \
     || fail "swift test --package-path Packages/Core"
 
 calm
@@ -179,7 +179,7 @@ run xcodegen generate --quiet || fail "xcodegen generate"
 for destination in "generic/platform=iOS Simulator" "generic/platform=macOS,variant=Mac Catalyst"; do
     calm
     step "xcodebuild build $destination"
-    run xcodebuild build -project pocketshell.xcodeproj -scheme pocketshell -destination "$destination" \
+    run xcodebuild build ${host_jobs:+-jobs "$host_jobs"} -project pocketshell.xcodeproj -scheme pocketshell -destination "$destination" \
         -derivedDataPath "$build/dd" -quiet CODE_SIGNING_ALLOWED=NO || fail "xcodebuild build $destination"
 done
 

@@ -2674,7 +2674,7 @@ final class SmokeUITests: XCTestCase {
         let commit = app.keyboards.element.buttons["Return"]
         XCTAssertTrue(commit.waitForExistence(timeout: 3), app.keyboards.element.debugDescription)
         commit.tap()
-        let cleared = NSPredicate(format: "value == '' OR exists == false")
+        let cleared = NSPredicate(format: "exists == false OR value == ''")
         wait(for: [expectation(for: cleared, evaluatedWith: composition)], timeout: 3)
         app.buttons["terminal.enter"].tap()
         let received = NSPredicate { _, _ in HostFiles.text(capture) == "に" }
@@ -3398,7 +3398,8 @@ final class SmokeUITests: XCTestCase {
 
     private func waitForValue(_ element: XCUIElement, _ value: String) -> Bool {
         let predicate = NSPredicate(format: "value == %@", value)
-        return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: 10) == .completed
+        let match = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        return XCTWaiter.wait(for: [match], timeout: 10) == .completed
     }
 
     private func waitForLabel(_ element: XCUIElement, containing text: String, present: Bool = true) -> Bool {

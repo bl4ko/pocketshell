@@ -299,6 +299,19 @@ public final class SessionToolbox {
         ingested ? SessionCatalog.snapshot(sessions) : nil
     }
 
+    /// Whether a session here has this name. With a machine label in it, every word must be in the name of the session,
+    /// such as "the laptop tab" for a tab attached to that machine.
+    func shows(_ name: String, machines: [String]) -> Bool {
+        let key = AgentResolver.normalize(name)
+        let words = OtherAgents.words(key).subtracting(OtherAgents.fillers)
+        return sessions.contains { session in
+            session.id == name
+                || [session.name, session.aka].compactMap { $0.map(AgentResolver.normalize) }.contains { shown in
+                    shown == key || (!machines.isEmpty && words.isSubset(of: OtherAgents.words(shown)))
+                }
+        }
+    }
+
     public static let toolNames: Set<String> = Set(definitions.map(\.name))
 
     public func call(_ call: ToolCall, refresh: @MainActor () async -> Void) async -> Outcome {

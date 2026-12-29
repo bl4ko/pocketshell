@@ -11,6 +11,8 @@ public final class AgentToolbox {
         public var current: @MainActor () -> CurrentTarget?
         public var tmuxSession: @MainActor () -> String?
         public var sleep: @MainActor (Duration) async -> Void
+        /// Runs commands for the agents on Herdr's saved machines. Without it only this host is listed.
+        public var machines: (@Sendable (String) async -> String?)?
 
         public init(
             exec: @escaping @MainActor (String) async -> String?,
@@ -18,7 +20,8 @@ public final class AgentToolbox {
             unsentPrompt: @escaping @MainActor (BrainAgent) async -> String? = { _ in nil },
             current: @escaping @MainActor () -> CurrentTarget? = { nil },
             tmuxSession: @escaping @MainActor () -> String? = { nil },
-            sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+            sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+            machines: (@Sendable (String) async -> String?)? = nil
         ) {
             self.exec = exec
             self.focus = focus
@@ -26,6 +29,7 @@ public final class AgentToolbox {
             self.current = current
             self.tmuxSession = tmuxSession
             self.sleep = sleep
+            self.machines = machines
         }
     }
 
@@ -42,9 +46,18 @@ public final class AgentToolbox {
         didSet { sessions?.spokenTurns = spokenTurns }
     }
     let io: IO
+    private var otherPrograms: [OtherAgent] = []
+    private let machines: MachineAgents?
 
     public init(io: IO) {
         self.io = io
+        machines = io.machines.map(MachineAgents.init)
+    }
+
+    public var others: OtherAgents {
+        var others = machines?.agents ?? OtherAgents()
+        others.agents = otherPrograms + others.agents
+        return others
     }
 
     public var currentAgent: BrainAgent? { agents.first(where: \.isCurrent) }
@@ -53,14 +66,14 @@ public final class AgentToolbox {
 
     public var snapshot: String? {
         guard let agents = agentSnapshot else { return nil }
-        return sessions?.snapshot.map { agents + "\n" + $0 } ?? agents
+        return [agents, others.note, sessions?.snapshot].compactMap { $0 }.joined(separator: "\n")
     }
 
     private var agentSnapshot: String? {
         guard listed else { return nil }
         guard !agents.isEmpty else { return Self.snapshotPrefix + "none.]" }
         let items = agents.map { agent in
-            "\(agent.spokenName) (\(agent.status.rawValue), \(agent.where_)\(agent.isCurrent ? ", current tab" : "")"
+            "\(agent.spokenName) (\(agent.status.note), \(agent.where_)\(agent.isCurrent ? ", current tab" : "")"
                 + (agent.prompt.map { ", " + PromptSpeech.summary($0) } ?? "") + ")"
         }
         return Self.snapshotPrefix + items.joined(separator: "; ") + ".]"
@@ -70,6 +83,8 @@ public final class AgentToolbox {
     public func listAgents() async -> [BrainAgent]? {
         guard let output = await io.exec(HostAgents.listCommand()) else { return nil }
         agents = await readPrompts(HostAgents.parse(output, current: io.current()))
+        otherPrograms = HostAgents.otherPrograms(output)
+        machines?.poll()
         listed = true
         sessions?.ingest(output, agents: agents)
         return agents
@@ -83,10 +98,18 @@ public final class AgentToolbox {
     public func call(_ call: ToolCall) async -> String {
         let arguments = call.argumentObject
         let name = (arguments["agent"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = (arguments["target"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if let result = await callOther(call.name, name, target: target) { return result }
         switch call.name {
         case "list_agents":
+            machines?.load()
             guard let agents = await listAgents() else { return Self.error("The host is not connected.") }
-            return Self.json(["agents": agents.map(Self.summary)])
+            for _ in 0..<15 where machines?.isLoading == true { await io.sleep(.milliseconds(200)) }
+            var result: [String: Any] = ["agents": agents.map(Self.summary)]
+            let others = others
+            if !others.agents.isEmpty { result["other_agents"] = others.agents.map(Self.summary) }
+            if !others.unreachable.isEmpty { result["machines_without_answer"] = others.unreachable }
+            return Self.json(result)
         case "read_answer":
             return await withAgent(name) { await self.readAnswer($0, arguments) }
         case "send_prompt":
@@ -295,6 +318,38 @@ public final class AgentToolbox {
         }
     }
 
+    private func callOther(_ tool: String, _ name: String?, target: String?) async -> String? {
+        // The agent of `new_session` is the program to start.
+        guard tool != "new_session", let wanted = target ?? name else { return nil }
+        if !listed { await listAgents() }
+        // The session tools match single words, so "Claude Fix the header" could land on a tab here called "header".
+        if target != nil || tool == "skip_permissions" {
+            let machines = others.machines.filter { OtherAgents.mentions($0, in: AgentResolver.normalize(wanted)) }
+            if !others.names(wanted) || sessions?.shows(wanted, machines: machines) == true { return nil }
+        }
+        let other: OtherAgent
+        switch others.resolve(wanted, against: agents) {
+        case .none: return nil
+        case .ambiguous(let options): return Self.error("Which one? " + options.joined(separator: ", "))
+        case .elsewhere(let reason):
+            return Self.error("\(reason) Nothing was done. Call list_agents to see the names.")
+        case .found(let found): other = found
+        }
+        guard ["read_answer", "read_screen"].contains(tool) else {
+            return Self.error(
+                "\(other.spokenName) runs \(other.place). Voice mode can only read it. Nothing was done. Tell the user, "
+                    + "who can open it in Herdr.")
+        }
+        guard let output = await io.exec(other.readCommand) else {
+            return Self.error("Could not read \(other.spokenName) \(other.place).")
+        }
+        return Self.json([
+            "agent": other.spokenName, "where": other.place, "status": other.status.note,
+            "screen": OtherAgent.text(ofScreen: output),
+            "note": "This is the end of its terminal, not its transcript. Its latest answer is near the end.",
+        ])
+    }
+
     private func readAnswer(_ agent: BrainAgent, _ arguments: [String: Any]) async -> String {
         let name = agent.spokenName
         let which = (arguments["which"] as? String ?? "last").lowercased()
@@ -373,13 +428,17 @@ public final class AgentToolbox {
 
     static func summary(_ agent: BrainAgent) -> [String: Any] {
         var item: [String: Any] = [
-            "agent": agent.spokenName, "id": agent.id, "kind": agent.kind.rawValue, "status": agent.status.rawValue,
+            "agent": agent.spokenName, "id": agent.id, "kind": agent.kind.rawValue, "status": agent.status.note,
             "where": agent.where_, "preview": agent.preview,
         ]
         if let cwd = agent.cwd { item["cwd"] = cwd }
         if let title = agent.title { item["title"] = title }
         if agent.isCurrent { item["current"] = true }
         return item
+    }
+
+    static func summary(_ agent: OtherAgent) -> [String: Any] {
+        ["agent": agent.spokenName, "id": agent.id, "status": agent.status.note, "where": agent.place]
     }
 
     static func agentID(_ action: AgentAction) -> String? {
@@ -417,7 +476,9 @@ public final class AgentToolbox {
     nonisolated public static let definitions: [ToolDefinition] = [
         tool(
             "list_agents",
-            "Refresh the agent list: status, working directory, and a short preview of each agent's screen.", [:]),
+            "Refresh the agent list: status, working directory, and a short preview of each agent's screen. "
+                + "other_agents are open too, on other machines or other programs: only read_answer works on them.",
+            [:]),
         tool(
             "read_answer",
             "Read an agent's answers from its session transcript. By default the latest answer; back 1 is the "
@@ -543,9 +604,11 @@ public enum AgentResolver {
         case ambiguous([BrainAgent])
     }
 
+    static let currentNames: Set<String> = ["current", "this", "this one", "the current one", "current tab", "it"]
+
     public static func resolve(_ name: String?, in agents: [BrainAgent]) -> Match {
         let key = normalize(name ?? "")
-        if key.isEmpty || ["current", "this", "this one", "the current one", "current tab", "it"].contains(key) {
+        if key.isEmpty || currentNames.contains(key) {
             if let current = agents.first(where: \.isCurrent) { return .found(current) }
             return agents.count == 1 ? .found(agents[0]) : agents.isEmpty ? .none : .ambiguous(agents)
         }
@@ -558,23 +621,33 @@ public enum AgentResolver {
         return .ambiguous(top)
     }
 
+    /// More than all partial points together, so an exact name always wins.
+    static let exact = 1000
+
     static func score(_ key: String, _ agent: BrainAgent) -> Int {
-        let spoken = normalize(agent.spokenName)
-        let name = normalize(agent.name)
-        let title = normalize(agent.title ?? "")
-        let folder = normalize(agent.cwd.map { ($0 as NSString).lastPathComponent } ?? "")
-        if key == spoken || (!name.isEmpty && key == name) || (!title.isEmpty && key == title) { return 100 }
+        var score = score(
+            key, spoken: agent.spokenName, name: agent.name, title: agent.title ?? "",
+            folder: agent.cwd.map { ($0 as NSString).lastPathComponent } ?? "", kind: agent.kind.rawValue)
+        if score < exact, case .tmux(_, let index, _, _) = agent.location,
+            key.firstMatch(of: /(?:tab|window)\s+(\d+)/).map({ Int($0.1) == index }) == true
+        {
+            score += 50
+        }
+        return score
+    }
+
+    static func score(_ key: String, spoken: String, name: String, title: String, folder: String, kind: String) -> Int {
+        let spoken = normalize(spoken)
+        let name = normalize(name)
+        let title = normalize(title)
+        let folder = normalize(folder)
+        if key == spoken || (!name.isEmpty && key == name) || (!title.isEmpty && key == title) { return exact }
         var score = 0
         let words = Set(key.split(separator: " ").map(String.init))
         if !name.isEmpty, key.contains(name) || name.contains(key) { score += 40 }
         if !title.isEmpty, key.contains(title) || (key.count >= 3 && title.contains(key)) { score += 45 }
         if !folder.isEmpty, words.contains(folder) || key.contains(folder) { score += 30 }
-        if words.contains(agent.kind.rawValue) { score += 20 }
-        if case .tmux(_, let index, _, _) = agent.location,
-            key.firstMatch(of: /(?:tab|window)\s+(\d+)/).map({ Int($0.1) == index }) == true
-        {
-            score += 50
-        }
+        if words.contains(kind) { score += 20 }
         return score
     }
 

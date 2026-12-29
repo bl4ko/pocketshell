@@ -116,7 +116,15 @@ public final class AgentToolbox {
             let text = (arguments["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return Self.error("text is empty") }
             let gist = (arguments["gist"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return await withAgent(name) { await self.sendPrompt(text, gist: gist, to: $0) }
+            return await withAgent(name) { agent in
+                if let turn = self.spokenTurns?.last,
+                    let question = AgentResolver.sharedProjectQuestion(
+                        for: agent, in: self.agents, turn: turn, message: text)
+                {
+                    return Self.error(question)
+                }
+                return await self.sendPrompt(text, gist: gist, to: agent)
+            }
         case "answer_question":
             return await withAgent(name) { await self.answerQuestion($0, name: name, arguments) }
         case "send_key":
@@ -158,6 +166,7 @@ public final class AgentToolbox {
         case "close_agent":
             return await withAgent(name) { agent in
                 if let unsure = self.unsure(agent, name) { return unsure }
+                if let question = self.sessions?.splitCloseQuestion(for: agent) { return Self.error(question) }
                 return await self.request(.close(agentID: agent.id), agent: agent)
             }
         case "get_model":

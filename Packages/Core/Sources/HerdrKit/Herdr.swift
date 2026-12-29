@@ -146,11 +146,20 @@ public struct HerdrScroll: Codable, Equatable, Sendable {
 }
 
 public struct HerdrLayout: Codable, Equatable, Sendable {
+    public struct Rect: Codable, Equatable, Sendable {
+        public var x: Int
+        public var y: Int
+        public var width: Int
+        public var height: Int
+    }
+
     public struct Pane: Codable, Equatable, Sendable {
         public var paneID: String
+        public var rect: Rect?
 
         enum CodingKeys: String, CodingKey {
             case paneID = "pane_id"
+            case rect
         }
     }
 
@@ -158,6 +167,16 @@ public struct HerdrLayout: Codable, Equatable, Sendable {
     public var focusedPaneID: String?
     public var zoomed: Bool
     public var panes: [Pane]
+
+    public func side(of paneID: String) -> String? {
+        guard panes.count == 2, !zoomed,
+            let here = panes.first(where: { $0.paneID == paneID })?.rect,
+            let other = panes.first(where: { $0.paneID != paneID })?.rect
+        else { return nil }
+        if here.y == other.y, here.x != other.x { return here.x < other.x ? "left" : "right" }
+        if here.x == other.x, here.y != other.y { return here.y < other.y ? "top" : "bottom" }
+        return nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case tabID = "tab_id"

@@ -339,6 +339,12 @@ public final class SessionToolbox {
             return await withTarget(target, refresh: refresh) { session in
                 let action = SessionAction.send(target: session.id, text: text, enter: enter)
                 let resolved = self.resolvedTargetInfo(session)
+                if let agent = resolved.recipient, let turn = self.spokenTurns?.last,
+                    let question = AgentResolver.sharedProjectQuestion(
+                        for: agent, in: self.agents, turn: turn, message: text)
+                {
+                    return .done(Self.error(question))
+                }
                 if resolved.agent != nil, let turns = self.spokenTurns, !PromptFidelity.isVerbatim(text, turns: turns) {
                     return .confirm(action, question: PromptFidelity.readBack(text, agent: session.spokenName))
                 }
@@ -369,7 +375,8 @@ public final class SessionToolbox {
             return await withTarget(target, refresh: refresh) { .done(await self.rename($0, to: name)) }
         case "close":
             return await withExactTarget(target, refresh: refresh) { session in
-                .confirm(.close(target: session.id), question: self.closeQuestion(session))
+                if let question = self.splitCloseQuestion(for: session) { return .done(Self.error(question)) }
+                return .confirm(.close(target: session.id), question: self.closeQuestion(session))
             }
         case "skip_permissions":
             return await withExactTarget(target, refresh: refresh, among: { $0.agent != nil }) { session in
@@ -737,13 +744,13 @@ public final class SessionToolbox {
     }
 
     private func resolvedTargetInfo(_ session: BrainSession) -> (
-        agent: String?, status: BrainAgent.Status?, isBusy: Bool
+        agent: String?, recipient: BrainAgent?, isBusy: Bool
     ) {
         var agent = session.agent
-        var status = session.status
+        var recipient: BrainAgent?
         var isBusy = session.isBusy
         if let ep = endpoint(session) {
-            let matchedAgent: BrainAgent? =
+            recipient =
                 switch ep {
                 case .tmux(let paneID):
                     agents.first {
@@ -758,10 +765,9 @@ public final class SessionToolbox {
                 case .local:
                     nil
                 }
-            if let matchedAgent {
-                agent = agent ?? matchedAgent.kind.rawValue
-                status = status ?? matchedAgent.status
-                isBusy = isBusy || matchedAgent.status == .busy
+            if let recipient {
+                agent = agent ?? recipient.kind.rawValue
+                isBusy = isBusy || recipient.status == .busy
             }
             let matchedSession: BrainSession? =
                 switch ep {
@@ -780,11 +786,10 @@ public final class SessionToolbox {
                 }
             if let matchedSession {
                 agent = agent ?? matchedSession.agent
-                status = status ?? matchedSession.status
                 isBusy = isBusy || matchedSession.isBusy
             }
         }
-        return (agent, status, isBusy)
+        return (agent, recipient, isBusy)
     }
 
     private func keyQuestion(_ key: SessionKey, _ session: BrainSession) async -> String? {

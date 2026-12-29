@@ -295,22 +295,6 @@ private let laptop = snapshot([
         })
 }
 
-@Test(arguments: [("127", ""), ("2", "failed\n")])
-@MainActor
-func theMachineListTellsAMissingHerdrFromAFailure(code: String, answer: String) throws {
-    let command = try #require(MachineAgents.machinesCommand.range(of: "PATH=.*--json", options: .regularExpression))
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = [
-        "-c", MachineAgents.machinesCommand.replacingCharacters(in: command, with: "sh -c 'exit \(code)'"),
-    ]
-    process.environment = ["PATH": "/usr/bin:/bin"]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    try process.run()
-    #expect(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == answer)
-}
-
 @MainActor
 @Test func anExactNameThereBeatsAnyPartialMatchHere() {
     var others = OtherAgents(machines: ["laptop"])
@@ -416,14 +400,33 @@ func theMachineListTellsAMissingHerdrFromAFailure(code: String, answer: String) 
     #expect(VoiceBrain.liveFacts([]) == "Agents now: none.")
 }
 
-@MainActor
-@Test func uiTestsNeverSeeTheMachinesOfTheDeveloper() throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = ["-c", MachineAgents.machinesCommand]
-    process.environment = ["PSH_HERDR_ONLY": "psh-uitest", "PATH": "/usr/bin:/bin"]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    try process.run()
-    #expect(pipe.fileHandleForReading.readDataToEndOfFile().isEmpty)
-}
+#if os(macOS)
+    @Test(arguments: [("127", ""), ("2", "failed\n")])
+    @MainActor
+    func theMachineListTellsAMissingHerdrFromAFailure(code: String, answer: String) throws {
+        let command = try #require(
+            MachineAgents.machinesCommand.range(of: "PATH=.*--json", options: .regularExpression))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c", MachineAgents.machinesCommand.replacingCharacters(in: command, with: "sh -c 'exit \(code)'"),
+        ]
+        process.environment = ["PATH": "/usr/bin:/bin"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        #expect(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == answer)
+    }
+
+    @MainActor
+    @Test func uiTestsNeverSeeTheMachinesOfTheDeveloper() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", MachineAgents.machinesCommand]
+        process.environment = ["PSH_HERDR_ONLY": "psh-uitest", "PATH": "/usr/bin:/bin"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        #expect(pipe.fileHandleForReading.readDataToEndOfFile().isEmpty)
+    }
+#endif

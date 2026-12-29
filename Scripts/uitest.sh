@@ -9,6 +9,11 @@ if [ "${1:-}" = --phone ]; then
     PHONE=${IOS_UDID:?no reserved phone}
 fi
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+SIM=${PS_TEST_SIM:-iPhone 17}
+. "$REPO/Scripts/test-host.sh"
+if [ -z "$PHONE" ]; then
+    reserve_test_host --simulator "$SIM" "$REPO/Scripts/uitest.sh" "$@"
+fi
 DIR=$(mktemp -d)
 . "$REPO/Scripts/uitest-wait.sh"
 if [ -n "${PS_TEST_PORT_RANGE:-}" ]; then
@@ -22,7 +27,6 @@ else
     FILES_PORT=24224
     TUNNEL_PORT=24225
 fi
-SIM=${PS_TEST_SIM:-iPhone 17}
 TMUX_SESSION="psh-uitest-$$"
 STATUS_STABLE="$TMUX_SESSION-stable"
 STATUS_CHURN="$TMUX_SESSION-churn"
@@ -356,6 +360,7 @@ PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os
     | "\(.udid) \(.name)"')
 [ -n "$PICK" ] || { echo "no available iPhone simulator" >&2; exit 1; }
 UDID=${PICK%% *}
+check_test_simulator "$UDID"
 [ "${PICK#* }" = "$SIM" ] || echo "PS_TEST_SIM not available, using: ${PICK#* }"
 DEST="id=$UDID"
 boot_sim() {

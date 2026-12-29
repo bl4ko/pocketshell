@@ -35,6 +35,11 @@ summary() {
     exit 0
 }
 
+if [ "${1:-}" != stop ]; then
+    . Scripts/test-host.sh
+    reserve_test_host --supervise "$PWD/Scripts/ci-gate.sh" "$@"
+fi
+
 gate_group() {
     case $(ps -o command= -p "$1" 2>/dev/null) in
         *ci-gate.sh*) return 0 ;;

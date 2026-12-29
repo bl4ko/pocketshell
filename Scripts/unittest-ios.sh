@@ -3,6 +3,8 @@ set -eu
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SIM=${PS_TEST_SIM:-iPhone 17 Pro}
+. "$REPO/Scripts/test-host.sh"
+reserve_test_host --simulator "$SIM" "$REPO/Scripts/unittest-ios.sh" "$@"
 BUILD=${PS_BUILD_DIR:-$REPO/DerivedData}
 PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os "${PS_TEST_SIM_OS:-}" '
     [.devices | to_entries | sort_by(.key) | reverse[]
@@ -13,6 +15,7 @@ PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os
     | "\(.udid) \(.name)"')
 [ -n "$PICK" ] || { echo "no available iPhone simulator" >&2; exit 1; }
 UDID=${PICK%% *}
+check_test_simulator "$UDID"
 [ "${PICK#* }" = "$SIM" ] || echo "PS_TEST_SIM not available, using: ${PICK#* }"
 DEST="id=$UDID"
 boot_sim() {

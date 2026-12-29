@@ -7,6 +7,8 @@ tmp=$(mktemp -d -t uitest-test)
 srv=
 trap '[ -z "$srv" ] || { kill "$srv"; wait "$srv"; } 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
+sh Scripts/test-host-test.sh
+
 test_port() {
     if [ -n "${PS_TEST_PORT_RANGE:-}" ]; then
         pick_port "$@"

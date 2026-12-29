@@ -1,4 +1,8 @@
 import Foundation
+import HerdrKit
+import KeyKit
+import Models
+import SSHKit
 import Testing
 
 @testable import pocketshell
@@ -34,6 +38,17 @@ struct SessionCreationTests {
         #expect(state.reserveAgentName(kind: "codex") == "codex-2")
         state.startingAgents.remove(first)
         #expect(state.reserveAgentName(kind: "codex") == "codex")
+    }
+
+    @Test func aWorkspacePickedBeforeTheTabIsConnectedIsKeptForTheAttach() async {
+        let controller = ConnectionController(
+            host: HostConfig(name: "box", hostname: "box.example", username: "me", keyTag: "k"),
+            key: .software(.init()),
+            knownHosts: KnownHostsStore(fileURL: URL(filePath: "/dev/null")))
+        controller.presetHerdr(session: "default", workspaceID: "w1")
+        await controller.focusHerdrWorkspace("w2")
+        #expect(controller.herdrTarget?.workspaceID == "w2")
+        #expect(controller.herdrSetupWarning == nil)
     }
 
     @Test func sessionPickerLoadsWhenTheConnectionBecomesReady() {

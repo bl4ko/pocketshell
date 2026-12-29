@@ -215,10 +215,11 @@ struct HerdrSwitcherSheet: View {
     }
 
     private var fleet: HerdrFleet? {
-        guard let snapshot = state.snapshot else { return nil }
+        // A machine on screen that does not answer must not hide the rows that lead back.
+        guard state.snapshot != nil || (controller.herdrMachine != nil && state.others != nil) else { return nil }
         return HerdrFleet(
             hostName: hostName, local: localServer, current: controller.herdrServer ?? localServer,
-            currentSnapshot: snapshot, others: state.others)
+            currentSnapshot: state.snapshot, others: state.others)
     }
 
     private var outline: HerdrOutline? {

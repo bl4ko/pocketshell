@@ -145,6 +145,17 @@ private actor Calls {
     #expect(!(await calls.commands).contains(remote))
 }
 
+@Test func theOwnServerStaysListedWhileTheMachineOnScreenDoesNotAnswer() {
+    let others = HerdrFleet.Others(machines: [macbook], snapshots: ["default": localSnapshot], unreachable: [])
+    let fleet = HerdrFleet(
+        hostName: "mac-mini", local: "default", current: .machine(macbook), currentSnapshot: nil, others: others)
+
+    #expect(fleet.current?.server == .machine(macbook))
+    #expect(fleet.current?.outline == nil)
+    #expect(fleet.members.first?.isCurrent == false)
+    #expect(fleet.members.first?.outline?.panes.map(\.paneID) == ["w1:p1"])
+}
+
 @MainActor
 @Test func machineZoomLedgerIsSeparateFromTheLocalSession() async {
     let suite = "herdr-machine-\(UUID().uuidString)"

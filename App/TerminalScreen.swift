@@ -465,7 +465,7 @@ struct TerminalScreen: View {
             Text(attachmentError ?? "")
         }
         .alert(
-            "Pane created",
+            "Herdr",
             isPresented: Binding(
                 get: { isActive && connection.herdrSetupWarning != nil },
                 set: { if !$0 { connection.herdrSetupWarning = nil } }

@@ -1433,6 +1433,29 @@ private let otherThreads = "Okay, let's, uh, let's check other, uh, threads."
 }
 
 @MainActor
+@Test func aThoughtInTwoPartsKeepsAWaitingMessageAndIsStillOneTurn() async throws {
+    let rig = try await composedRig("Two others are idle.")
+    #expect(await announced(rig))
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.ears.phrase("let's look at the other threads and")
+    #expect(await eventually { rig.brain.conversation.messages.last?.content?.hasSuffix("threads and") == true })
+    rig.ears.partial("see")
+    rig.ears.phrase("see what they need")
+    #expect(await eventually { rig.model.requests.count == 2 && rig.mouth.finishes == 2 })
+    #expect(rig.model.requests.last?.last?.content == "let's look at the other threads and see what they need")
+    #expect(rig.brain.pendingSend?.text == composed)
+    rig.mouth.settle()
+    #expect(await eventually { rig.brain.phase == .listening })
+    rig.time += TurnTaking.proactiveSilence
+    #expect(await announced(rig, times: 2))
+    rig.mouth.hear(notice)
+    rig.mouth.settle()
+    rig.time += UserOrder.stopWindow
+    #expect(await eventually { sentTexts(rig).count == 1 })
+}
+
+@MainActor
 @Test(arguments: ["Yes.", "No."])
 func anAnswerToANewerQuestionNeitherSendsNorDropsAWaitingMessage(_ answer: String) async throws {
     let rig = try await StagedRig(

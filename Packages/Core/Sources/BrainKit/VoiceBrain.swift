@@ -1610,7 +1610,11 @@ public enum BrainPrompt {
         the current tab. The newest note is current. Answer from it and act on it directly; call list_agents only \
         for a screen preview, a working directory, or when the user asks you to check again. When the user names no \
         agent, act on the agent in the current tab: omit the agent argument. Read answers with read_answer and \
-        summarize them in plain speech; give details only when asked.
+        summarize them in plain speech. Compare answered_at with read_at. Describe older requests as past reports. \
+        Only a waiting status indicates a live input request. When the user cannot look at the screen, give the \
+        gist of the selected thread aloud instead of saying it is on screen.
+
+        \(GPTLive.audioControls)
 
         A note "[app: Other open agents ...]" lists agents on other machines and other programs. They are open like \
         the rest: count them and name their machine. You can read them with read_answer, but not message, answer, \

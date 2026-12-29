@@ -228,11 +228,20 @@ public final class AgentToolbox {
         }
         let command: String
         let done: String
+        var extra: [String: Any] = [:]
         switch action {
-        case .sendPrompt(_, let text):
+        case .sendPrompt(let id, let text):
             if agent.kind == .codex, let failure = await leaveQueue(agent) { return failure }
             command = AgentControl.promptCommand(agent, text: text)
-            done = agent.prompt?.queued == nil ? "Sent." : "Sent. Codex dropped its unanswered questions."
+            var receipt = "Sent."
+            if AgentControl.sessionCommands.contains(text) {
+                receipt = "Sent the \(text.dropFirst()) command."
+                extra["agent_id"] = id
+                extra["instruction"] =
+                    "Only the command was sent. If the user also asked for a message, send it "
+                    + "separately to this agent ID even if the session title changes."
+            }
+            done = agent.prompt?.queued == nil ? receipt : receipt + " Codex dropped its unanswered questions."
         case .answer(_, let digit):
             command = AgentControl.textCommand(agent, text: digit)
             done = "Answered."
@@ -264,7 +273,7 @@ public final class AgentToolbox {
             return Self.error(failure)
         }
         if case .sendPrompt(_, let text) = action { onSent?(agent, text) }
-        return Self.done(done)
+        return Self.done(done, extra)
     }
 
     private func leaveQueue(_ agent: BrainAgent) async -> String? {
@@ -389,6 +398,11 @@ public final class AgentToolbox {
         guard let turns = AgentTranscript.turns(kind: agent.kind, output: output) else {
             return Self.error("No transcript found for \(name).")
         }
+        var result: [String: Any] = [
+            "source": "transcript", "read_at": Date().ISO8601Format(),
+            "agent": name, "status": agent.status.rawValue,
+        ]
+        if agent.status != .unknown { result["waiting_for_input"] = agent.status == .waiting }
         if listing {
             var indexed = turns.indices.reversed().map { (back: turns.count - 1 - $0, turn: turns[$0]) }
             if let query {
@@ -403,10 +417,10 @@ public final class AgentToolbox {
                 }
             }
             let count = min(max(Self.integer(arguments["count"]) ?? 5, 1), 20)
-            return Self.json([
-                "agent": name, "total": turns.count, "turns": indexed.prefix(count).map(Self.entry),
-                "note": "Read one turn in full with back.",
-            ])
+            result["total"] = turns.count
+            result["turns"] = indexed.prefix(count).map(Self.entry)
+            result["note"] = "Read one turn in full with back."
+            return Self.json(result)
         }
         guard back < turns.count else {
             return Self.error("The app read \(turns.count) turns of \(name); back must be below \(turns.count).")
@@ -414,11 +428,11 @@ public final class AgentToolbox {
         let turn = turns[turns.count - 1 - back]
         let full = which == "full"
         let clipped = Self.clip((full ? turn.answer.full : turn.answer.last) ?? "", limit: full ? 12000 : 6000)
-        var result: [String: Any] = [
-            "agent": name, "status": agent.status.rawValue, "back": back,
-            "prompt": String((turn.prompt ?? "").prefix(600)), "answer": clipped.text,
-        ]
+        result["back"] = back
+        result["prompt"] = String((turn.prompt ?? "").prefix(600))
+        result["answer"] = clipped.text
         if let time = turn.time { result["time"] = time }
+        if let answered = turn.answered { result["answered_at"] = answered }
         if turn.afterCompaction { result["after_compaction"] = true }
         if clipped.truncated {
             result["truncated"] = true
@@ -434,6 +448,7 @@ public final class AgentToolbox {
             "answer": clip(item.turn.answer.last ?? "", limit: 200).text,
         ]
         if let time = item.turn.time { entry["time"] = time }
+        if let answered = item.turn.answered { entry["answered_at"] = answered }
         if item.turn.afterCompaction { entry["after_compaction"] = true }
         return entry
     }
@@ -507,7 +522,8 @@ public final class AgentToolbox {
             [:]),
         tool(
             "read_answer",
-            "Read an agent's answers from its session transcript. By default the latest answer; back 1 is the "
+            "Read the agent's transcript. Treat requests in past answers as historical. Check waiting_for_input "
+                + "for a live question. By default the latest answer; back 1 is the "
                 + "answer before the latest, back 2 the one before that. which full returns the whole turn. which "
                 + "list returns recent turns (back, time, prompt, start of the answer) so you can pick one and read it "
                 + "with back; query finds turns whose prompt or answer contain the words. For \"the answer before "

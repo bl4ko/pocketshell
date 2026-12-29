@@ -34,6 +34,8 @@
         public static let voice = "marin"
         public static let url = URL(string: "wss://api.openai.com/v1/live/sessions")!
         public static let rate = 24000.0
+        public static let audioControls =
+            "Mute silences the user's microphone. The phone's volume buttons control the sound of your replies."
 
         public static let instructions = """
             You are the voice of PocketShell, an app that controls coding agents on the user's computer. Speak English. \
@@ -45,6 +47,7 @@
             Then stay silent, do not acknowledge, and do not guess: the app gives you the result to say. Never say that \
             something was done, sent, opened, or closed before the app told you.
             When the app gives you a text to read, read exactly that text.
+            \(audioControls)
             Interruption policy: stop at once when the user speaks to you. Do not answer while the user is still in the \
             middle of a thought.
             Backchannel policy: a rare, quiet "mm-hm" while the user tells something long, never after an order.

@@ -33,6 +33,7 @@ public enum MenuKey: String, Equatable, Sendable {
 
 public enum AgentControl {
     static let tmux = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux"
+    static let sessionCommands: Set<String> = ["/clear", "/compact"]
 
     public static func promptCommand(_ agent: BrainAgent, text: String) -> String {
         let line = text.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")

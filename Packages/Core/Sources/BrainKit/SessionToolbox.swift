@@ -775,7 +775,7 @@ public final class SessionToolbox {
         return done()
     }
 
-    private func resolvedTargetInfo(_ session: BrainSession) -> (
+    func resolvedTargetInfo(_ session: BrainSession) -> (
         agent: String?, recipient: BrainAgent?, isBusy: Bool
     ) {
         var agent = session.agent

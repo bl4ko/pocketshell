@@ -214,6 +214,43 @@ func aShellRequestCannotTypeIntoATabRunningAnAgent(_ address: String) async thro
 
 @MainActor
 @Test(arguments: [
+    "Run ls in the shell.", "Run ls in that shell.", "Run ls in my shell.", "Open a new shell and run ls.",
+    "A plain shell.", "The shell is ready, run ls.", "Run ls in the shell tab.",
+])
+func aSingleVisibleShellStaysReachableWithAnotherShellInTheBackground(_ turn: String) async throws {
+    let host = SplitHost()
+    var snapshot = try host.snapshot()
+    snapshot.agents.removeLast()
+    snapshot.panes?[1].agent = nil
+    snapshot.panes?[1].status = .unknown
+    var shell = try #require(snapshot.panes?.last)
+    shell.paneID = "w1:p3"
+    shell.tabID = "w1:t2"
+    snapshot.tabs?.append(HerdrTab(tabID: shell.tabID, workspaceID: "w1", label: "new", number: 2))
+    snapshot.panes?.append(shell)
+    snapshot.focusedTabID = shell.tabID
+    snapshot.focusedPaneID = shell.paneID
+    try host.load(snapshot)
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = [turn]
+    for pane in ["w1:p1", "w1:p2"] {
+        let args = AgentToolbox.json(["target": "herdr-pane:default:" + pane, "text": "ls", "enter": true])
+        let wrong = ToolCall(id: "w", name: "send_text", arguments: args)
+        #expect(AgentToolbox.failure(await box.call(wrong)) != nil)
+        #expect(box.gate.pending == nil && host.commands.isEmpty)
+    }
+    let current = ToolCall(id: "c", name: "send_text", arguments: #"{"text":"ls","enter":true}"#)
+    let result = await box.call(current)
+    #expect(AgentToolbox.failure(result) == nil, "\(result)")
+    let pending = try #require(box.gate.pending)
+    #expect(host.commands.isEmpty)
+    _ = await box.perform(pending)
+    #expect(host.commands.last?.contains("pane send-text 'w1:p3'") == true)
+}
+
+@MainActor
+@Test(arguments: [
     "in the other pane", "in another shell", "here, not in the right pane", "anywhere except the left pane",
     "in the right pane or the left one", "but don't touch the right shell", "here, never in the left pane",
     "in the pane next to the left one", "here instead of the right pane", "in the opposite terminal",

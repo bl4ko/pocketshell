@@ -121,16 +121,24 @@ extension SessionToolbox {
                 excludes || !SessionResolver.paneSides.isDisjoint(with: words)
                     || namesPane || words.contains("terminal") || words.contains("shell")
             else { return await body(session) }
-            let panes = SessionResolver.visiblePanes(in: self.sessions)
-            guard panes.count > 1 || (session.isHerdr && words.contains("shell")) else { return await body(session) }
+            let panes = SessionResolver.visibleSplit(in: self.sessions)
+            if panes.isEmpty {
+                guard session.isHerdr, words.contains("shell") else { return await body(session) }
+                guard self.resolvedTargetInfo(session).agent == nil else {
+                    return .done(
+                        Self.error("That pane runs an agent. Which shell should receive this? Nothing was typed."))
+                }
+            }
             guard !excludes, let address = SessionResolver.typingDestination(words),
                 let requested = self.typingSession(address, in: panes),
                 let destination = self.endpoint(requested)
             else {
+                // A single shell can be part of an order like “open a new shell and run ls”.
+                if panes.isEmpty && !excludes && session.isCurrent { return await body(session) }
                 return .done(Self.error("Which pane should receive this? Ask for its name or side. Nothing was typed."))
             }
             guard self.endpoint(session) == destination else {
-                return .done(Self.which(panes.count > 1 ? panes : [requested]))
+                return .done(Self.which(panes.isEmpty ? [requested] : panes))
             }
             return await body(requested)
         }

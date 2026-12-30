@@ -109,10 +109,10 @@ extension SessionToolbox {
             let words = SessionResolver.addressWords(in: turn, excluding: payload)
             let sides = SessionResolver.paneSides.intersection(words)
             let excludes = !UserOrder.elsewhere.isDisjoint(with: words)
-            let inSplit =
+            let namesPane =
                 words.contains { ["pane", "split", "side"].contains($0) }
                 || (words.contains("one") && SessionResolver.statedKinds(words).isEmpty)
-            guard excludes || !sides.isEmpty || inSplit || words.contains("terminal") || words.contains("shell")
+            guard excludes || !sides.isEmpty || namesPane || words.contains("terminal") || words.contains("shell")
             else { return await body(session) }
             let panes = SessionResolver.visibleSplit(in: self.sessions)
             guard !panes.isEmpty else { return await body(session) }
@@ -123,8 +123,7 @@ extension SessionToolbox {
                 return .done(Self.error("Which pane should receive this? Ask for its name or side. Nothing was typed."))
             }
             let pane = panes.first(where: { self.endpoint($0) == destination })
-            // An exact catalog match for "pane 2" can be the window or tab with that number.
-            if inSplit, pane == nil { return .done(Self.which(panes)) }
+            if namesPane, pane == nil, requested.kind != .herdrPane { return .done(Self.which(panes)) }
             if !sides.isEmpty {
                 guard sides.count == 1, let side = pane?.paneSide, sides.contains(side)
                 else { return .done(Self.which(panes)) }
@@ -135,10 +134,20 @@ extension SessionToolbox {
     }
 
     private func typingSession(_ address: String, in panes: [BrainSession]) -> BrainSession? {
+        // Herdr numbers tabs and workspaces, not panes. Their numbers are searchable in the full catalog.
+        let words = PromptFidelity.words(address)
+        let phrase = words.joined(separator: " ")
+        if phrase.wholeMatch(of: /(?:the )?(?:herdr )?(?:pane|split|shell|terminal) (?:number )?\d+/) != nil {
+            return nil
+        }
         if address.wholeMatch(of: /(?:this|(?:the )?current) shell/) != nil {
             return panes.first { $0.isCurrent && $0.agent == nil }
         }
         guard case .found(let session) = exact(address, typing: true) else { return nil }
+        if case .herdrTab(let host, _, let tab) = session.place, words.contains("tab") {
+            let children = SessionResolver.panes(in: sessions, host: host, tab: tab)
+            return children.count == 1 ? children.first : nil
+        }
         return session
     }
 
@@ -151,10 +160,7 @@ extension SessionToolbox {
         guard case .herdrPane(let host, _, let tab, _) = target.place, let turn = spokenTurns?.last
         else { return nil }
         let all = sessions
-        let panes = all.filter {
-            if case .herdrPane(host, _, tab, _) = $0.place { return true }
-            return false
-        }
+        let panes = SessionResolver.panes(in: all, host: host, tab: tab)
         let object = SessionResolver.closeTarget(in: turn, previous: spokenTurns?.dropLast().last)
         let said = PromptFidelity.content(object)
         guard let side = target.paneSide else {

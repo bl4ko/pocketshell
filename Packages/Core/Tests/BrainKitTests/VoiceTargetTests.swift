@@ -47,6 +47,7 @@ private final class SplitHost {
         var other = try #require(snapshot.panes?.last)
         other.paneID = "w1:p3"
         other.tabID = "w1:t2"
+        other.label = "logs"
         snapshot.tabs?.append(HerdrTab(tabID: other.tabID, workspaceID: "w1", label: "2", number: 2))
         snapshot.panes?.append(other)
         let data = try JSONEncoder().encode(["result": ["snapshot": snapshot]])
@@ -148,16 +149,32 @@ func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async
 }
 
 @MainActor
-@Test func aPaneNumberCannotAddressAnUnrelatedTab() async throws {
+@Test(arguments: [
+    ("pane 2", "tab 2"), ("pane 1", "left pane"), ("pane 110", "left pane"),
+    ("shell 2", "tab 2"), ("terminal 2", "tab 2"), ("split 2", "tab 2"),
+])
+func aPaneNumberCannotAddressATabOrWorkspace(_ address: String, _ target: String) async throws {
     let host = SplitHost()
     try host.useShells()
     let box = host.box
     await box.listAgents()
-    let call = ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"tab 2"}"#)
-    box.spokenTurns = ["Run usage in pane 2."]
+    let call = ToolCall(
+        id: "c", name: "run_snippet", arguments: AgentToolbox.json(["name": "usage", "target": target]))
+    box.spokenTurns = ["Run usage in \(address)."]
     #expect(AgentToolbox.failure(await box.call(call)) != nil)
     #expect(host.commands.isEmpty && box.gate.pending == nil)
-    box.spokenTurns = ["Run usage in tab 2."]
+}
+
+@MainActor
+@Test(arguments: ["tab 2", "the logs pane", "the pane in tab 2", "logs Herdr pane in work"])
+func anExplicitlyNamedPaneInAnotherTabRemainsReachable(_ address: String) async throws {
+    let host = SplitHost()
+    try host.useShells()
+    let box = host.box
+    await box.listAgents()
+    let call = ToolCall(
+        id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"herdr-pane:default:w1:p3"}"#)
+    box.spokenTurns = ["Run usage in \(address)."]
     #expect(AgentToolbox.failure(await box.call(call)) == nil)
     #expect(host.commands.last?.contains("pane send-text 'w1:p3'") == true)
 }

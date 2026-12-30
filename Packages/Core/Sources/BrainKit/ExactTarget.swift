@@ -80,7 +80,7 @@ extension UserOrder {
     }
 
     static let elsewhere: Set<String> = [
-        "other", "others", "another", "except", "keep", "leave", "not", "don't", "dont", "without",
+        "other", "others", "another", "except", "keep", "leave", "not", "never", "don't", "dont", "without",
     ]
     private static let pointed: Set<String> = [
         "one", "tab", "window", "pane", "split", "session", "workspace", "terminal", "shell", "agent", "claude",

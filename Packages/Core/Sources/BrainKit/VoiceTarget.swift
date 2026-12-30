@@ -8,13 +8,14 @@ extension SessionResolver {
         phrase.replacing(/\b(the )?right (?:now|away)\b/) { $0.1 == nil ? "now" : "the right" }
     }
 
-    static func namedSides(in turn: String, excluding payload: String? = nil) -> Set<String> {
-        var phrase = " " + AgentResolver.normalize(turn) + " "
-        if let payload, let range = phrase.range(of: " " + AgentResolver.normalize(payload) + " ") {
-            phrase.replaceSubrange(range, with: " ")
+    static func addressWords(in turn: String, excluding payload: String? = nil) -> Set<String> {
+        func phrase(_ text: String) -> String { " " + PromptFidelity.words(text).joined(separator: " ") + " " }
+        var address = phrase(turn)
+        if let payload, let range = address.range(of: phrase(payload)) {
+            address.replaceSubrange(range, with: " ")
         }
-        phrase = withoutTiming(phrase).replacing(/\ball right\b/, with: "")
-        return paneSides.intersection(phrase.split(separator: " ").map(String.init))
+        address = withoutTiming(address).replacing(/\ball right\b/, with: "")
+        return Set(address.split(separator: " ").map(String.init))
     }
 
     static func closeTarget(in turn: String, previous: String?) -> String {
@@ -30,7 +31,7 @@ extension SessionResolver {
             if prefix.wholeMatch(of: /(?:the )?\w+ (?:hand )?(?:pane|split|side|shell|terminal)/) != nil {
                 return prefix
             }
-            if let previous, !UserOrder.meansCurrent(turn), namedSides(in: prefix).isEmpty,
+            if let previous, !UserOrder.meansCurrent(turn), paneSides.isDisjoint(with: addressWords(in: prefix)),
                 UserOrder.gives(.close, in: turn),
                 UserOrder.elsewhere.isDisjoint(with: ConfirmationGate.words(previous + " " + prefix))
             {
@@ -73,10 +74,15 @@ extension SessionToolbox {
     ) async -> Outcome {
         await withTarget(name, refresh: refresh) { session in
             guard let turn = self.spokenTurns?.last else { return await body(session) }
-            let sides = SessionResolver.namedSides(in: turn, excluding: payload)
-            guard !sides.isEmpty else { return await body(session) }
+            let words = SessionResolver.addressWords(in: turn, excluding: payload)
+            let sides = SessionResolver.paneSides.intersection(words)
+            let excludes = !UserOrder.elsewhere.isDisjoint(with: words)
+            guard excludes || !sides.isEmpty else { return await body(session) }
             let panes = SessionResolver.visibleSplit(in: self.sessions)
             guard !panes.isEmpty else { return await body(session) }
+            if excludes {
+                return .done(Self.error("Which pane should receive this? Ask for its name or side. Nothing was typed."))
+            }
             guard sides.count == 1, let side = sides.first, let pane = panes.first(where: { $0.paneSide == side }),
                 self.endpoint(session) == self.endpoint(pane)
             else { return .done(Self.which(panes)) }

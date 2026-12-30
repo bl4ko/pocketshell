@@ -593,6 +593,8 @@
             bridge.scrollPages(up: true, count: 1)
             #expect(sent.count == 3)
             #expect(sent[1] == Data(String(repeating: "\u{1b}[<64;\(center)", count: view.terminalRows / 6).utf8))
+            bridge.sendWheel(up: true, count: 2, at: (col: 7, row: 3))
+            #expect(sent.last == Data(String(repeating: "\u{1b}[<64;8;4M", count: 2).utf8))
         }
 
         @Test func brainViewStepsTheFontLikeAPinchAndResetsIt() {

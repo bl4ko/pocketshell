@@ -141,10 +141,17 @@ public struct HerdrScroll: Codable, Equatable, Sendable {
         case viewportRows = "viewport_rows"
     }
 
-    public func wheels(toBottom: Bool, linesPerWheel: Int) -> Int {
-        let lines = toBottom ? offsetFromBottom : maxOffsetFromBottom - offsetFromBottom
-        let step = max(1, linesPerWheel)
-        return (max(0, lines) + step - 1) / step
+    // The client sends whole wheel events with a UInt16 line count. Verify the resulting row even for partial pages.
+    public func wheels(to offset: Int, linesPerWheel: Int) -> (up: Bool, count: Int, offset: Int)? {
+        let current = offsetFromBottom
+        let top = maxOffsetFromBottom
+        guard current >= 0, current <= top, offset >= 0, offset <= top, offset != current else { return nil }
+        let step = Int(UInt16(clamping: max(1, linesPerWheel)))
+        let count = 1 + (abs(offset - current) - 1) / step
+        guard count <= 2000 else { return nil }
+        let lines = count * step
+        let up = offset > current
+        return (up, count, up ? current + min(top - current, lines) : max(0, current - lines))
     }
 }
 
@@ -375,6 +382,12 @@ public enum Herdr {
     public static func paneReadCommand(session: HerdrServer, paneID: String, ansi: Bool = true) -> String {
         "\(commandPrefix(session: session)) pane read \(shellQuote(paneID)) --source visible"
             + (ansi ? " --format ansi" : "")
+    }
+
+    public static func scrollSocketProbe(session: HerdrServer) -> String? {
+        // A saved machine's socket path can name a different server on the SSH host.
+        guard session.machine == nil else { return nil }
+        return "command -v nc >/dev/null && " + serverStatusCommand(session: session)
     }
 
     public static func scrollCommand(serverStatus: String, paneID: String, offset: Int) -> String? {

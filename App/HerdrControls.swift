@@ -11,7 +11,6 @@ final class HerdrState: ObservableObject {
     let screen = HerdrScreen()
     var collapsedSidebarKeys: [UInt8]?
     var othersInFlight: Set<String> = []
-    var scrollLines: Int?
     var switcherOpen = false
     var snapshotHash: String?
     var snapshotUpdatedAt: Date?

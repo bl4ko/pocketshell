@@ -100,8 +100,8 @@ class Handler(BaseHTTPRequestHandler):
             name, arguments = "list_agents", {}
             if said.startswith("open a shell tab called "):
                 name, arguments = "new_session", {"kind": "shell_tab", "name": said.split()[-1]}
-            elif said == "open a new codex tab":
-                name, arguments = "new_session", {"kind": "herdr_tab", "agent": "codex"}
+            elif said == "open a new codex session":
+                name, arguments = "start_agent", {"kind": "codex"}
             elif said.startswith("close the "):
                 name, arguments = "close", {"target": said[len("close the "):]}
             elif said in VIEW:

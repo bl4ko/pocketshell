@@ -225,15 +225,32 @@ private func fixtureSnapshot() throws -> HerdrSnapshot {
     let scroll = try #require(panes[0].scroll)
     #expect(scroll == HerdrScroll(offsetFromBottom: 10, maxOffsetFromBottom: 400, viewportRows: 30))
     #expect(panes[1].scroll == nil)
-    #expect(scroll.wheels(toBottom: true, linesPerWheel: 3) == 4)
-    #expect(scroll.wheels(toBottom: false, linesPerWheel: 3) == 130)
-    #expect(scroll.wheels(toBottom: true, linesPerWheel: 0) == 10)
-    #expect(HerdrScroll(offsetFromBottom: 0, maxOffsetFromBottom: 0).wheels(toBottom: true, linesPerWheel: 3) == 0)
+    let bottom = try #require(scroll.wheels(to: 0, linesPerWheel: 3))
+    #expect(!bottom.up && bottom.count == 4 && bottom.offset == 0)
+    let top = try #require(scroll.wheels(to: 400, linesPerWheel: 3))
+    #expect(top.up && top.count == 130 && top.offset == 400)
+    #expect(scroll.wheels(to: 0, linesPerWheel: 0)?.count == 10)
+    #expect(HerdrScroll(offsetFromBottom: 0, maxOffsetFromBottom: 0).wheels(to: 0, linesPerWheel: 3) == nil)
 
     #expect(Herdr.mouseScrollLines(config: "") == 3)
     #expect(Herdr.mouseScrollLines(config: "[ui]\n# mouse_scroll_lines = 9\nmouse_scroll_lines = 5 # fast\n") == 5)
     #expect(Herdr.mouseScrollLines(config: "[keys]\nmouse_scroll_lines = 7\n") == 3)
     #expect(Herdr.mouseScrollLines(config: "[ui]\nmouse_scroll_lines = 0\n") == 3)
+}
+
+@Test func voicePagesUseWholeWheelsAndStopAtTheActualEdges() throws {
+    let scroll = HerdrScroll(offsetFromBottom: 80, maxOffsetFromBottom: 361)
+    let down = try #require(scroll.wheels(to: 4, linesPerWheel: 5))
+    #expect(!down.up && down.count == 16 && down.offset == 0)
+    let up = try #require(scroll.wheels(to: 156, linesPerWheel: 3))
+    #expect(up.up && up.count == 26 && up.offset == 158)
+    #expect(scroll.wheels(to: 360, linesPerWheel: 3)?.offset == 361)
+    #expect(scroll.wheels(to: 80, linesPerWheel: 3) == nil)
+    #expect(scroll.wheels(to: 362, linesPerWheel: 3) == nil)
+    #expect(scroll.wheels(to: -1, linesPerWheel: 3) == nil)
+    let deep = HerdrScroll(offsetFromBottom: Int.max, maxOffsetFromBottom: Int.max)
+    #expect(deep.wheels(to: 0, linesPerWheel: 1) == nil)
+    #expect(deep.wheels(to: Int.max - 1, linesPerWheel: Int.max)?.offset == Int.max - 65535)
 }
 
 @Test func detectsTheExpandedSidebarOnlyOnHerdrsDesktopLayout() {

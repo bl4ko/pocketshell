@@ -50,6 +50,23 @@ private final class SplitHost {
         other.label = "logs"
         snapshot.tabs?.append(HerdrTab(tabID: other.tabID, workspaceID: "w1", label: "2", number: 2))
         snapshot.panes?.append(other)
+        for (number, label, count) in [(2, "infra", 2), (3, "stage", 1)] {
+            var workspace = snapshot.workspaces[0]
+            workspace.workspaceID = "w\(number)"
+            workspace.number = number
+            workspace.label = label
+            workspace.focused = false
+            snapshot.workspaces.append(workspace)
+            for index in 1...count {
+                var pane = other
+                pane.workspaceID = workspace.workspaceID
+                pane.tabID = "w\(number):t\(index)"
+                pane.paneID = "w\(number):p\(index)"
+                pane.label = "\(label) worker \(index)"
+                snapshot.tabs?.append(HerdrTab(tabID: pane.tabID, workspaceID: pane.workspaceID, label: "job \(index)"))
+                snapshot.panes?.append(pane)
+            }
+        }
         let data = try JSONEncoder().encode(["result": ["snapshot": snapshot]])
         listing = rows[0] + "\n" + String(decoding: data, as: UTF8.self)
     }
@@ -152,6 +169,10 @@ func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async
 @Test(arguments: [
     ("pane 2", "tab 2"), ("pane 1", "left pane"), ("pane 110", "left pane"),
     ("shell 2", "tab 2"), ("terminal 2", "tab 2"), ("split 2", "tab 2"),
+    ("pane 1 in work", "left pane"), ("pane 110 in work", "left pane"), ("pane 1 in tab 16", "left pane"),
+    ("my pane 1", "left pane"), ("the pane in tab 16", "left pane"),
+    ("the pane in the infra workspace", "infra"), ("the pane in workspace 2", "infra"),
+    ("pane 2 in the infra workspace", "herdr-pane:default:w2:p1"),
 ])
 func aPaneNumberCannotAddressATabOrWorkspace(_ address: String, _ target: String) async throws {
     let host = SplitHost()
@@ -166,7 +187,26 @@ func aPaneNumberCannotAddressATabOrWorkspace(_ address: String, _ target: String
 }
 
 @MainActor
-@Test(arguments: ["tab 2", "the logs pane", "the pane in tab 2", "logs Herdr pane in work"])
+@Test(arguments: [
+    ("the pane in workspace 3", "w3:p1"), ("the pane in the stage workspace", "w3:p1"),
+    ("infra worker 2 Herdr pane in infra", "w2:p2"),
+])
+func aWorkspaceReferenceNeedsOnePaneOrAPaneName(_ address: String, _ id: String) async throws {
+    let host = SplitHost()
+    try host.useShells()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = ["Run usage in \(address)."]
+    let wrong = ToolCall(id: "w", name: "run_snippet", arguments: #"{"name":"usage","target":"left pane"}"#)
+    #expect(AgentToolbox.failure(await box.call(wrong)) != nil && host.commands.isEmpty)
+    let args = AgentToolbox.json(["name": "usage", "target": "herdr-pane:default:" + id])
+    let result = await box.call(ToolCall(id: "c", name: "run_snippet", arguments: args))
+    #expect(AgentToolbox.failure(result) == nil, "\(result)")
+    #expect(host.commands.last?.contains("pane send-text '\(id)'") == true)
+}
+
+@MainActor
+@Test(arguments: ["tab 2", "the logs pane", "the pane in tab 2", "logs Herdr pane in work", "the logs shell"])
 func anExplicitlyNamedPaneInAnotherTabRemainsReachable(_ address: String) async throws {
     let host = SplitHost()
     try host.useShells()

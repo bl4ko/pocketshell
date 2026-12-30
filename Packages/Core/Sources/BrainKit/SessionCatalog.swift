@@ -589,19 +589,18 @@ public enum SessionResolver {
         }
     }
 
-    static func visibleSplit(in sessions: [BrainSession]) -> [BrainSession] {
+    static func visiblePanes(in sessions: [BrainSession]) -> [BrainSession] {
         guard
             case .herdrTab(let host, _, let tab) = sessions.first(where: { $0.kind == .herdrTab && $0.isCurrent })?
                 .place
         else { return [] }
-        let visible = panes(in: sessions, host: host, tab: tab)
-        return visible.count > 1 ? visible : []
+        return panes(in: sessions, host: host, tab: tab)
     }
 
     static func positional(_ words: [String], in sessions: [BrainSession]) -> BrainSession? {
         let rest = words.filter { !positionalNoise.contains($0) }
         if let side = rest.first(where: paneSides.contains),
-            let pane = visibleSplit(in: sessions).first(where: { $0.paneSide == side }),
+            let pane = visiblePanes(in: sessions).first(where: { $0.paneSide == side }),
             identifies(pane, by: side, in: words.joined(separator: " "))
                 || (rest.count == 2 && (rest.contains("pane") || rest.contains("split")))
         {

@@ -150,6 +150,7 @@ func twoMatchingPanesDoNotDefaultToTheBusyCurrentOne(_ followUp: String) async t
 @MainActor
 @Test(arguments: [
     "Run ls in the shell.", "Run ls in the empty shell.", "Run ls in that shell.", "Run it in the shell.",
+    "Run ls in the shell in tab 16.", "Run ls in the shell in work.", "Run ls in the shell in this tab.",
 ])
 func theShellMeansOnlyTheSoleShell(_ turn: String) async throws {
     let host = SplitHost()
@@ -178,6 +179,37 @@ func theShellMeansOnlyTheSoleShell(_ turn: String) async throws {
     await box.listAgents()
     #expect(AgentToolbox.failure(await send("right")) != nil && box.gate.pending == nil)
     #expect(host.commands.isEmpty)
+}
+
+@MainActor
+@Test(arguments: ["the shell in the api tab", "the api shell", "the shell in tab 2"])
+func aShellRequestCannotTypeIntoATabRunningAnAgent(_ address: String) async throws {
+    let host = SplitHost()
+    var snapshot = try host.snapshot()
+    var agent = try #require(snapshot.agents.last)
+    var pane = try #require(snapshot.panes?.last)
+    agent.paneID = "w1:p3"
+    agent.tabID = "w1:t2"
+    pane.paneID = agent.paneID
+    pane.tabID = agent.tabID
+    snapshot.tabs?.append(HerdrTab(tabID: pane.tabID, workspaceID: "w1", label: "api", number: 2))
+    snapshot.panes?.append(pane)
+    snapshot.agents.append(agent)
+    let box = host.box
+    let call = ToolCall(
+        id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"herdr-pane:default:w1:p3"}"#)
+    box.spokenTurns = ["Run usage in \(address)."]
+    for (tabID, paneID) in [("w1:t8", "w1:p1"), (pane.tabID, pane.paneID)] {
+        snapshot.focusedTabID = tabID
+        snapshot.focusedPaneID = paneID
+        try host.load(snapshot)
+        await box.listAgents()
+        #expect(AgentToolbox.failure(await box.call(call)) != nil)
+        #expect(host.commands.isEmpty && box.gate.pending == nil)
+    }
+    box.spokenTurns = ["Run usage in the pane in the api tab."]
+    #expect(AgentToolbox.failure(await box.call(call)) == nil)
+    #expect(host.commands.last?.contains("pane send-text 'w1:p3'") == true)
 }
 
 @MainActor

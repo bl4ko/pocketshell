@@ -226,6 +226,8 @@ func anExplicitlyNamedPaneInAnotherTabRemainsReachable(_ address: String) async 
     "Go ahead and run usage in the right pane.",
     "Run usage on the right.", "Okay, run usage in the right one.", "Run usage in the right shell please.",
     "The right one, please.", "Let's run usage on the right.", "I’d like you to run usage in the right shell.",
+    "Run it in the right pane.", "Run it on the right.", "Run that in my right pane.", "My right pane.",
+    "Run usage in the right pane in tab 16.", "Run usage in this right pane.",
 ])
 func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async throws {
     let host = SplitHost()
@@ -233,6 +235,8 @@ func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async thro
     let box = host.box
     await box.listAgents()
     box.spokenTurns = [turn]
+    let wrong = ToolCall(id: "w", name: "run_snippet", arguments: #"{"name":"usage","target":"left pane"}"#)
+    #expect(AgentToolbox.failure(await box.call(wrong)) != nil && host.commands.isEmpty)
     let call = ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"right pane"}"#)
     let result = await box.call(call)
     #expect(AgentToolbox.failure(result) == nil, "\(result)")
@@ -240,13 +244,16 @@ func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async thro
 }
 
 @MainActor
-@Test(arguments: ["the current pane", "this pane", "the current shell", "this shell"])
-func aCommandCanNameTheCurrentPane(_ name: String) async throws {
+@Test(arguments: [
+    "Run usage in the current pane.", "Run usage in this pane.", "Run usage in the current shell.",
+    "Run usage in this shell.", "Run it in this pane.",
+])
+func aCommandCanNameTheCurrentPane(_ turn: String) async throws {
     let host = SplitHost()
     try host.useShells()
     let box = host.box
     await box.listAgents()
-    box.spokenTurns = ["Run usage in \(name)."]
+    box.spokenTurns = [turn]
     let wrong = await box.call(
         ToolCall(id: "w", name: "run_snippet", arguments: #"{"name":"usage","target":"right pane"}"#))
     #expect(AgentToolbox.failure(wrong) != nil && host.commands.isEmpty)

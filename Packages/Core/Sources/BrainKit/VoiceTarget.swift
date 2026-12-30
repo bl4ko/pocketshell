@@ -46,7 +46,7 @@ extension SessionResolver {
         } else {
             address = rest.joined(separator: " ")
         }
-        let name = address.replacing(/^(?:in|on|to|into)\s/, with: "")
+        let name = address.replacing(/^(?:(?:it|that) )?(?:in|on|to|into)\s/, with: "")
         return name.isEmpty ? nil : name
     }
 
@@ -76,12 +76,16 @@ extension SessionResolver {
     }
 
     static func identifies(_ pane: BrainSession, by side: String? = nil, in object: String) -> Bool {
-        var name = object.replacing(/^(?:the|that)\s/, with: "")
+        var name = object.replacing(/^(?:the|that|my|this)\s/, with: "")
             .replacing(/( on the \w+) side$/, with: { String($0.1) })
         if pane.agent == nil { name = name.replacing(/\s(?:it s|it is|which is) empty$/, with: "") }
         if let parent = pane.parent {
             let suffix = " in " + AgentResolver.normalize(parent)
-            if name.hasSuffix(suffix) { name.removeLast(suffix.count) }
+            if name.hasSuffix(suffix) {
+                name.removeLast(suffix.count)
+            } else if let tab = name.firstMatch(of: /\sin (tab .+)$/), suffix.hasSuffix(" " + tab.1) {
+                name.removeLast(tab.0.count)
+            }
         }
         if pane.agent == nil { name = name.replacing(/\s(?:shell|terminal)$/, with: "") }
         if let side {
@@ -142,8 +146,12 @@ extension SessionToolbox {
             guard sides.count == 1 else { return nil }
             return panes.first { $0.paneSide == side && SessionResolver.identifies($0, by: side, in: address) }
         }
+        let catalog = sessions
+        if let terminal = address.wholeMatch(of: /(?:(?:the|my) )?(.+) (?:shell|terminal)/) {
+            return namedTerminal(String(terminal.1), in: catalog)
+        }
         // The general typing resolver groups a workspace with the first pane that receives its keys.
-        let all = sessions.filter { $0.kind == .herdrPane }
+        let all = catalog.filter { $0.kind == .herdrPane }
         let matches: [BrainSession]
         if let parent = address.wholeMatch(of: /(?:the )?(?:herdr )?(?:pane|split|shell|terminal) in (.+)/) {
             guard
@@ -164,6 +172,28 @@ extension SessionToolbox {
             matches = all.filter { SessionResolver.identifies($0, in: address) }
         }
         return matches.count == 1 ? matches.first : nil
+    }
+
+    private func namedTerminal(_ name: String, in catalog: [BrainSession]) -> BrainSession? {
+        let matches = catalog.filter { item in
+            [.tab, .herdrTab, .herdrPane, .tmuxWindow].contains(item.kind)
+                && [item.name, item.aka, item.agent].compactMap { $0 }.map(AgentResolver.normalize).contains(name)
+        }
+        let groups = Dictionary(grouping: matches) { terminal($0, typing: false) }
+        guard groups.count == 1, let match = matches.first else { return nil }
+        switch match.place {
+        case .tab(_, .shell), .herdrPane:
+            return match
+        case .herdrTab(let host, _, let tab):
+            let children = SessionResolver.panes(in: catalog, host: host, tab: tab)
+            return children.count == 1 ? children.first : nil
+        case .tab(_, .tmux), .tmuxWindow:
+            guard case .tmux(let pane) = endpoint(match),
+                layout.windows.contains(where: { $0.paneID == pane && $0.panes == 1 })
+            else { return nil }
+            return match
+        default: return nil
+        }
     }
 
     func splitCloseQuestion(for agent: BrainAgent) -> String? {

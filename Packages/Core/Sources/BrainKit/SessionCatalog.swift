@@ -181,8 +181,9 @@ public struct HostLayout: Equatable, Sendable {
 
     static let windowsMarker = "windows"
 
+    // Without -u an SSH host in the C locale turns the field separators into underscores.
     static let windowsScript =
-        "echo '@@psh-windows@@'; tmux list-panes -a -F "
+        "echo '@@psh-windows@@'; tmux -u list-panes -a -F "
         + "'#{pane_active}\t#{window_active}\t#{session_name}\t#{window_index}\t#{window_id}\t#{pane_id}"
         + "\t#{pane_current_command}\t#{pane_current_path}\t#{host}\t#{pane_title}\t#{window_name}' 2>/dev/null"
 
@@ -584,7 +585,7 @@ public enum SessionResolver {
     static func positional(_ words: [String], in sessions: [BrainSession]) -> BrainSession? {
         let rest = words.filter { !positionalNoise.contains($0) }
         if rest.count == 2, rest.contains("pane") || rest.contains("split"),
-            let side = rest.first(where: { ["left", "right", "top", "bottom"].contains($0) }),
+            let side = rest.first(where: paneSides.contains),
             case .herdrTab(let host, _, let tab) = sessions.first(where: { $0.kind == .herdrTab && $0.isCurrent })?
                 .place
         {

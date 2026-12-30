@@ -217,25 +217,30 @@ import Testing
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
         _ = try await run(
-            "tmux new-session -d -s brainwork -n api -c '\(project.path)' '\(fake.path)/claude --resume x'"
+            "tmux -u new-session -d -s brainwork -n 'api ✓' -c '\(project.path)' '\(fake.path)/claude --resume x'"
                 + " && tmux set-option -t brainwork automatic-rename off"
                 + " && tmux set-option -g default-shell /bin/sh"
                 + " && tmux new-window -t brainwork -n shell 'sleep 600'"
                 + " && tmux new-session -d -t brainwork -s brainwork-psh-0a1b2c3d",
             environment: environment)
         var agents: [BrainAgent] = []
+        var windows: [HostLayout.Window] = []
+        var sshEnvironment = environment
+        sshEnvironment["LC_ALL"] = "C"
         let deadline = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < deadline {
-            let output = try await run(HostAgents.listCommand(), environment: environment)
+            let output = try await run(HostAgents.listCommand(), environment: sshEnvironment)
+            windows = HostLayout.parse(output).windows
             agents = HostAgents.parse(output, current: CurrentTarget(tmuxSession: "brainwork", windowIndex: 0))
             if agents.first?.preview.contains("Hello from the agent") == true { break }
             try await Task.sleep(for: .milliseconds(25))
         }
+        #expect(windows.map(\.name) == ["api ✓", "shell"])
         #expect(agents.count == 1)
         let agent = try #require(agents.first)
         let pid = try #require(agent.pid)
         #expect(agent.kind == .claude)
-        #expect(agent.name == "api")
+        #expect(agent.name == "api ✓")
         #expect(agent.isCurrent)
         #expect(agent.status == .idle)
         #expect(agent.cwd?.hasSuffix("/src/api") == true)

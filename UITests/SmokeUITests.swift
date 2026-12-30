@@ -3080,8 +3080,8 @@ final class SmokeUITests: XCTestCase {
             for (id, label, hint, text) in [
                 ("settings.brain.key", "API key", "Paste key", secret),
                 ("settings.speech.sonioxKey", "Soniox key", "Paste key", secret),
-                ("settings.push.secret", "Pairing secret", "Required", secret),
                 ("settings.push.url", "Worker URL", "https://….workers.dev", "https://push.example.com"),
+                ("settings.push.secret", "Pairing secret", "Required", secret),
             ] {
                 let field = settingsElement(text == secret ? app.secureTextFields[label] : app.textFields[label])
                 assertLabel(label, beside: field)
@@ -3139,7 +3139,6 @@ final class SmokeUITests: XCTestCase {
     private func assertReadableNote(
         _ note: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line
     ) {
-        moveBelowTitleBar(note)
         let contrast = textContrast(note)
         XCTAssertGreaterThanOrEqual(contrast, 4.5, text, file: file, line: line)
         XCTAssertLessThan(contrast, 12, "\(text) looks like main text", file: file, line: line)
@@ -3150,10 +3149,14 @@ final class SmokeUITests: XCTestCase {
     }
 
     private func settingsElement(_ element: XCUIElement, up: Bool = true) -> XCUIElement {
-        for _ in 0..<16 where !(element.exists && element.isHittable) {
+        for _ in 0..<16 {
+            if element.exists && element.isHittable { break }
             if up { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
         }
         XCTAssertTrue(element.waitForExistence(timeout: 5))
+        // A field behind the navigation bar can be hittable while its screenshot contains only the bar.
+        moveBelowTitleBar(element)
+        XCTAssertTrue(element.isHittable)
         return element
     }
 

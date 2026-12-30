@@ -297,17 +297,17 @@ private final class LiveBrainRig {
 @Test func theBrainStaysSilentWhenTheLiveVoiceAnswers() async throws {
     let rig = try await LiveBrainRig([nothing, [.text("Hello."), .finished("stop")]])
     #expect(rig.model.requests.isEmpty)
-    rig.ears.phrase("how many agents are there")
+    rig.ears.phrase("Tell me a joke.")
     #expect(await eventually { rig.model.requests.count == 1 && rig.brain.phase == .listening })
     #expect(rig.mouth.streamed.isEmpty)
     #expect(rig.model.requests[0].first?.content?.contains(BrainPrompt.live) == true)
     #expect(rig.brain.conversation.messages.allSatisfy { $0.content?.contains("NOTHING") != true })
-    rig.mouth.onEvent?(.saying("Two agents."))
-    #expect(rig.brain.caption == .init(.brain, "Two agents."))
-    rig.mouth.onEvent?(.said("Two agents."))
+    rig.mouth.onEvent?(.saying("Two agents walk in."))
+    #expect(rig.brain.caption == .init(.brain, "Two agents walk in."))
+    rig.mouth.onEvent?(.said("Two agents walk in."))
     rig.ears.phrase("and tell me what claude said")
     #expect(await eventually { rig.model.requests.count == 2 })
-    #expect(rig.users.contains { $0.contains("The live voice said this to the user: «Two agents.»") })
+    #expect(rig.users.contains { $0.contains("The live voice said this to the user: «Two agents walk in.»") })
 }
 
 @MainActor
@@ -354,6 +354,118 @@ private final class LiveBrainRig {
     rig.talker.onDelegation?()
     #expect(await eventually { rig.mouth.streamed == "It fixed the login bug." })
     #expect(rig.users.last == VoiceBrain.handedOverNote)
+}
+
+@MainActor
+@Test func aQuestionTheLiveVoiceOnlyGreetedToIsAnsweredByTheBrain() async throws {
+    for (said, asked) in [
+        ("", "Hi, which agents are open?"), ("Hello.", "Tell me which agents are open."),
+        ("Hey there! How can I help you today?", "Which agents are open? Thanks."),
+    ] {
+        let rig = try await LiveBrainRig([nothing, [.text("Two agents are open."), .finished("stop")]])
+        rig.ears.phrase(asked)
+        #expect(await eventually { rig.model.requests.count == 1 && rig.brain.phase == .listening })
+        if !said.isEmpty {
+            rig.mouth.onEvent?(.started)
+            rig.mouth.onEvent?(.saying(said))
+            rig.time += 5
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(rig.model.requests.count == 1, "the live voice still talks")
+            rig.mouth.onEvent?(.said(said))
+            rig.mouth.onEvent?(.idle)
+        }
+        rig.time += VoiceBrain.answerWithin + 0.1
+        #expect(await eventually { rig.mouth.streamed == "Two agents are open." }, "\(said)")
+        #expect(rig.users.last == VoiceBrain.unansweredNote)
+        #expect(rig.model.requests.count == 2)
+    }
+}
+
+@MainActor
+@Test func aQuestionTheLiveVoiceAnsweredGetsNoSecondAnswer() async throws {
+    for said in ["Fifty-six.", "56.", "Hello. It is Tuesday."] {
+        let rig = try await LiveBrainRig([nothing, [.text("Again."), .finished("stop")]])
+        rig.ears.phrase("What is seven times eight?")
+        #expect(await eventually { rig.model.requests.count == 1 && rig.brain.phase == .listening })
+        rig.mouth.onEvent?(.started)
+        rig.mouth.onEvent?(.saying(said))
+        rig.mouth.onEvent?(.said(said))
+        rig.mouth.onEvent?(.idle)
+        rig.time += 10
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(rig.model.requests.count == 1, "\(said)")
+    }
+}
+
+@MainActor
+@Test func onlyAFinishedQuestionIsAskedAgainAndOnlyOnce() async throws {
+    for text in ["The build was slow today.", "Is it the.", "Okay.", "Hello?", "what", "Let's go, let's go."] {
+        let rig = try await LiveBrainRig([nothing, nothing, nothing])
+        rig.ears.phrase(text)
+        #expect(await eventually { rig.model.requests.count == 1 && rig.brain.phase == .listening })
+        rig.time += 10
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(rig.model.requests.count == 1, "\(text)")
+    }
+    let rig = try await LiveBrainRig([nothing, nothing, nothing, nothing])
+    rig.ears.phrase("Do you want tea?")
+    #expect(await eventually { rig.model.requests.count == 1 && rig.brain.phase == .listening })
+    rig.time += 2
+    #expect(await eventually { rig.model.requests.count == 2 && rig.brain.phase == .listening })
+    for _ in 0..<3 {
+        rig.time += 10
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(rig.model.requests.count == 2, "a talk with somebody else stays unanswered")
+    #expect(rig.mouth.streamed.isEmpty && !rig.talker.isYielding)
+    #expect(!rig.brain.conversation.messages.contains(.user(VoiceBrain.unansweredNote)))
+}
+
+@MainActor
+@Test func aHandoverWithoutAnAnswerDoesNotAskTheModelForever() async throws {
+    let rig = try await LiveBrainRig(Array(repeating: nothing, count: 8))
+    rig.ears.phrase("Which agents are open?")
+    #expect(await eventually { rig.model.requests.count == 1 && rig.brain.phase == .listening })
+    rig.talker.onDelegation?()
+    #expect(await eventually { rig.model.requests.count == 3 && rig.brain.phase == .listening })
+    for _ in 0..<3 {
+        rig.time += 10
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(rig.model.requests.count == 3)
+}
+
+@MainActor
+@Test func aSessionThatOpensDuringTheAnswerDoesNotAnswerToo() async throws {
+    let rig = try await LiveBrainRig([[.text("Two agents are open."), .finished("stop")]])
+    rig.talker.isLive = false
+    rig.ears.phrase("Which agents are open?")
+    #expect(await eventually { rig.mouth.streamed == "Two agents are open." })
+    rig.talker.isLive = true
+    #expect(rig.talker.isYielding)
+}
+
+@MainActor
+@Test func anOrderAfterAGreetingThatWasAnsweredStandsAlone() async throws {
+    let rig = try await LiveBrainRig([nothing, nothing])
+    rig.ears.phrase("Good morning.")
+    #expect(await eventually { rig.model.requests.count == 1 && rig.brain.phase == .listening })
+    rig.mouth.onEvent?(.started)
+    rig.mouth.onEvent?(.saying("Good morning."))
+    rig.mouth.onEvent?(.idle)
+    rig.time += 1
+    rig.ears.phrase("Go to claude in api.")
+    #expect(await eventually { rig.model.requests.count == 2 })
+    #expect(rig.users.last == "Go to claude in api.")
+}
+
+@MainActor
+@Test func onlyTheBrainAnswersQuestionsAboutAgents() {
+    for prompt in [BrainPrompt.live, GPTLive.instructions] {
+        #expect(prompt.contains("every question about agents, threads, sessions, or tabs, such as how many there are"))
+        #expect(!prompt.contains("questions about those names"))
+        #expect(!prompt.contains("questions that those facts"))
+    }
 }
 
 @MainActor

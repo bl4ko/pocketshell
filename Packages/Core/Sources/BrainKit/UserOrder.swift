@@ -120,6 +120,14 @@ public enum UserOrder {
     private static let shells: Set<String> = [
         "tab", "tabs", "window", "windows", "shell", "terminal", "pane", "split", "workspace",
     ]
+    static func startsAsQuestion(_ clause: [String]) -> Bool {
+        var rest = clause[...]
+        while !questions.contains(rest.first ?? ""), let lead = leads.first(where: rest.starts(with:)) {
+            rest = rest.dropFirst(lead.count)
+        }
+        return questions.contains(rest.first ?? "") || rest.starts(with: ["tell", "me"])
+    }
+
     private static let requests: [[String]] = [
         ["can", "you"], ["could", "you"], ["would", "you"], ["will", "you"],
     ]

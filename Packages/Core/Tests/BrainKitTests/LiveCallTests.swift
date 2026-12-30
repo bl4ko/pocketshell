@@ -121,7 +121,7 @@
 
         var now: TimeInterval { ProcessInfo.processInfo.systemUptime - began }
 
-        func start() async {
+        func start(waits: Bool = true) async {
             await brain.start()
             let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
             let sink = voice.sink
@@ -143,7 +143,7 @@
                     try? await Task.sleep(until: start + .milliseconds(20 * frame))
                 }
             }
-            _ = await eventually(.seconds(8)) { self.voice.isLive }
+            if waits { _ = await eventually(.seconds(8)) { self.voice.isLive } }
         }
 
         func user(_ text: String) async throws -> TimeInterval {
@@ -228,5 +228,37 @@
             }
         }
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    @available(macOS 26, *)
+    @MainActor
+    @Test(.enabled(if: environment["PS_LIVE_VOICE_KEY"] != nil), .timeLimit(.minutes(4)))
+    func aRealCallAnswersAQuestionFromTheFirstSecond() async throws {
+        let base = try #require(environment["PS_LIVE_BRAIN_URL"].flatMap(URL.init(string:)))
+        var model = OpenAIChatClient(
+            baseURL: base, apiKey: environment["PS_LIVE_BRAIN_KEY"] ?? "",
+            model: environment["PS_LIVE_BRAIN_MODEL"] ?? "claude-sonnet-5-6")
+        model.effort = "none"
+        let call = try Call(openAIKey: environment["PS_LIVE_VOICE_KEY"] ?? "", model: model)
+        call.voice.onNotice = { print("NOTICE", $0) }
+        call.voice.onFailure = { error, _, _ in print("NOTICE failed: \(error)") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("live-call-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = ConversationLog(store: ConversationLogStore(directory: directory), hostID: "host-1", secrets: [])
+        call.brain.log = log
+        await call.start(waits: false)
+        for text in [
+            "Hey, how many agents are open?", "Good morning.", "Hi there, which agents are waiting for me?",
+            "What is the capital of France?", "How many tabs do I have?",
+        ] {
+            _ = try await call.user(text)
+            await call.settle(4)
+        }
+        call.end()
+        log.close()
+        log.drain()
+        for line in try String(contentsOf: log.fileURL, encoding: .utf8).split(separator: "\n") {
+            print("LOG", line.prefix(400))
+        }
     }
 #endif

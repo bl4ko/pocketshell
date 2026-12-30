@@ -149,6 +149,23 @@ private final class Replay {
     #expect(replay.requests.last?.text == "what did api say about the header")
 }
 
+@MainActor
+@Test func theLiveVoiceMayStillAnswerWhileTheModelIsAskedAgain() async {
+    for (late, answer) in [(true, ""), (false, "Two are open.")] {
+        let replay = await Replay()
+        await replay.say("which ones are open?", partial: 1, phrase: 2)
+        await replay.time.pass(to: 4.4)
+        #expect(replay.requests.count == 1)
+        for time in [4.9, 4.95] { await replay.time.pass(to: time) }
+        #expect(replay.requests.last?.text == VoiceBrain.unansweredNote)
+        replay.reply = [.text("Two are open."), .finished("stop")]
+        if late { replay.mouth.onEvent?(.saying("Two.")) }
+        await replay.time.pass(to: 7)
+        #expect(replay.mouth.streamed == answer)
+        #expect(replay.requests.count == 2)
+    }
+}
+
 @Test func anOpenThoughtEndsInAWordThatNeedsAnother() {
     for open in ["It is done, so.", "close the.", "compact it and then.", "I know that...", "tell api to", "And, uh,"] {
         #expect(OpenThought.isOpen(open), "\(open)")
@@ -171,17 +188,35 @@ private final class Replay {
         let phrases = rows.filter { $0["type"] as? String == "user_phrase" }
         let cuts = rows.filter { $0["type"] as? String == "barge_in" && $0["partial"] != nil }.map(at)
         let replay = await Replay()
+        let live = rows.filter { $0["type"] as? String == "spoken" && $0["kind"] as? String == "live" }
+        /// The live voice talks at the times of the call.
+        func listen(until end: TimeInterval) async {
+            for row in live where at(row) > replay.time.now && at(row) < end {
+                await replay.time.pass(to: at(row))
+                replay.mouth.onEvent?(.saying(row["text"] as? String ?? ""))
+            }
+            await replay.time.pass(to: end)
+            await replay.time.pass(to: end)
+        }
         var before = 0.0
         var delays: [TimeInterval] = []
-        for row in phrases {
+        for (index, row) in phrases.enumerated() {
             let phrase = at(row)
             let text = row["text"] as? String ?? ""
             let partial = cuts.first { $0 > before && $0 <= phrase } ?? max(before, phrase - 0.5)
+            await listen(until: partial)
+            let next = index + 1 < phrases.count ? at(phrases[index + 1]) : .infinity
+            let answer = rows.first { $0["type"] as? String == "reply" && at($0) >= phrase && at($0) < next }
+            let isSilent =
+                (answer?["generated"] as? String ?? "").isEmpty && (answer?["tool_calls"] as? [String] ?? []).isEmpty
+            replay.reply = isSilent ? nothing : [.text("Yes."), .finished("stop")]
             await replay.say(text, partial: partial, phrase: phrase)
             before = phrase
             if !OpenThought.isOpen(text) { delays.append(phrase) }
         }
-        await replay.time.pass(to: before + 5)
+        await listen(until: before + 5)
+        let again = replay.requests.filter { $0.text == VoiceBrain.unansweredNote }.map(\.at)
+        print("REPLAY asked again at \(again)")
         let waits = delays.compactMap { said in replay.requests.first { $0.at >= said }.map { $0.at - said } }
         print(
             "REPLAY phrases \(phrases.count), requests \(replay.requests.count), not cut \(replay.answers), "

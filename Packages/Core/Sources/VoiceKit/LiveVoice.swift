@@ -40,11 +40,13 @@
         public static let instructions = """
             You are the voice of PocketShell, an app that controls coding agents on the user's computer. Speak English. \
             Be brief and calm: one short sentence unless the user asks for more. No filler phrases, no offers of more help.
-            The app sends you facts about the agents. Answer greetings, small talk, general questions, and questions \
-            that those facts or this conversation already answer yourself.
+            Answer greetings, small talk, and general questions yourself.
             Everything else belongs to the app: orders for an agent, session, tab, or the screen, answers to an agent's \
-            question, and questions about what an agent said or did. The app hears the user too and does these itself. \
-            Then stay silent, do not acknowledge, and do not guess: the app gives you the result to say. Never say that \
+            question, and every question about agents, threads, sessions, or tabs, such as how many there are, their \
+            names, their status, and what they said or did. The app sends you facts about the agents only so that you \
+            know the names: do not answer from them. The app hears the user too and does these itself. Then stay silent, \
+            do not acknowledge, and do not guess: the app gives you the result to say. When the user greets you and asks \
+            or orders one of these in the same breath, all of it belongs to the app: do not greet back. Never say that \
             something was done, sent, opened, or closed before the app told you.
             When the app gives you a text to read, read exactly that text.
             \(audioControls)
@@ -183,15 +185,40 @@
         private let resampler = PCM16Resampler(sampleRate: GPTLive.rate)
         private var muted = false
         private var send: (@Sendable (SocketMessage) -> Void)?
+        /// What the user said while the session opened, nil when it is not kept.
+        private var early: Data?
+        private static let second = Int(GPTLive.rate) * 2
 
         func set(muted on: Bool) { lock.withLock { muted = on } }
-        func set(send: (@Sendable (SocketMessage) -> Void)?) { lock.withLock { self.send = send } }
+
+        func keep() { lock.withLock { early = Data() } }
+
+        func set(send: (@Sendable (SocketMessage) -> Void)?) {
+            lock.withLock {
+                if let send, let early {
+                    for start in stride(from: 0, to: early.count, by: Self.second) {
+                        send(Self.message(early[start..<min(start + Self.second, early.count)]))
+                    }
+                }
+                early = nil
+                self.send = send
+            }
+        }
 
         func append(_ buffer: AVAudioPCMBuffer) {
-            let (muted, send) = lock.withLock { (self.muted, self.send) }
-            guard let send, var pcm = resampler.convert(buffer) else { return }
-            if muted { pcm = Data(count: pcm.count) }
-            send(.text(#"{"type":"session.input_audio.append","audio":"\#(pcm.base64EncodedString())"}"#))
+            guard lock.withLock({ send != nil || early != nil }), var pcm = resampler.convert(buffer) else { return }
+            lock.withLock {
+                if muted { pcm = Data(count: pcm.count) }
+                if let send {
+                    send(Self.message(pcm))
+                } else if let early, early.count < Self.second * Int(LiveVoice.startTimeout) {
+                    self.early = early + pcm
+                }
+            }
+        }
+
+        private static func message(_ pcm: Data) -> SocketMessage {
+            .text(#"{"type":"session.input_audio.append","audio":"\#(pcm.base64EncodedString())"}"#)
         }
     }
 
@@ -243,7 +270,7 @@
             "Stop reading the last text now and do not continue it later. Answer the user as usual."
         static let stopTalking =
             "The app answers this. Stop talking now and say nothing about it yourself, until the user speaks again."
-        static let startTimeout: TimeInterval = 6
+        nonisolated static let startTimeout: TimeInterval = 6
         static let sayTimeout: TimeInterval = 6
         static let settleTimeout: TimeInterval = 2.5
         static let restAfter: TimeInterval = 600
@@ -604,6 +631,8 @@
 
         private func open() {
             guard link != .connecting, link != .ready else { return }
+            // After a lost connection the brain answered what was said meanwhile.
+            if link != .failed { microphone.keep() }
             link = .connecting
             linkSince = clock()
             lastUse = linkSince
@@ -699,6 +728,7 @@
             switch type {
             case "session.started":
                 guard link == .connecting, let outbox else { return }
+                onNotice?(String(format: "live voice ready after %.1f s", clock() - linkSince))
                 link = .ready
                 linkSince = clock()
                 lastError = nil

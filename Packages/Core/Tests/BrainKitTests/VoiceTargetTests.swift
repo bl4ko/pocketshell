@@ -33,11 +33,12 @@ private final class SplitHost {
     var listing = split
     var commands: [String] = []
 
-    func useShells(zoomed: Bool = false) throws {
+    func useShells(zoomed: Bool = false, firstLabel: String? = nil) throws {
         let rows = split.split(separator: "\n", maxSplits: 1)
         var snapshot = try #require(Herdr.parseSnapshot(String(rows[1])))
         snapshot.agents = []
         snapshot.layouts?[0].zoomed = zoomed
+        snapshot.panes?[0].label = firstLabel
         let panes = try #require(snapshot.panes)
         for index in panes.indices {
             snapshot.panes?[index].agent = nil
@@ -119,6 +120,9 @@ func twoMatchingPanesDoNotDefaultToTheBusyCurrentOne(_ followUp: String) async t
 @Test(arguments: [
     "in the other pane", "in another shell", "here, not in the right pane", "anywhere except the left pane",
     "in the right pane or the left one", "but don't touch the right shell", "here, never in the left pane",
+    "in the pane next to the left one", "here instead of the right pane", "in the opposite terminal",
+    "in the pane that isn't on the right", "in the second pane", "in the right shell if the tests pass",
+    "here rather than in the left pane", "while avoiding the left pane", "in a different pane",
 ])
 func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async throws {
     let host = SplitHost()
@@ -135,6 +139,40 @@ func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async
             #expect(box.gate.pending == nil && host.commands.isEmpty)
         }
     }
+}
+
+@MainActor
+@Test(arguments: [
+    "Please run the usage snippet in the right pane.", "In the right pane, run usage.",
+    "In the right pane, run the usage snippet.", "In the right pane, run usage please.",
+    "Go ahead and run usage in the right pane.",
+    "Run usage on the right.", "Okay, run usage in the right one.", "Run usage in the right shell please.",
+])
+func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async throws {
+    let host = SplitHost()
+    try host.useShells()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = [turn]
+    let call = ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"right pane"}"#)
+    let result = await box.call(call)
+    #expect(AgentToolbox.failure(result) == nil, "\(result)")
+    #expect(host.commands.last?.contains("pane send-text 'w1:p2'") == true)
+}
+
+@MainActor
+@Test func anUnqualifiedCommandCanNameTheCurrentPane() async throws {
+    let host = SplitHost()
+    try host.useShells()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = ["Run usage in the current pane."]
+    let wrong = await box.call(
+        ToolCall(id: "w", name: "run_snippet", arguments: #"{"name":"usage","target":"right pane"}"#))
+    #expect(AgentToolbox.failure(wrong) != nil && host.commands.isEmpty)
+    let result = await box.call(ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage"}"#))
+    #expect(AgentToolbox.failure(result) == nil, "\(result)")
+    #expect(host.commands.last?.contains("pane send-text 'w1:p1'") == true)
 }
 
 @MainActor
@@ -159,9 +197,10 @@ func typedWordsAreNotTheDestinationOfACommand(_ text: String) async throws {
 }
 
 @MainActor
-@Test func aSnippetOrCloseCannotGuessASideWhenTheSplitIsZoomed() async throws {
+@Test(arguments: [nil, "right"])
+func aSnippetOrCloseCannotGuessASideWhenTheSplitIsZoomed(_ label: String?) async throws {
     let host = SplitHost()
-    try host.useShells(zoomed: true)
+    try host.useShells(zoomed: true, firstLabel: label)
     let box = host.box
     await box.listAgents()
     box.spokenTurns = ["Run usage in the right pane."]

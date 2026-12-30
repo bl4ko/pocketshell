@@ -8,14 +8,42 @@ extension SessionResolver {
         phrase.replacing(/\b(the )?right (?:now|away)\b/) { $0.1 == nil ? "now" : "the right" }
     }
 
-    static func addressWords(in turn: String, excluding payload: String? = nil) -> Set<String> {
-        func phrase(_ text: String) -> String { " " + PromptFidelity.words(text).joined(separator: " ") + " " }
+    static func addressWords(in turn: String, excluding payload: String? = nil) -> [String] {
+        func phrase(_ text: String) -> String {
+            " " + AgentResolver.normalize(text.replacing(/['’]/, with: "")) + " "
+        }
         var address = phrase(turn)
         if let payload, let range = address.range(of: phrase(payload)) {
             address.replaceSubrange(range, with: " ")
         }
         address = withoutTiming(address).replacing(/\ball right\b/, with: "")
-        return Set(address.split(separator: " ").map(String.init))
+        return address.split(separator: " ").map(String.init)
+    }
+
+    // Keep the entire destination. A side can describe a neighboring pane or one the user excluded.
+    static func typingDestination(_ words: [String]) -> String? {
+        var rest = words[...]
+        while let first = rest.first, !paneSides.contains(first),
+            let lead = UserOrder.leads.first(where: rest.starts(with:))
+        {
+            rest = rest.dropFirst(lead.count)
+            if rest.first == "and" { rest = rest.dropFirst() }
+        }
+        let verbs = UserOrder.Verb.type.words.union(UserOrder.Verb.run.words)
+        var address: String
+        if let verb = rest.firstIndex(where: verbs.contains) {
+            let before = rest[..<verb].joined(separator: " ")
+            let after = rest[(verb + 1)...].joined(separator: " ")
+                .replacing(/^(?:the )?(?:command|snippet)(?: |$)/, with: "")
+                .replacing(/(?:(?:^| )(?:now|please|then|for me))+$/, with: "")
+            guard before.isEmpty || after.isEmpty else { return nil }
+            address = before.isEmpty ? after : before
+            if paneSides.contains(address) { return nil }
+        } else {
+            address = rest.joined(separator: " ")
+        }
+        let name = address.replacing(/^(?:in|on|to|into)\s/, with: "")
+        return name.isEmpty ? nil : name
     }
 
     static func closeTarget(in turn: String, previous: String?) -> String {
@@ -77,16 +105,25 @@ extension SessionToolbox {
             let words = SessionResolver.addressWords(in: turn, excluding: payload)
             let sides = SessionResolver.paneSides.intersection(words)
             let excludes = !UserOrder.elsewhere.isDisjoint(with: words)
-            guard excludes || !sides.isEmpty else { return await body(session) }
+            guard
+                excludes || !sides.isEmpty
+                    || words.contains(where: { ["pane", "split", "terminal", "shell"].contains($0) })
+            else { return await body(session) }
             let panes = SessionResolver.visibleSplit(in: self.sessions)
             guard !panes.isEmpty else { return await body(session) }
-            if excludes {
+            guard !excludes, let address = SessionResolver.typingDestination(words),
+                case .found(let requested) = self.exact(address, typing: true),
+                let destination = self.endpoint(requested)
+            else {
                 return .done(Self.error("Which pane should receive this? Ask for its name or side. Nothing was typed."))
             }
-            guard sides.count == 1, let side = sides.first, let pane = panes.first(where: { $0.paneSide == side }),
-                self.endpoint(session) == self.endpoint(pane)
-            else { return .done(Self.which(panes)) }
-            return await body(pane)
+            let pane = panes.first(where: { self.endpoint($0) == destination })
+            if !sides.isEmpty {
+                guard sides.count == 1, let side = pane?.paneSide, sides.contains(side)
+                else { return .done(Self.which(panes)) }
+            }
+            guard self.endpoint(session) == destination else { return .done(Self.which(panes)) }
+            return await body(pane ?? requested)
         }
     }
 

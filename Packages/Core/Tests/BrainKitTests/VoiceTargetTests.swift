@@ -53,11 +53,12 @@ private final class SplitHost {
 }
 
 @MainActor
-@Test func twoMatchingPanesDoNotDefaultToTheBusyCurrentOne() async throws {
+@Test(arguments: ["Okay, yes close it.", "Go ahead and close it."])
+func twoMatchingPanesDoNotDefaultToTheBusyCurrentOne(_ followUp: String) async throws {
     let host = SplitHost()
     let box = host.box
     await box.listAgents()
-    box.spokenTurns = ["I see an empty pane on the right", "Okay, yes close it."]
+    box.spokenTurns = ["I see an empty pane on the right", followUp]
     for (tool, args) in [
         ("close", #"{"target":"claude"}"#),
         ("close_agent", #"{"agent":"claude"}"#),
@@ -94,6 +95,117 @@ private final class SplitHost {
     #expect(pending.question.contains("right"))
     _ = await box.perform(pending)
     #expect(host.commands.count == 1 && host.commands[0].contains("pane close 'w1:p2'"))
+}
+
+@MainActor
+@Test(arguments: [
+    "Close it right now.", "Close right now.", "Close it right away.", "The tests were right. Close it.",
+    "Keep the right pane, close the other one.", "Leave the right pane open. Close the other one.",
+    "The right pane is still working. Close the other one.", "Yes, that is the right one. Close it.",
+    "Keep the right pane. Close it.", "Close the other one and keep the right pane.",
+    "Close it. Leave the right pane open.", "The right pane is still working. Close it.",
+    "Close the pane except the right Claude pane.", "Close the other right pane.",
+    "Close it, not the right pane.", "Close the right Codex pane.", "Close the right App review pane.",
+])
+func mentioningTheRightPaneDoesNotOrderItClosed(_ turn: String) async {
+    let host = SplitHost()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = [turn]
+    for (name, arguments) in [
+        ("close", #"{"target":"right pane"}"#),
+        ("close_agent", #"{"agent":"herdr:default:w1:p2"}"#),
+    ] {
+        let result = await box.call(ToolCall(id: "c", name: name, arguments: arguments))
+        #expect(AgentToolbox.failure(result)?.contains("Which") == true, "\(result)")
+        #expect(box.gate.pending == nil && host.commands.isEmpty)
+    }
+}
+
+@MainActor
+@Test(arguments: [
+    "Keep the right pane.", "Leave the right pane open.", "That's the right one.",
+])
+func anEarlierMentionOfASideDoesNotProposeClosingIt(_ previous: String) async {
+    let host = SplitHost()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = [previous, "Yes, close it."]
+    let close = ToolCall(id: "c", name: "close", arguments: #"{"target":"right pane"}"#)
+    #expect(AgentToolbox.failure(await box.call(close))?.contains("Which") == true)
+    #expect(box.gate.pending == nil && host.commands.isEmpty)
+}
+
+@MainActor
+@Test(arguments: [
+    "The tests on the right side pass. Close App review.",
+    "Leave the right pane open and close the left pane.",
+])
+func theTargetOfCloseTakesPrecedenceOverAnEarlierSide(_ turn: String) async {
+    let host = SplitHost()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = [turn]
+    let close = ToolCall(id: "c", name: "close", arguments: #"{"target":"left pane"}"#)
+    _ = await box.call(close)
+    #expect(box.gate.pending?.action == .session(.close(target: "herdr-pane:default:w1:p1")))
+    #expect(host.commands.isEmpty)
+}
+
+@MainActor
+@Test func allRightDoesNotAddressTheRightPane() async {
+    let host = SplitHost()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = ["All right, run ls."]
+    #expect(box.notice(for: .send(target: "herdr-pane:default:w1:p2", text: "ls", enter: true)) == nil)
+}
+
+@MainActor
+@Test(arguments: [
+    "The right pane, close it.", "Close the one on the right.", "Close the right pane.",
+    "The right pane, close it right now.", "Close the right pane please.",
+    "Shut down the right pane.", "Shut the right pane down.", "Close the right pane for me.", "Close that right pane.",
+    "Close the one on the right side.",
+])
+func theSideCanComeBeforeOrAfterTheOrder(_ turn: String) async {
+    let host = SplitHost()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = [turn]
+    let close = ToolCall(id: "c", name: "close", arguments: #"{"target":"right pane"}"#)
+    _ = await box.call(close)
+    #expect(box.gate.pending?.action == .session(.close(target: "herdr-pane:default:w1:p2")))
+    #expect(host.commands.isEmpty)
+}
+
+@MainActor
+@Test func bothCloseToolsAcceptOnlyTheSideAndNameTheUserPicked() async throws {
+    let host = SplitHost()
+    let box = host.box
+    await box.listAgents()
+    let pane = try #require(box.sessions?.sessions.first { $0.paneSide == "right" })
+    for turn in [
+        "Close the right Claude pane.", "The right Claude pane.", "The right Claude.", pane.spokenName,
+        "Right Claude pane in work tab 16.", "Close the Claude pane on the right.",
+    ] {
+        box.spokenTurns = [turn]
+        for (tool, key, prefix, action) in [
+            ("close", "target", "herdr-pane:", AgentAction.session(.close(target: pane.id))),
+            ("close_agent", "agent", "herdr:", .close(agentID: "herdr:default:w1:p2")),
+        ] {
+            func call(_ id: String) async -> String {
+                await box.call(
+                    ToolCall(id: "c", name: tool, arguments: AgentToolbox.json([key: prefix + "default:" + id])))
+            }
+            #expect(AgentToolbox.failure(await call("w1:p1"))?.contains("Which") == true, "\(turn)")
+            #expect(box.gate.pending == nil)
+            let result = await call("w1:p2")
+            #expect(box.gate.pending?.action == action, "\(turn) \(tool) \(result)")
+            box.gate.cancel()
+        }
+    }
+    #expect(host.commands.isEmpty)
 }
 
 @MainActor

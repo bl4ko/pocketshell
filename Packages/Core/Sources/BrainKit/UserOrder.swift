@@ -81,8 +81,11 @@ public enum UserOrder {
     ) -> Bool {
         var said = Set(PromptFidelity.words(turn))
         if turn.firstMatch(of: /(?i)\b(1|(tab|window|pane|workspace|number) one)\b/) == nil { said.remove("1") }
+        let sides = SessionResolver.namedSides(in: turn)
         func score(_ session: BrainSession) -> Int {
-            Set(PromptFidelity.words(session.spokenName)).subtracting(places).intersection(said).count
+            var matches = Set(PromptFidelity.words(session.spokenName)).subtracting(places).intersection(said)
+            if let side = session.paneSide, !sides.contains(side) { matches.remove(side) }
+            return matches.count
         }
         let own = score(session)
         let rival = others.map(score).max() ?? 0

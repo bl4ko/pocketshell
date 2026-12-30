@@ -116,17 +116,41 @@ func twoMatchingPanesDoNotDefaultToTheBusyCurrentOne(_ followUp: String) async t
 }
 
 @MainActor
-@Test func typedWordsAreNotTheDestinationOfACommand() async throws {
+@Test(arguments: [
+    "in the other pane", "in another shell", "here, not in the right pane", "anywhere except the left pane",
+    "in the right pane or the left one", "but don't touch the right shell", "here, never in the left pane",
+])
+func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async throws {
     let host = SplitHost()
     try host.useShells()
     let box = host.box
     await box.listAgents()
-    box.spokenTurns = ["Run echo left in the shell on the right now."]
-    let args = #"{"target":"right pane","text":"echo left","enter":true}"#
+    for (tool, text) in [("send_text", "ls"), ("run_snippet", "usage")] {
+        box.spokenTurns = ["Run \(text) \(address)."]
+        for target in ["left pane", "right pane", nil] {
+            var args: [String: Any] = tool == "send_text" ? ["text": text, "enter": true] : ["name": text]
+            args["target"] = target
+            let result = await box.call(ToolCall(id: "c", name: tool, arguments: AgentToolbox.json(args)))
+            #expect(AgentToolbox.failure(result) != nil, "\(result)")
+            #expect(box.gate.pending == nil && host.commands.isEmpty)
+        }
+    }
+}
+
+@MainActor
+@Test(arguments: ["echo left", "echo not left", "echo other"])
+func typedWordsAreNotTheDestinationOfACommand(_ text: String) async throws {
+    let host = SplitHost()
+    try host.useShells()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = ["Run \(text) in the shell on the right now."]
+    let args = AgentToolbox.json(["target": "right pane", "text": text, "enter": true])
     let result = await box.call(ToolCall(id: "c", name: "send_text", arguments: args))
-    #expect(box.gate.pending?.announced == true, "\(result)")
+    #expect(AgentToolbox.failure(result) == nil, "\(result)")
+    #expect(box.gate.pending?.announced == !text.contains("not"))
     #expect(
-        box.gate.pending?.action == .session(.send(target: "herdr-pane:default:w1:p2", text: "echo left", enter: true)))
+        box.gate.pending?.action == .session(.send(target: "herdr-pane:default:w1:p2", text: text, enter: true)))
     box.gate.cancel()
     box.spokenTurns = ["All right, run top right now."]
     let current = ToolCall(id: "c", name: "send_text", arguments: #"{"text":"top","enter":true}"#)

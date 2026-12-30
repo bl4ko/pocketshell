@@ -338,9 +338,10 @@
             setNeedsRender()
         }
 
-        func sendWheel(up: Bool, count: Int) {
+        func sendWheel(up: Bool, count: Int, at cell: (col: Int, row: Int)? = nil) {
             let bytes = terminal.encodeMouse(
-                button: up ? .wheelUp : .wheelDown, action: .press, col: terminal.cols / 2, row: terminal.rows / 2)
+                button: up ? .wheelUp : .wheelDown, action: .press,
+                col: cell?.col ?? terminal.cols / 2, row: cell?.row ?? terminal.rows / 2)
             guard !bytes.isEmpty, count > 0 else { return }
             onSend?(Data(repeatElement(bytes, count: count).joined()))
         }

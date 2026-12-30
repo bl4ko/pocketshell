@@ -712,16 +712,19 @@ struct HostTabsScreen: View {
 
     private func focusSession(_ place: BrainSession.Place) async -> Bool {
         voiceBrain.expanded = false
+        var expectedWindow: String?
         switch place {
-        case .tab(let id, _):
+        case .tab(let id, let backend):
             guard let tab = brainTab(id) else { return false }
             selectedTab = tab.id
+            if case .tmux(_, _, let windowID) = backend { expectedWindow = windowID }
         case .tmuxSession(let session):
             guard !herdrOnly else { return false }
             openWindowInNewTab(session: session, windowIndex: nil)
         case .tmuxWindow(let session, let windowIndex, let windowID, _):
             guard !herdrOnly else { return false }
             openWindowInNewTab(session: session, windowIndex: windowIndex, windowID: windowID)
+            expectedWindow = windowID
         case .herdrWorkspace(let session, let id):
             return await showHerdr(session, target: .workspace(id))
         case .herdrTab(let session, _, let id):
@@ -729,8 +732,7 @@ struct HostTabsScreen: View {
         case .herdrPane(let session, _, _, let id):
             return await showHerdr(session, target: .pane(id))
         }
-        guard let controller = activeController, await controller.waitForTerminal() else { return false }
-        if case .tmuxWindow(_, _, let id, _) = place, await controller.currentTmuxPaneMetadata()?.windowID != id {
+        guard let controller = activeController, await controller.waitForTerminal(tmuxWindowID: expectedWindow) else {
             return false
         }
         return activeController === controller

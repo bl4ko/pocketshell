@@ -5,13 +5,19 @@ import TerminalUI
 import TmuxKit
 
 extension ConnectionController {
-    func waitForTerminal() async -> Bool {
-        for _ in 0..<40 {
+    func waitForTerminal(tmuxWindowID: String? = nil) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        repeat {
             guard !Task.isCancelled else { return false }
-            if phase == .attached, bridge.isOnScreen, !isHerdrAttached || bridge.isFullScreenApp { return true }
+            if phase == .attached, bridge.isOnScreen, !isHerdrAttached || bridge.isFullScreenApp {
+                guard let tmuxWindowID else { return true }
+                if await currentTmuxPaneMetadata()?.windowID == tmuxWindowID {
+                    return !Task.isCancelled && phase == .attached && bridge.isOnScreen
+                }
+            }
             if case .failed = phase { return false }
             try? await Task.sleep(for: .milliseconds(100))
-        }
+        } while ContinuousClock.now < deadline
         return false
     }
 
@@ -50,32 +56,38 @@ extension ConnectionController {
     }
 
     private func scrollHerdrPane(_ action: ViewAction, pages: Int) async -> Bool {
-        guard let server = herdrServer, server.machine == nil, bridge.renewHostFocus(),
+        guard let server = herdrServer, bridge.renewHostFocus(),
             let view = await verifiedViewport(server: server),
             let scroll = view.pane.scroll,
             let offset = action.offset(in: scroll, rows: bridge.currentSize.rows, pages: pages)
         else { return false }
         if scroll.offsetFromBottom == offset { return action == .top || action == .bottom }
         let id = view.pane.paneID
-        if let status = await herdrExec({ "command -v nc >/dev/null && " + Herdr.serverStatusCommand(session: $0) }),
+        let expected: Int
+        if let probe = Herdr.scrollSocketProbe(session: server), let status = await run(probe),
             let command = Herdr.scrollCommand(serverStatus: status, paneID: id, offset: offset)
         {
             guard !Task.isCancelled, bridge.isOnScreen, herdrServer == server, let output = await run(command),
                 Herdr.parseActionResult(output) == .done(paneID: id)
             else { return false }
+            expected = offset
         } else {
-            guard view.singlePane, bridge.wheelReachesHost, action == .bottom || action == .top else { return false }
-            let lines = await herdrScrollLines()
-            let wheels = scroll.wheels(toBottom: action == .bottom, linesPerWheel: lines)
-            guard !Task.isCancelled, bridge.isOnScreen, herdrServer == server, wheels <= 2000 else { return false }
-            bridge.sendWheel(up: action == .top, count: wheels)
+            guard view.singlePane, let config = await run(Herdr.configCommand()),
+                let move = scroll.wheels(to: offset, linesPerWheel: Herdr.mouseScrollLines(config: config)),
+                let ready = await verifiedViewport(server: server, target: .pane(id), offset: scroll.offsetFromBottom),
+                ready.pane.scroll == scroll, let cell = ready.wheelCell(in: bridge.currentSize),
+                !Task.isCancelled, bridge.isOnScreen, bridge.wheelReachesHost, herdrServer == server
+            else { return false }
+            bridge.sendWheel(up: move.up, count: move.count, at: cell)
+            expected = move.offset
         }
-        return await verifiedViewport(server: server, target: .pane(id), offset: offset) != nil
+        return await verifiedViewport(server: server, target: .pane(id), offset: expected) != nil
     }
 
     private func verifiedViewport(server: HerdrServer, target: HerdrTarget? = nil, offset: Int? = nil) async
         -> HerdrViewport?
     {
+        var previous: HerdrViewport.Comparison?
         for attempt in 0..<4 {
             if attempt > 0 { try? await Task.sleep(for: .milliseconds(120)) }
             guard !Task.isCancelled, bridge.isOnScreen, let snapshot = await currentHerdrSnapshot(force: true),
@@ -88,17 +100,12 @@ extension ConnectionController {
                 }),
                 !Task.isCancelled, bridge.isOnScreen, phase == .attached, herdrServer == server
             else { return nil }
-            if viewport.matches(paneText: text, size: bridge.currentSize, read: bridge.visibleText(row:columns:)) {
+            if viewport.matches(
+                paneText: text, size: bridge.currentSize, previous: &previous, read: bridge.visibleText(row:columns:))
+            {
                 return viewport
             }
         }
         return nil
-    }
-
-    private func herdrScrollLines() async -> Int {
-        if let lines = herdr.scrollLines { return lines }
-        let lines = Herdr.mouseScrollLines(config: await herdrExec { _ in Herdr.configCommand() } ?? "")
-        herdr.scrollLines = lines
-        return lines
     }
 }

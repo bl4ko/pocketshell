@@ -344,7 +344,7 @@ public final class SessionToolbox {
                 return .done(Self.error("text is empty"))
             }
             let enter = arguments["enter"] as? Bool ?? false
-            return await withTarget(target, refresh: refresh) { session in
+            return await withTypingTarget(target, payload: text, refresh: refresh) { session in
                 let action = SessionAction.send(target: session.id, text: text, enter: enter)
                 let resolved = self.resolvedTargetInfo(session)
                 if let agent = resolved.recipient, let turn = self.spokenTurns?.last,
@@ -423,7 +423,7 @@ public final class SessionToolbox {
                 }
                 return .done(await perform(action, refresh: refresh))
             }
-            return await withTarget(target, refresh: refresh) { session in
+            return await withTypingTarget(target, payload: snippet.name, refresh: refresh) { session in
                 let action = SessionAction.snippet(name: snippet.name, target: session.id)
                 if session.isBusy || SafetyPolicy.mentionsRisk(snippet.command) {
                     return .confirm(

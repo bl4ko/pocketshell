@@ -267,7 +267,7 @@ public enum HostAgents {
         \(path)
         \(HostLayout.windowsScript)
         ps -A -o pid= -o ppid= -o args= > "${TMPDIR:-/tmp}/psh-brain-ps.$$" 2>/dev/null
-        tmux list-panes -a -F '#{pane_id}|#{pane_pid}|#{session_name}|#{window_index}|#{window_id}|#{window_name}' 2>/dev/null |
+        tmux -u list-panes -a -F '#{pane_id}|#{pane_pid}|#{session_name}|#{window_index}|#{window_id}|#{window_name}' 2>/dev/null |
         awk -F'|' '{ clone = ($3 ~ /-psh-[0-9a-f]+$/) ? 1 : 0
         if (!($1 in seen) || (seenclone[$1] && !clone)) { seen[$1] = $0; seenclone[$1] = clone } }
         END { for (p in seen) print seen[p] }' > "${TMPDIR:-/tmp}/psh-brain-panes.$$"

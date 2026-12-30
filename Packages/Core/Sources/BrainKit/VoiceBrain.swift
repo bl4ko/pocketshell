@@ -963,7 +963,11 @@ public final class VoiceBrain: ObservableObject {
             return
         }
         appendUser(note)
-        await converse(id, said: AgentToolbox.acknowledgement(result))
+        if let failure = AgentToolbox.displayFailure(result) {
+            speakReply(failure, id: id)
+        } else {
+            await converse(id, said: AgentToolbox.acknowledgement(result))
+        }
         finish(id)
     }
 

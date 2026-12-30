@@ -310,8 +310,8 @@
             view?.mouseReportingActive ?? false
         }
 
-        public func sendWheel(up: Bool, count: Int) {
-            view?.sendWheel(up: up, count: count)
+        public func sendWheel(up: Bool, count: Int, at cell: (col: Int, row: Int)? = nil) {
+            view?.sendWheel(up: up, count: count, at: cell)
         }
 
         var fontStepper: ((FontZoom.Step) -> Void)?

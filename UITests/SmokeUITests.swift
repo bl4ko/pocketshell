@@ -2453,6 +2453,16 @@ final class SmokeUITests: XCTestCase {
         say("close the voiceone tab")
         XCTAssertTrue(waitForLabel(question, containing: "Closing the voiceone tab."))
         XCTAssertTrue(tab("voiceone").waitForNonExistence(timeout: 15))
+
+        say("go to the tmux window pshwin")
+        XCTAssertTrue(waitForLabel(caption, containing: "Switched to pshwin"), caption.label)
+        let window = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-tab-' AND label CONTAINS 'pshwin'")
+        ).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 15))
+        XCTAssertTrue(window.isSelected)
+        say("scroll down to the input")
+        XCTAssertTrue(waitForLabel(caption, containing: "At the bottom."), caption.label)
         app.buttons["voice.end"].tap()
     }
 
@@ -2527,11 +2537,16 @@ final class SmokeUITests: XCTestCase {
         say("scroll down to the input", expect: "At the bottom.")
         say("read this screen", expect: "Phone shows the last row.")
         keepScreenshot("voice-herdr-bottom")
-        say("open a new codex tab", expect: "Started Codex.", timeout: 40)
+        say("open a new codex session", expect: "Started Codex.", timeout: 40)
         say("read this screen", expect: "Phone shows the new Codex.")
         keepScreenshot("voice-herdr-codex")
         say("go to the first tab", expect: "Switched to")
         say("read this screen", expect: "Phone shows another tab.")
+        say("go to the last tab", expect: "Switched to")
+        say("scroll down to the input", expect: "At the bottom.")
+        say("read this screen", expect: "Phone shows the new Codex.")
+        keepScreenshot("voice-herdr-codex-return")
+        say("go to the first tab", expect: "Switched to")
         app.buttons["voice.end"].tap()
     }
 

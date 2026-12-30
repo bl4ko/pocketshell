@@ -1365,6 +1365,33 @@ private func composedRig(_ last: String = "Done.") async throws -> StagedRig {
 }
 
 @MainActor
+@Test func anAnnouncedActionCannotSayDoneWhenItsPhoneSwitchFails() async throws {
+    let change = ToolCall(id: "s", name: "skip_permissions", arguments: #"{"agent":"window:@7"}"#)
+    let rig = try await StagedRig(
+        ScriptedModel([
+            .success([.toolCalls([change]), .finished("tool_calls")]),
+            .success([.text("Done."), .finished("stop")]),
+        ]))
+    let sessions = SessionToolbox(
+        io: .init(
+            exec: { _ in nil }, tabs: { [] }, focus: { _ in false },
+            skipPermissions: { _ in
+                Issue.record("The failed switch must stop the action.")
+                return nil
+            }))
+    sessions.ingest(try fixture("list-sessions.txt"), agents: rig.brain.toolbox.agents)
+    rig.brain.toolbox.sessions = sessions
+    rig.ears.phrase("skip permissions in api")
+    #expect(await eventually { rig.brain.pendingConfirmation?.announced == true && rig.mouth.finishes == 1 })
+    let announcement = try #require(rig.mouth.spoken.last)
+    rig.mouth.hear(announcement)
+    rig.mouth.settle()
+    rig.time += UserOrder.stopWindow + 1
+    #expect(await eventually { rig.mouth.finishes == 2 })
+    #expect(rig.mouth.streamed.contains("couldn't verify") && !rig.mouth.streamed.contains("Done."))
+}
+
+@MainActor
 @Test func aMessageTheBrainWroteIsAnnouncedInOneSentenceAndSentAfterTheStopWindow() async throws {
     let rig = try await composedRig()
     #expect(await announced(rig))

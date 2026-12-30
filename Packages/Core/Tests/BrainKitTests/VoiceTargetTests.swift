@@ -44,6 +44,11 @@ private final class SplitHost {
             snapshot.panes?[index].agent = nil
             snapshot.panes?[index].status = .unknown
         }
+        var other = try #require(snapshot.panes?.last)
+        other.paneID = "w1:p3"
+        other.tabID = "w1:t2"
+        snapshot.tabs?.append(HerdrTab(tabID: other.tabID, workspaceID: "w1", label: "2", number: 2))
+        snapshot.panes?.append(other)
         let data = try JSONEncoder().encode(["result": ["snapshot": snapshot]])
         listing = rows[0] + "\n" + String(decoding: data, as: UTF8.self)
     }
@@ -123,6 +128,7 @@ func twoMatchingPanesDoNotDefaultToTheBusyCurrentOne(_ followUp: String) async t
     "in the pane next to the left one", "here instead of the right pane", "in the opposite terminal",
     "in the pane that isn't on the right", "in the second pane", "in the right shell if the tests pass",
     "here rather than in the left pane", "while avoiding the left pane", "in a different pane",
+    "on the opposite side", "in the second one", "in the next one",
 ])
 func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async throws {
     let host = SplitHost()
@@ -142,11 +148,27 @@ func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async
 }
 
 @MainActor
+@Test func aPaneNumberCannotAddressAnUnrelatedTab() async throws {
+    let host = SplitHost()
+    try host.useShells()
+    let box = host.box
+    await box.listAgents()
+    let call = ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"tab 2"}"#)
+    box.spokenTurns = ["Run usage in pane 2."]
+    #expect(AgentToolbox.failure(await box.call(call)) != nil)
+    #expect(host.commands.isEmpty && box.gate.pending == nil)
+    box.spokenTurns = ["Run usage in tab 2."]
+    #expect(AgentToolbox.failure(await box.call(call)) == nil)
+    #expect(host.commands.last?.contains("pane send-text 'w1:p3'") == true)
+}
+
+@MainActor
 @Test(arguments: [
     "Please run the usage snippet in the right pane.", "In the right pane, run usage.",
     "In the right pane, run the usage snippet.", "In the right pane, run usage please.",
     "Go ahead and run usage in the right pane.",
     "Run usage on the right.", "Okay, run usage in the right one.", "Run usage in the right shell please.",
+    "The right one, please.", "Let's run usage on the right.", "I’d like you to run usage in the right shell.",
 ])
 func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async throws {
     let host = SplitHost()
@@ -161,18 +183,30 @@ func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async thro
 }
 
 @MainActor
-@Test func anUnqualifiedCommandCanNameTheCurrentPane() async throws {
+@Test(arguments: ["the current pane", "this pane", "the current shell", "this shell"])
+func aCommandCanNameTheCurrentPane(_ name: String) async throws {
     let host = SplitHost()
     try host.useShells()
     let box = host.box
     await box.listAgents()
-    box.spokenTurns = ["Run usage in the current pane."]
+    box.spokenTurns = ["Run usage in \(name)."]
     let wrong = await box.call(
         ToolCall(id: "w", name: "run_snippet", arguments: #"{"name":"usage","target":"right pane"}"#))
     #expect(AgentToolbox.failure(wrong) != nil && host.commands.isEmpty)
     let result = await box.call(ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage"}"#))
     #expect(AgentToolbox.failure(result) == nil, "\(result)")
     #expect(host.commands.last?.contains("pane send-text 'w1:p1'") == true)
+}
+
+@MainActor
+@Test func anActiveAgentIsNotTheCurrentShell() async {
+    let host = SplitHost()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = ["Run usage in this shell."]
+    let result = await box.call(ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage"}"#))
+    #expect(AgentToolbox.failure(result) != nil)
+    #expect(host.commands.isEmpty && box.gate.pending == nil)
 }
 
 @MainActor

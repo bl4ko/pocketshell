@@ -119,6 +119,9 @@ public final class VoiceBrain: ObservableObject {
     private var saying = ""
     private var handedOver = false
     private var left: (text: String, at: TimeInterval)?
+    /// The live voice's words since the user's last phrase.
+    private var voiceSaid = ""
+    private var tookOver = false
 
     private enum StopWindow: Equatable {
         case speaking(heard: String)
@@ -237,6 +240,7 @@ public final class VoiceBrain: ObservableObject {
         handedOver = false
         live?.isYielding = false
         left = nil
+        voiceSaid = ""
         lastPhrase = nil
         lastReply = nil
         ears.onEvent = { [weak self] in self?.hear($0) }
@@ -264,6 +268,7 @@ public final class VoiceBrain: ObservableObject {
             while !Task.isCancelled {
                 self?.feed(.tick)
                 self?.advanceStopWindow()
+                self?.answerWhatNobodyAnswered()
                 try? await Task.sleep(for: tickInterval)
             }
         }
@@ -575,7 +580,7 @@ public final class VoiceBrain: ObservableObject {
             saying += delta
             caption = Caption(.brain, saying.trimmingCharacters(in: .whitespacesAndNewlines))
             if timing?.firstAudio == nil { timing?.firstAudio = clock() }
-            left = nil
+            voiceSaid += delta
         case .said(let text):
             record(.spoken(.live, text: text))
             notes.append("[app: The live voice said this to the user: «\(text)»]")
@@ -678,6 +683,8 @@ public final class VoiceBrain: ObservableObject {
             return
         }
         lastPhrase = (text, clock())
+        if voiceAnswered || (!voiceSaid.isEmpty && OpenQuestion.isGreeting(left?.text ?? "")) { left = nil }
+        voiceSaid = ""
         turnID += 1
         let id = turnID
         if case .dictation = mode {
@@ -719,6 +726,7 @@ public final class VoiceBrain: ObservableObject {
         if let left, carry == nil, start - left.at < Self.joinWithin { carry = left.text }
         left = nil
         handedOver = false
+        tookOver = false
         if let carry, conversation.messages.last == .user(carry) {
             conversation.removeLast()
             if userUtterances.last == carry { userUtterances.removeLast() }
@@ -981,6 +989,7 @@ public final class VoiceBrain: ObservableObject {
             replyID += 1
             let segment = replyID
             replies.append(Reply(id: segment))
+            let lastChance = round == 1 && conversation.messages.last == .user(Self.unansweredNote)
             let acknowledged = said
             said = nil
             var spoken = 0
@@ -1003,10 +1012,16 @@ public final class VoiceBrain: ObservableObject {
                 for try await event in stream {
                     guard id == turnID, !Task.isCancelled else { return }
                     if timing?.turn == id, timing?.firstToken == nil { timing?.firstToken = clock() }
+                    // The live voice answers after all.
+                    if lastChance, voiceAnswered, live?.isYielding != true {
+                        reply = ""
+                        break
+                    }
                     switch event {
                     case .text(let delta):
                         reply += delta
-                        if quiet, !Self.canLeaveItToTheVoice(reply) { live?.isYielding = true }
+                        // A session that opens meanwhile hears the question too and must not answer it again.
+                        if !quiet || !Self.canLeaveItToTheVoice(reply) { live?.isYielding = true }
                         streamingReply = [acknowledged, reply].compactMap { $0 }.joined(separator: " ")
                         guard !quiet, acknowledged.map({ !Self.repeats(reply, $0) }) ?? true else { break }
                         mouth.stream(String(reply.dropFirst(spoken)), reply: segment)
@@ -1050,6 +1065,7 @@ public final class VoiceBrain: ObservableObject {
                     appendUser(Self.handedOverNote)
                     continue
                 }
+                if lastChance, conversation.messages.last == .user(Self.unansweredNote) { conversation.removeLast() }
                 if let turnText { left = (turnText, clock()) }
                 return
             }
@@ -1122,6 +1138,11 @@ public final class VoiceBrain: ObservableObject {
     static let handedOverNote =
         "[app: The live voice does not answer this and waits for you. Act on the user's last words, answer them, or "
         + "ask one short question.]"
+    /// After a reply of the model, as long as the live voice took at most to start its answer.
+    static let answerWithin: TimeInterval = 1
+    static let unansweredNote =
+        "[app: Nobody answered the user's last question. Answer it now. Write only NOTHING when it was clearly not "
+        + "meant for you.]"
     static let notSent = "Not sent."
     static let backchannels: Set<String> = [
         "mm", "mhm", "mmhm", "hm", "hmm", "uh", "huh", "yeah", "yep", "right", "okay", "ok", "sure", "cool", "nice",
@@ -1176,19 +1197,39 @@ public final class VoiceBrain: ObservableObject {
         handedOver = true
         if turnActive { live?.isYielding = true }
         guard let waiting = left, clock() - waiting.at < Self.joinWithin, !turnActive, machine.phase == .listening,
-            mode == .conversing, !interrupted
+            mode == .conversing, !interrupted, !voiceAnswered
         else { return }
-        left = nil
         live?.isYielding = true
+        takeOver(waiting.text, note: Self.handedOverNote)
+    }
+
+    private var voiceAnswered: Bool { !OpenQuestion.isGreeting(voiceSaid) }
+
+    /// The model left a question to the live voice, and the live voice did not answer it or only greeted.
+    private func answerWhatNobodyAnswered() {
+        guard let waiting = left, !tookOver, OpenQuestion.asks(waiting.text), live?.isLive == true, !turnActive,
+            machine.phase == .listening, mode == .conversing, !interrupted, stopWindow == nil, !mouth.isSpeaking,
+            let mouthQuiet, clock() - max(waiting.at, mouthQuiet) >= Self.answerWithin
+        else { return }
+        guard !voiceAnswered else {
+            left = nil
+            return
+        }
+        takeOver(waiting.text, note: Self.unansweredNote)
+    }
+
+    private func takeOver(_ text: String, note: String) {
+        left = nil
+        tookOver = true
         turnID += 1
         let id = turnID
         machine.startTurn(at: clock())
         phase = machine.phase
         turnActive = true
-        turnText = waiting.text
+        turnText = text
         turnTask = Task { [weak self] in
             guard let self else { return }
-            appendUser(Self.handedOverNote)
+            appendUser(note)
             await converse(id)
             finish(id)
         }
@@ -1471,7 +1512,9 @@ public final class VoiceBrain: ObservableObject {
             if replyOffer == reply { replyOffer = nil }
         }
         telling = nil
-        while turnText != nil, conversation.messages.last == .user(Self.handedOverNote) { conversation.removeLast() }
+        while turnText != nil,
+            [.user(Self.handedOverNote), .user(Self.unansweredNote)].contains(conversation.messages.last)
+        { conversation.removeLast() }
         if let turnText, conversation.messages.last == .user(turnText) { carry = turnText }
         turnText = nil
         turnActive = false
@@ -1587,13 +1630,13 @@ public struct PendingSend: Equatable, Sendable {
 
 public enum BrainPrompt {
     public static let live = """
-        A live voice talks with the user for you and hears everything the user says. It knows only the agents' names \
-        and statuses. It answers greetings, small talk, general questions, and questions about those names and \
-        statuses itself. For these, and for words that are not meant for you or are clearly unfinished, write only \
-        NOTHING. This replaces "Go on.".
-        Everything else is yours: every order, every answer to an agent's question, what an agent said or did, and \
-        every question that needs a tool or your notes. The live voice stays silent then and reads your text to the \
-        user word for word.
+        A live voice talks with the user for you and hears everything the user says. It answers greetings, small \
+        talk, and general questions itself. For these, and for words that are not meant for you or are clearly \
+        unfinished, write only NOTHING. This replaces "Go on.".
+        Everything else is yours: every order, every answer to an agent's question, every question about agents, \
+        threads, sessions, or tabs, such as how many there are, their names, their status, and what they said or did, \
+        and every question that needs a tool or your notes. So is a greeting with one of these in the same breath. \
+        The live voice stays silent then and reads your text to the user word for word.
         Do not say a lead-in before a tool call: call the tool at once. When an action is done and nothing is left, \
         write only "Done.".
         Speech recognition may cut the last word or mishear a name: act when the order is still clear.

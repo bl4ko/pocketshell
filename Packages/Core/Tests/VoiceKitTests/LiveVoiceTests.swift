@@ -420,6 +420,37 @@ private final class LiveRig {
 }
 
 @MainActor
+@Test func whatTheUserSaysWhileTheSessionOpensIsSentFirst() async throws {
+    let rig = LiveRig()
+    let sink = rig.voice.sink
+    func sent() -> [Data] {
+        rig.sent("session.input_audio.append").compactMap {
+            ($0["audio"] as? String).flatMap { Data(base64Encoded: $0) }
+        }
+    }
+    sink(sine(seconds: 0.4))
+    rig.voice.start()
+    for _ in 0..<15 { sink(sine(seconds: 0.1)) }
+    #expect(await eventually { !rig.sent("session.start").isEmpty })
+    #expect(sent().isEmpty)
+    rig.socket.push(#"{"type":"session.started"}"#)
+    #expect(await eventually { sent().count == 2 })
+    let early = sent().reduce(0) { $0 + $1.count }
+    #expect(abs(Double(early) / 48000 - 1.5) < 0.05)
+    sink(sine(seconds: 0.1))
+    #expect(await eventually { sent().count == 3 })
+    rig.socket.drop()
+    #expect(await eventually { !rig.voice.isLive })
+    rig.time += LiveVoice.retryAfter + 1
+    #expect(await eventually { rig.factory.sockets.count == 2 })
+    sink(sine(seconds: 0.3))
+    rig.socket.push(#"{"type":"session.started"}"#)
+    #expect(await eventually { rig.voice.isLive })
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(sent().isEmpty, "the brain answered what was said without the live voice")
+}
+
+@MainActor
 @Test func aQuietSessionIsClosedAndOpensAgainWhenTheUserSpeaks() async {
     let rig = LiveRig()
     await rig.start()

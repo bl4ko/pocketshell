@@ -3,26 +3,31 @@ import Foundation
 extension SessionResolver {
     static let paneSides: Set<String> = ["left", "right", "top", "bottom"]
 
-    // "All right" and "right now" are not directions, even when the tool supplied an exact pane ID.
-    static func namedSides(in turn: String) -> Set<String> {
-        let phrase = " " + AgentResolver.normalize(turn) + " "
-        return paneSides.filter { side in
-            phrase == " \(side) " || phrase.hasSuffix(" the \(side) ") || phrase.contains(" on the \(side) ")
-                || ["pane", "split", "one", "side", "hand"].contains { phrase.contains(" \(side) \($0) ") }
+    // "Do it right now" has no side. "On the right now" still names the right pane.
+    private static func withoutTiming(_ phrase: String) -> String {
+        phrase.replacing(/\b(the )?right (?:now|away)\b/) { $0.1 == nil ? "now" : "the right" }
+    }
+
+    static func namedSides(in turn: String, excluding payload: String? = nil) -> Set<String> {
+        var phrase = " " + AgentResolver.normalize(turn) + " "
+        if let payload, let range = phrase.range(of: " " + AgentResolver.normalize(payload) + " ") {
+            phrase.replaceSubrange(range, with: " ")
         }
+        phrase = withoutTiming(phrase).replacing(/\ball right\b/, with: "")
+        return paneSides.intersection(phrase.split(separator: " ").map(String.init))
     }
 
     static func closeTarget(in turn: String, previous: String?) -> String {
         let words = AgentResolver.normalize(turn).split(separator: " ").map(String.init)
         let verb = words.lastIndex(where: UserOrder.Verb.close.words.contains)
-        var object = (verb.map { words[($0 + 1)...] } ?? words[...]).joined(separator: " ")
-            .replacing(/\b(?:right now|right away)\b/, with: "now")
+        var object = withoutTiming((verb.map { words[($0 + 1)...] } ?? words[...]).joined(separator: " "))
             .replacing(/(?: (?:please|now|then|for me))+$/, with: "")
         if let verb, words[verb] == "shut" { object = object.replacing(/^down | down$/, with: "") }
+        if verb == nil { object = object.replacing(/^(?:(?:yes|yeah|yep|ok|okay|please)\s)+/, with: "") }
         if let verb, object == "it" || object.isEmpty {
             let prefix = words[..<verb].joined(separator: " ")
             // Only a standalone noun phrase can supply the object in "the right pane, close it".
-            if prefix.wholeMatch(of: /(?:the )?\w+ (?:hand )?(?:pane|split|side)/) != nil {
+            if prefix.wholeMatch(of: /(?:the )?\w+ (?:hand )?(?:pane|split|side|shell|terminal)/) != nil {
                 return prefix
             }
             if let previous, !UserOrder.meansCurrent(turn), namedSides(in: prefix).isEmpty,
@@ -40,6 +45,7 @@ extension SessionResolver {
     static func identifies(_ pane: BrainSession, by side: String, in object: String) -> Bool {
         var name = object.replacing(/^(?:the|that)\s/, with: "")
             .replacing(/( on the \w+) side$/, with: { String($0.1) })
+        if pane.agent == nil { name = name.replacing(/\s(?:it s|it is|which is) empty$/, with: "") }
         if let parent = pane.parent {
             let suffix = " in " + AgentResolver.normalize(parent)
             if name.hasSuffix(suffix) { name.removeLast(suffix.count) }
@@ -54,6 +60,7 @@ extension SessionResolver {
             return false
         }
         let label = name.replacing(/(?:^| )(?:herdr )?(?:pane|split|side|one)$/, with: "")
+        if pane.agent == nil, label.wholeMatch(of: /(?:empty )?(?:shell|terminal)|empty/) != nil { return true }
         return label.isEmpty
             || [pane.name, pane.aka, pane.agent].compactMap { $0 }.map(AgentResolver.normalize)
                 .contains(label)
@@ -61,14 +68,29 @@ extension SessionResolver {
 }
 
 extension SessionToolbox {
+    func withTypingTarget(
+        _ name: String?, payload: String, refresh: @MainActor () async -> Void, _ body: (BrainSession) async -> Outcome
+    ) async -> Outcome {
+        await withTarget(name, refresh: refresh) { session in
+            guard let turn = self.spokenTurns?.last else { return await body(session) }
+            let sides = SessionResolver.namedSides(in: turn, excluding: payload)
+            guard !sides.isEmpty else { return await body(session) }
+            let panes = SessionResolver.visibleSplit(in: self.sessions)
+            guard !panes.isEmpty else { return await body(session) }
+            guard sides.count == 1, let side = sides.first, let pane = panes.first(where: { $0.paneSide == side }),
+                self.endpoint(session) == self.endpoint(pane)
+            else { return .done(Self.which(panes)) }
+            return await body(pane)
+        }
+    }
+
     func splitCloseQuestion(for agent: BrainAgent) -> String? {
         guard let session = session(for: agent) else { return nil }
         return splitCloseQuestion(for: session)
     }
 
     func splitCloseQuestion(for target: BrainSession) -> String? {
-        guard case .herdrPane(let host, _, let tab, _) = target.place, let side = target.paneSide,
-            let turn = spokenTurns?.last
+        guard case .herdrPane(let host, _, let tab, _) = target.place, let turn = spokenTurns?.last
         else { return nil }
         let all = sessions
         let panes = all.filter {
@@ -77,6 +99,12 @@ extension SessionToolbox {
         }
         let object = SessionResolver.closeTarget(in: turn, previous: spokenTurns?.dropLast().last)
         let said = PromptFidelity.content(object)
+        guard let side = target.paneSide else {
+            if panes.count > 1, !SessionResolver.paneSides.isDisjoint(with: said) {
+                return "I can't verify that side of the split. Nothing was closed."
+            }
+            return nil
+        }
         if SessionResolver.identifies(target, by: side, in: object) {
             if SessionResolver.positional([side, "pane"], in: all)?.id == target.id { return nil }
             return "Open that tab before choosing a pane by side. Nothing was closed."

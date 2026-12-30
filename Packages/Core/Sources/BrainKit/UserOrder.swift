@@ -76,12 +76,13 @@ public enum UserOrder {
     }
 
     static func names(
-        _ session: BrainSession, among others: [BrainSession], pool: (BrainSession) -> Bool, undoable: Bool,
+        _ session: BrainSession, among others: [BrainSession], pool: (BrainSession) -> Bool, payload: String?,
         in turn: String
     ) -> Bool {
         var said = Set(PromptFidelity.words(turn))
         if turn.firstMatch(of: /(?i)\b(1|(tab|window|pane|workspace|number) one)\b/) == nil { said.remove("1") }
-        let sides = SessionResolver.namedSides(in: turn)
+        let sides = SessionResolver.namedSides(in: turn, excluding: payload)
+        if let side = session.paneSide, !sides.isEmpty, sides != [side] { return false }
         func score(_ session: BrainSession) -> Int {
             var matches = Set(PromptFidelity.words(session.spokenName)).subtracting(places).intersection(said)
             if let side = session.paneSide, !sides.contains(side) { matches.remove(side) }
@@ -92,7 +93,7 @@ public enum UserOrder {
         if own > rival { return true }
         guard own == rival else { return false }
         if meansCurrent(turn) { return session.isCurrent }
-        return !others.contains(where: pool) || (session.isCurrent && undoable && rival == 0)
+        return !others.contains(where: pool) || (session.isCurrent && payload != nil && rival == 0)
     }
 
     static func namesKind(_ kind: String, in turn: String) -> Bool {
@@ -180,14 +181,14 @@ extension AgentToolbox {
     func notice(for action: SessionAction) -> String? {
         guard let turn = lastTurn, let sessions else { return nil }
         func target(
-            _ id: String?, undoable: Bool = false, typing: Bool = false,
+            _ id: String?, payload: String? = nil, typing: Bool = false,
             among pool: (BrainSession) -> Bool = { _ in true }
         ) -> String? {
             let all = sessions.sessions
             guard let session = all.first(where: { $0.id == id }) else { return nil }
             let own = sessions.terminal(session, typing: typing)
             let others = all.filter { sessions.terminal($0, typing: typing) != own }
-            guard UserOrder.names(session, among: others, pool: pool, undoable: undoable, in: turn) else { return nil }
+            guard UserOrder.names(session, among: others, pool: pool, payload: payload, in: turn) else { return nil }
             return session.spokenName
         }
         switch action {
@@ -205,11 +206,11 @@ extension AgentToolbox {
             }
         case .send(let id, let text, let enter)
         where UserOrder.gives(.type, in: turn) && PromptFidelity.isVerbatim(text, turns: [turn]):
-            return target(id, undoable: true).map { "\(enter ? "Running" : "Typing") «\(text)» in the \($0)." }
+            return target(id, payload: text).map { "\(enter ? "Running" : "Typing") «\(text)» in the \($0)." }
         case .snippet(let name, let id) where UserOrder.gives(.run, in: turn):
             guard !Set(PromptFidelity.content(name)).isDisjoint(with: PromptFidelity.content(turn)) else { return nil }
             guard let id else { return "Running the snippet \(name)." }
-            return target(id, undoable: true).map { "Running the snippet \(name) in the \($0)." }
+            return target(id, payload: name).map { "Running the snippet \(name) in the \($0)." }
         default: return nil
         }
     }

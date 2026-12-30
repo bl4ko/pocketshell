@@ -582,17 +582,26 @@ public enum SessionResolver {
         case ordinal(Int), number(Int), last, next, previous
     }
 
-    static func positional(_ words: [String], in sessions: [BrainSession]) -> BrainSession? {
-        let rest = words.filter { !positionalNoise.contains($0) }
-        if rest.count == 2, rest.contains("pane") || rest.contains("split"),
-            let side = rest.first(where: paneSides.contains),
+    static func visibleSplit(in sessions: [BrainSession]) -> [BrainSession] {
+        guard
             case .herdrTab(let host, _, let tab) = sessions.first(where: { $0.kind == .herdrTab && $0.isCurrent })?
                 .place
+        else { return [] }
+        let panes = sessions.filter {
+            if case .herdrPane(host, _, tab, _) = $0.place { return true }
+            return false
+        }
+        return panes.count > 1 ? panes : []
+    }
+
+    static func positional(_ words: [String], in sessions: [BrainSession]) -> BrainSession? {
+        let rest = words.filter { !positionalNoise.contains($0) }
+        if let side = rest.first(where: paneSides.contains),
+            let pane = visibleSplit(in: sessions).first(where: { $0.paneSide == side }),
+            identifies(pane, by: side, in: words.joined(separator: " "))
+                || (rest.count == 2 && (rest.contains("pane") || rest.contains("split")))
         {
-            return sessions.first {
-                if case .herdrPane(host, _, tab, _) = $0.place { return $0.paneSide == side }
-                return false
-            }
+            return pane
         }
         guard rest.count == 2,
             let kindWord = rest.first(where: { ["tab", "window", "workspace"].contains($0) }),

@@ -46,7 +46,7 @@ extension SessionResolver {
         } else {
             address = rest.joined(separator: " ")
         }
-        let name = address.replacing(/^(?:in|on|to|into)\s/, with: "")
+        let name = address.replacing(/^(?:(?:it|that) )?(?:in|on|to|into)\s/, with: "")
         return name.isEmpty ? nil : name
     }
 
@@ -75,28 +75,34 @@ extension SessionResolver {
         return object
     }
 
-    static func identifies(_ pane: BrainSession, by side: String, in object: String) -> Bool {
-        var name = object.replacing(/^(?:the|that)\s/, with: "")
+    static func identifies(_ pane: BrainSession, by side: String? = nil, in object: String) -> Bool {
+        var name = object.replacing(/^(?:the|that|my|this)\s/, with: "")
             .replacing(/( on the \w+) side$/, with: { String($0.1) })
         if pane.agent == nil { name = name.replacing(/\s(?:it s|it is|which is) empty$/, with: "") }
         if let parent = pane.parent {
             let suffix = " in " + AgentResolver.normalize(parent)
-            if name.hasSuffix(suffix) { name.removeLast(suffix.count) }
+            if name.hasSuffix(suffix) {
+                name.removeLast(suffix.count)
+            } else if let tab = name.firstMatch(of: /\sin (tab .+)$/), suffix.hasSuffix(" " + tab.1) {
+                name.removeLast(tab.0.count)
+            }
         }
-        if name == side { return true }
-        if name.hasPrefix(side + " ") {
-            name.removeFirst(side.count + 1)
-            name = name.replacing(/^hand\s/, with: "")
-        } else if name.hasSuffix(" on the " + side) {
-            name.removeLast((" on the " + side).count)
-        } else {
-            return false
+        if pane.agent == nil { name = name.replacing(/\s(?:shell|terminal)$/, with: "") }
+        if let side {
+            if name == side { return true }
+            if name.hasPrefix(side + " ") {
+                name.removeFirst(side.count + 1)
+                name = name.replacing(/^hand\s/, with: "")
+            } else if name.hasSuffix(" on the " + side) {
+                name.removeLast((" on the " + side).count)
+            } else {
+                return false
+            }
         }
         let label = name.replacing(/(?:^| )(?:herdr )?(?:pane|split|side|one)$/, with: "")
-        if pane.agent == nil, label.wholeMatch(of: /(?:empty )?(?:shell|terminal)|empty/) != nil { return true }
-        return label.isEmpty
-            || [pane.name, pane.aka, pane.agent].compactMap { $0 }.map(AgentResolver.normalize)
-                .contains(label)
+        if label.isEmpty { return side != nil }
+        if label.wholeMatch(of: /(?:empty )?(?:shell|terminal)|empty/) != nil { return pane.agent == nil }
+        return [pane.name, pane.aka, pane.agent].compactMap { $0 }.map(AgentResolver.normalize).contains(label)
     }
 }
 
@@ -107,12 +113,13 @@ extension SessionToolbox {
         await withTarget(name, refresh: refresh) { session in
             guard let turn = self.spokenTurns?.last else { return await body(session) }
             let words = SessionResolver.addressWords(in: turn, excluding: payload)
-            let sides = SessionResolver.paneSides.intersection(words)
             let excludes = !UserOrder.elsewhere.isDisjoint(with: words)
-            let inSplit =
+            let namesPane =
                 words.contains { ["pane", "split", "side"].contains($0) }
                 || (words.contains("one") && SessionResolver.statedKinds(words).isEmpty)
-            guard excludes || !sides.isEmpty || inSplit || words.contains("terminal") || words.contains("shell")
+            guard
+                excludes || !SessionResolver.paneSides.isDisjoint(with: words)
+                    || namesPane || words.contains("terminal") || words.contains("shell")
             else { return await body(session) }
             let panes = SessionResolver.visibleSplit(in: self.sessions)
             guard !panes.isEmpty else { return await body(session) }
@@ -122,24 +129,72 @@ extension SessionToolbox {
             else {
                 return .done(Self.error("Which pane should receive this? Ask for its name or side. Nothing was typed."))
             }
-            let pane = panes.first(where: { self.endpoint($0) == destination })
-            // An exact catalog match for "pane 2" can be the window or tab with that number.
-            if inSplit, pane == nil { return .done(Self.which(panes)) }
-            if !sides.isEmpty {
-                guard sides.count == 1, let side = pane?.paneSide, sides.contains(side)
-                else { return .done(Self.which(panes)) }
-            }
             guard self.endpoint(session) == destination else { return .done(Self.which(panes)) }
-            return await body(pane ?? requested)
+            return await body(requested)
         }
     }
 
     private func typingSession(_ address: String, in panes: [BrainSession]) -> BrainSession? {
-        if address.wholeMatch(of: /(?:this|(?:the )?current) shell/) != nil {
-            return panes.first { $0.isCurrent && $0.agent == nil }
+        // Herdr numbers tabs and workspaces, not panes. Their numbers are searchable in the full catalog.
+        let phrase = PromptFidelity.words(address).joined(separator: " ")
+        if phrase.firstMatch(of: /\b(?:pane|split|shell|terminal) (?:number )?\d+\b/) != nil { return nil }
+        if let current = address.wholeMatch(of: /(?:this|(?:the )?current) (pane|split|shell|terminal|one)/) {
+            return panes.first { $0.isCurrent && (current.1 != "shell" || $0.agent == nil) }
         }
-        guard case .found(let session) = exact(address, typing: true) else { return nil }
-        return session
+        let sides = SessionResolver.paneSides.intersection(address.split(separator: " ").map(String.init))
+        if let side = sides.first {
+            guard sides.count == 1 else { return nil }
+            return panes.first { $0.paneSide == side && SessionResolver.identifies($0, by: side, in: address) }
+        }
+        let catalog = sessions
+        let label = address.replacing(/^(?:the|my|that|this|an?)\s/, with: "")
+        if let terminal = label.wholeMatch(of: /(.+) (?:shell|terminal)/), terminal.1 != "empty" {
+            return namedTerminal(String(terminal.1), in: catalog)
+        }
+        // The general typing resolver groups a workspace with the first pane that receives its keys.
+        let all = catalog.filter { $0.kind == .herdrPane }
+        let matches: [BrainSession]
+        if let parent = address.wholeMatch(of: /(?:the )?(?:herdr )?(?:pane|split|shell|terminal) in (.+)/) {
+            guard
+                case .found(let group) = exact(
+                    String(parent.1), among: { [.herdrWorkspace, .herdrTab].contains($0.kind) })
+            else { return nil }
+            switch group.place {
+            case .herdrTab(let host, _, let tab):
+                matches = SessionResolver.panes(in: all, host: host, tab: tab)
+            case .herdrWorkspace(let host, let workspace):
+                matches = all.filter {
+                    if case .herdrPane(host, workspace, _, _) = $0.place { return true }
+                    return false
+                }
+            default: return nil
+            }
+        } else {
+            matches = all.filter { SessionResolver.identifies($0, in: label) }
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private func namedTerminal(_ name: String, in catalog: [BrainSession]) -> BrainSession? {
+        let matches = catalog.filter { item in
+            [.tab, .herdrTab, .herdrPane, .tmuxWindow].contains(item.kind)
+                && [item.name, item.aka, item.agent].compactMap { $0 }.map(AgentResolver.normalize).contains(name)
+        }
+        let groups = Dictionary(grouping: matches) { terminal($0, typing: false) }
+        guard groups.count == 1, let match = matches.first else { return nil }
+        switch match.place {
+        case .tab(_, .shell), .herdrPane:
+            return match
+        case .herdrTab(let host, _, let tab):
+            let children = SessionResolver.panes(in: catalog, host: host, tab: tab)
+            return children.count == 1 ? children.first : nil
+        case .tab(_, .tmux), .tmuxWindow:
+            guard case .tmux(let pane) = endpoint(match),
+                layout.windows.contains(where: { $0.paneID == pane && $0.panes == 1 })
+            else { return nil }
+            return match
+        default: return nil
+        }
     }
 
     func splitCloseQuestion(for agent: BrainAgent) -> String? {
@@ -151,10 +206,7 @@ extension SessionToolbox {
         guard case .herdrPane(let host, _, let tab, _) = target.place, let turn = spokenTurns?.last
         else { return nil }
         let all = sessions
-        let panes = all.filter {
-            if case .herdrPane(host, _, tab, _) = $0.place { return true }
-            return false
-        }
+        let panes = SessionResolver.panes(in: all, host: host, tab: tab)
         let object = SessionResolver.closeTarget(in: turn, previous: spokenTurns?.dropLast().last)
         let said = PromptFidelity.content(object)
         guard let side = target.paneSide else {

@@ -586,6 +586,49 @@ private func object(_ json: String) -> [String: Any] {
 }
 
 @MainActor
+@Test(arguments: [
+    ("logs shell", "herdr-tab:default:w1:t2", "herdr-pane:default:w1:p6"),
+    ("backups terminal", "window:@9", "window:@9"),
+    ("backend terminal", "tab:t2", "tab:t2"),
+    ("Codex terminal", "herdr-pane:default:w1:p3", "herdr-pane:default:w1:p3"),
+])
+func aVisibleSplitDoesNotHideOtherNamedTerminals(_ label: String, _ target: String, _ expected: String) async throws {
+    let harness = try Harness()
+    harness.tabs[0].isCurrent = false
+    harness.tabs[1].label = "backend"
+    harness.tabs[2].isCurrent = true
+    await harness.toolbox.listAgents()
+    harness.toolbox.spokenTurns = ["Run ls in the \(label)."]
+    func run(_ id: String) async -> String {
+        await harness.call("send_text", AgentToolbox.json(["target": id, "text": "ls", "enter": true]))
+    }
+    #expect(AgentToolbox.failure(await run("herdr-pane:default:w1:p5")) != nil)
+    #expect(harness.toolbox.gate.pending == nil)
+    let result = await run(target)
+    #expect(
+        harness.toolbox.gate.pending?.action == .session(.send(target: expected, text: "ls", enter: true)), "\(result)")
+    #expect(harness.typed.isEmpty)
+}
+
+@MainActor
+@Test(arguments: [
+    ("deploy terminal", "herdr-tab:default:w1:t1"),
+    ("build terminal", "window:@4"),
+    ("Claude terminal", "herdr-pane:default:w2:p7"),
+])
+func aSharedTerminalNameOrMultiPaneTabNeedsClarification(_ label: String, _ target: String) async throws {
+    let harness = try Harness()
+    harness.tabs[0].isCurrent = false
+    harness.tabs[2].isCurrent = true
+    harness.toolbox.spokenTurns = ["Run ls in the \(label)."]
+    let args = AgentToolbox.json(["target": target, "text": "ls", "enter": true])
+    let result = await harness.call("send_text", args)
+    #expect(AgentToolbox.failure(result) != nil, "\(result)")
+    #expect(harness.toolbox.gate.pending == nil && harness.typed.isEmpty)
+    #expect(!harness.sent.contains { $0.contains("send-keys") || $0.contains("send-text") })
+}
+
+@MainActor
 @Test func runSnippetTypesSafeSnippetsAndAsksForRiskyOnes() async throws {
     let harness = try Harness()
     harness.snippets = [

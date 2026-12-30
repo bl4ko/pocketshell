@@ -33,9 +33,18 @@ private final class SplitHost {
     var listing = split
     var commands: [String] = []
 
-    func useShells(zoomed: Bool = false, firstLabel: String? = nil) throws {
+    func snapshot() throws -> HerdrSnapshot {
         let rows = split.split(separator: "\n", maxSplits: 1)
-        var snapshot = try #require(Herdr.parseSnapshot(String(rows[1])))
+        return try #require(Herdr.parseSnapshot(String(rows[1])))
+    }
+
+    func load(_ snapshot: HerdrSnapshot) throws {
+        let data = try JSONEncoder().encode(["result": ["snapshot": snapshot]])
+        listing = split.prefix(while: { $0 != "\n" }) + "\n" + String(decoding: data, as: UTF8.self)
+    }
+
+    func useShells(zoomed: Bool = false, firstLabel: String? = nil) throws {
+        var snapshot = try snapshot()
         snapshot.agents = []
         snapshot.layouts?[0].zoomed = zoomed
         snapshot.panes?[0].label = firstLabel
@@ -47,10 +56,27 @@ private final class SplitHost {
         var other = try #require(snapshot.panes?.last)
         other.paneID = "w1:p3"
         other.tabID = "w1:t2"
+        other.label = "logs"
         snapshot.tabs?.append(HerdrTab(tabID: other.tabID, workspaceID: "w1", label: "2", number: 2))
         snapshot.panes?.append(other)
-        let data = try JSONEncoder().encode(["result": ["snapshot": snapshot]])
-        listing = rows[0] + "\n" + String(decoding: data, as: UTF8.self)
+        for (number, label, count) in [(2, "infra", 2), (3, "stage", 1)] {
+            var workspace = snapshot.workspaces[0]
+            workspace.workspaceID = "w\(number)"
+            workspace.number = number
+            workspace.label = label
+            workspace.focused = false
+            snapshot.workspaces.append(workspace)
+            for index in 1...count {
+                var pane = other
+                pane.workspaceID = workspace.workspaceID
+                pane.tabID = "w\(number):t\(index)"
+                pane.paneID = "w\(number):p\(index)"
+                pane.label = "\(label) worker \(index)"
+                snapshot.tabs?.append(HerdrTab(tabID: pane.tabID, workspaceID: pane.workspaceID, label: "job \(index)"))
+                snapshot.panes?.append(pane)
+            }
+        }
+        try load(snapshot)
     }
 
     lazy var box: AgentToolbox = {
@@ -123,6 +149,39 @@ func twoMatchingPanesDoNotDefaultToTheBusyCurrentOne(_ followUp: String) async t
 
 @MainActor
 @Test(arguments: [
+    "Run ls in the shell.", "Run ls in the empty shell.", "Run ls in that shell.", "Run it in the shell.",
+])
+func theShellMeansOnlyTheSoleShell(_ turn: String) async throws {
+    let host = SplitHost()
+    var snapshot = try host.snapshot()
+    snapshot.agents.removeLast()
+    snapshot.panes?[1].agent = nil
+    snapshot.panes?[1].status = .unknown
+    try host.load(snapshot)
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = [turn]
+    func send(_ side: String) async -> String {
+        let args = AgentToolbox.json(["target": "\(side) pane", "text": "ls", "enter": true])
+        return await box.call(ToolCall(id: "c", name: "send_text", arguments: args))
+    }
+    #expect(AgentToolbox.failure(await send("left")) != nil && box.gate.pending == nil)
+    let result = await send("right")
+    #expect(
+        box.gate.pending?.action == .session(.send(target: "herdr-pane:default:w1:p2", text: "ls", enter: true)),
+        "\(result)")
+    box.gate.cancel()
+    snapshot.agents.removeAll()
+    snapshot.panes?[0].agent = nil
+    snapshot.panes?[0].status = .unknown
+    try host.load(snapshot)
+    await box.listAgents()
+    #expect(AgentToolbox.failure(await send("right")) != nil && box.gate.pending == nil)
+    #expect(host.commands.isEmpty)
+}
+
+@MainActor
+@Test(arguments: [
     "in the other pane", "in another shell", "here, not in the right pane", "anywhere except the left pane",
     "in the right pane or the left one", "but don't touch the right shell", "here, never in the left pane",
     "in the pane next to the left one", "here instead of the right pane", "in the opposite terminal",
@@ -148,16 +207,55 @@ func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async
 }
 
 @MainActor
-@Test func aPaneNumberCannotAddressAnUnrelatedTab() async throws {
+@Test(arguments: [
+    ("pane 2", "tab 2"), ("pane 1", "left pane"), ("pane 110", "left pane"),
+    ("shell 2", "tab 2"), ("terminal 2", "tab 2"), ("split 2", "tab 2"),
+    ("pane 1 in work", "left pane"), ("pane 110 in work", "left pane"), ("pane 1 in tab 16", "left pane"),
+    ("my pane 1", "left pane"), ("the pane in tab 16", "left pane"),
+    ("the pane in the infra workspace", "infra"), ("the pane in workspace 2", "infra"),
+    ("pane 2 in the infra workspace", "herdr-pane:default:w2:p1"),
+])
+func aPaneNumberCannotAddressATabOrWorkspace(_ address: String, _ target: String) async throws {
     let host = SplitHost()
     try host.useShells()
     let box = host.box
     await box.listAgents()
-    let call = ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"tab 2"}"#)
-    box.spokenTurns = ["Run usage in pane 2."]
+    let call = ToolCall(
+        id: "c", name: "run_snippet", arguments: AgentToolbox.json(["name": "usage", "target": target]))
+    box.spokenTurns = ["Run usage in \(address)."]
     #expect(AgentToolbox.failure(await box.call(call)) != nil)
     #expect(host.commands.isEmpty && box.gate.pending == nil)
-    box.spokenTurns = ["Run usage in tab 2."]
+}
+
+@MainActor
+@Test(arguments: [
+    ("the pane in workspace 3", "w3:p1"), ("the pane in the stage workspace", "w3:p1"),
+    ("infra worker 2 Herdr pane in infra", "w2:p2"),
+])
+func aWorkspaceReferenceNeedsOnePaneOrAPaneName(_ address: String, _ id: String) async throws {
+    let host = SplitHost()
+    try host.useShells()
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = ["Run usage in \(address)."]
+    let wrong = ToolCall(id: "w", name: "run_snippet", arguments: #"{"name":"usage","target":"left pane"}"#)
+    #expect(AgentToolbox.failure(await box.call(wrong)) != nil && host.commands.isEmpty)
+    let args = AgentToolbox.json(["name": "usage", "target": "herdr-pane:default:" + id])
+    let result = await box.call(ToolCall(id: "c", name: "run_snippet", arguments: args))
+    #expect(AgentToolbox.failure(result) == nil, "\(result)")
+    #expect(host.commands.last?.contains("pane send-text '\(id)'") == true)
+}
+
+@MainActor
+@Test(arguments: ["tab 2", "the logs pane", "the pane in tab 2", "logs Herdr pane in work", "the logs shell"])
+func anExplicitlyNamedPaneInAnotherTabRemainsReachable(_ address: String) async throws {
+    let host = SplitHost()
+    try host.useShells()
+    let box = host.box
+    await box.listAgents()
+    let call = ToolCall(
+        id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"herdr-pane:default:w1:p3"}"#)
+    box.spokenTurns = ["Run usage in \(address)."]
     #expect(AgentToolbox.failure(await box.call(call)) == nil)
     #expect(host.commands.last?.contains("pane send-text 'w1:p3'") == true)
 }
@@ -169,6 +267,8 @@ func anExcludedOrUnclearPaneCannotReceiveTextOrASnippet(_ address: String) async
     "Go ahead and run usage in the right pane.",
     "Run usage on the right.", "Okay, run usage in the right one.", "Run usage in the right shell please.",
     "The right one, please.", "Let's run usage on the right.", "I’d like you to run usage in the right shell.",
+    "Run it in the right pane.", "Run it on the right.", "Run that in my right pane.", "My right pane.",
+    "Run usage in the right pane in tab 16.", "Run usage in this right pane.",
 ])
 func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async throws {
     let host = SplitHost()
@@ -176,6 +276,8 @@ func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async thro
     let box = host.box
     await box.listAgents()
     box.spokenTurns = [turn]
+    let wrong = ToolCall(id: "w", name: "run_snippet", arguments: #"{"name":"usage","target":"left pane"}"#)
+    #expect(AgentToolbox.failure(await box.call(wrong)) != nil && host.commands.isEmpty)
     let call = ToolCall(id: "c", name: "run_snippet", arguments: #"{"name":"usage","target":"right pane"}"#)
     let result = await box.call(call)
     #expect(AgentToolbox.failure(result) == nil, "\(result)")
@@ -183,13 +285,16 @@ func aDirectPaneAddressCanComeBeforeOrAfterTheCommand(_ turn: String) async thro
 }
 
 @MainActor
-@Test(arguments: ["the current pane", "this pane", "the current shell", "this shell"])
-func aCommandCanNameTheCurrentPane(_ name: String) async throws {
+@Test(arguments: [
+    "Run usage in the current pane.", "Run usage in this pane.", "Run usage in the current shell.",
+    "Run usage in this shell.", "Run it in this pane.",
+])
+func aCommandCanNameTheCurrentPane(_ turn: String) async throws {
     let host = SplitHost()
     try host.useShells()
     let box = host.box
     await box.listAgents()
-    box.spokenTurns = ["Run usage in \(name)."]
+    box.spokenTurns = [turn]
     let wrong = await box.call(
         ToolCall(id: "w", name: "run_snippet", arguments: #"{"name":"usage","target":"right pane"}"#))
     #expect(AgentToolbox.failure(wrong) != nil && host.commands.isEmpty)

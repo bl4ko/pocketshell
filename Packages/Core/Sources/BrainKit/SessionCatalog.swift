@@ -582,16 +582,20 @@ public enum SessionResolver {
         case ordinal(Int), number(Int), last, next, previous
     }
 
+    static func panes(in sessions: [BrainSession], host: String, tab: String) -> [BrainSession] {
+        sessions.filter {
+            if case .herdrPane(host, _, tab, _) = $0.place { return true }
+            return false
+        }
+    }
+
     static func visibleSplit(in sessions: [BrainSession]) -> [BrainSession] {
         guard
             case .herdrTab(let host, _, let tab) = sessions.first(where: { $0.kind == .herdrTab && $0.isCurrent })?
                 .place
         else { return [] }
-        let panes = sessions.filter {
-            if case .herdrPane(host, _, tab, _) = $0.place { return true }
-            return false
-        }
-        return panes.count > 1 ? panes : []
+        let visible = panes(in: sessions, host: host, tab: tab)
+        return visible.count > 1 ? visible : []
     }
 
     static func positional(_ words: [String], in sessions: [BrainSession]) -> BrainSession? {

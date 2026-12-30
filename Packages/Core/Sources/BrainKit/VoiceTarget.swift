@@ -122,14 +122,24 @@ extension SessionToolbox {
                     || namesPane || words.contains("terminal") || words.contains("shell")
             else { return await body(session) }
             let panes = SessionResolver.visibleSplit(in: self.sessions)
-            guard !panes.isEmpty else { return await body(session) }
+            if panes.isEmpty {
+                guard session.isHerdr, words.contains("shell") else { return await body(session) }
+                guard self.resolvedTargetInfo(session).agent == nil else {
+                    return .done(
+                        Self.error("That pane runs an agent. Which shell should receive this? Nothing was typed."))
+                }
+            }
             guard !excludes, let address = SessionResolver.typingDestination(words),
                 let requested = self.typingSession(address, in: panes),
                 let destination = self.endpoint(requested)
             else {
+                // A single shell can be part of an order like “open a new shell and run ls”.
+                if panes.isEmpty && !excludes && session.isCurrent { return await body(session) }
                 return .done(Self.error("Which pane should receive this? Ask for its name or side. Nothing was typed."))
             }
-            guard self.endpoint(session) == destination else { return .done(Self.which(panes)) }
+            guard self.endpoint(session) == destination else {
+                return .done(Self.which(panes.isEmpty ? [requested] : panes))
+            }
             return await body(requested)
         }
     }
@@ -148,27 +158,34 @@ extension SessionToolbox {
         }
         let catalog = sessions
         let label = address.replacing(/^(?:the|my|that|this|an?)\s/, with: "")
-        if let terminal = label.wholeMatch(of: /(.+) (?:shell|terminal)/), terminal.1 != "empty" {
-            return namedTerminal(String(terminal.1), in: catalog)
+        if let terminal = label.wholeMatch(of: /(.+) (shell|terminal)/), terminal.1 != "empty" {
+            guard let named = namedTerminal(String(terminal.1), in: catalog),
+                terminal.2 != "shell" || named.agent == nil
+            else { return nil }
+            return named
         }
         // The general typing resolver groups a workspace with the first pane that receives its keys.
         let all = catalog.filter { $0.kind == .herdrPane }
         let matches: [BrainSession]
-        if let parent = address.wholeMatch(of: /(?:the )?(?:herdr )?(?:pane|split|shell|terminal) in (.+)/) {
+        if let parent = label.wholeMatch(of: /(?:herdr )?(pane|split|shell|terminal) in (.+)/) {
             guard
                 case .found(let group) = exact(
-                    String(parent.1), among: { [.herdrWorkspace, .herdrTab].contains($0.kind) })
+                    String(parent.2), among: { [.herdrWorkspace, .herdrTab].contains($0.kind) })
             else { return nil }
+            let children: [BrainSession]
             switch group.place {
+            case .tab(_, .herdr) where group.isCurrent && UserOrder.meansCurrent(String(parent.2)):
+                children = panes
             case .herdrTab(let host, _, let tab):
-                matches = SessionResolver.panes(in: all, host: host, tab: tab)
+                children = SessionResolver.panes(in: all, host: host, tab: tab)
             case .herdrWorkspace(let host, let workspace):
-                matches = all.filter {
+                children = all.filter {
                     if case .herdrPane(host, workspace, _, _) = $0.place { return true }
                     return false
                 }
             default: return nil
             }
+            matches = parent.1 == "shell" ? children.filter { $0.agent == nil } : children
         } else {
             matches = all.filter { SessionResolver.identifies($0, in: label) }
         }

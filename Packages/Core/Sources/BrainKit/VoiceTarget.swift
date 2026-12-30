@@ -8,12 +8,15 @@ extension SessionResolver {
         phrase.replacing(/\b(the )?right (?:now|away)\b/) { $0.1 == nil ? "now" : "the right" }
     }
 
+    private static func normalizedAddress(_ text: String) -> String {
+        AgentResolver.normalize(text.replacing(/['’]/, with: ""))
+    }
+
+    private static let typingLeads = UserOrder.leads.map { $0.map(normalizedAddress) }
+
     static func addressWords(in turn: String, excluding payload: String? = nil) -> [String] {
-        func phrase(_ text: String) -> String {
-            " " + AgentResolver.normalize(text.replacing(/['’]/, with: "")) + " "
-        }
-        var address = phrase(turn)
-        if let payload, let range = address.range(of: phrase(payload)) {
+        var address = " " + normalizedAddress(turn) + " "
+        if let payload, let range = address.range(of: " " + normalizedAddress(payload) + " ") {
             address.replaceSubrange(range, with: " ")
         }
         address = withoutTiming(address).replacing(/\ball right\b/, with: "")
@@ -23,8 +26,10 @@ extension SessionResolver {
     // Keep the entire destination. A side can describe a neighboring pane or one the user excluded.
     static func typingDestination(_ words: [String]) -> String? {
         var rest = words[...]
+        while let last = rest.last, ["please", "now", "then"].contains(last) { rest = rest.dropLast() }
+        if rest.suffix(2).elementsEqual(["for", "me"]) { rest = rest.dropLast(2) }
         while let first = rest.first, !paneSides.contains(first),
-            let lead = UserOrder.leads.first(where: rest.starts(with:))
+            let lead = typingLeads.first(where: rest.starts(with:))
         {
             rest = rest.dropFirst(lead.count)
             if rest.first == "and" { rest = rest.dropFirst() }
@@ -35,7 +40,6 @@ extension SessionResolver {
             let before = rest[..<verb].joined(separator: " ")
             let after = rest[(verb + 1)...].joined(separator: " ")
                 .replacing(/^(?:the )?(?:command|snippet)(?: |$)/, with: "")
-                .replacing(/(?:(?:^| )(?:now|please|then|for me))+$/, with: "")
             guard before.isEmpty || after.isEmpty else { return nil }
             address = before.isEmpty ? after : before
             if paneSides.contains(address) { return nil }
@@ -105,19 +109,22 @@ extension SessionToolbox {
             let words = SessionResolver.addressWords(in: turn, excluding: payload)
             let sides = SessionResolver.paneSides.intersection(words)
             let excludes = !UserOrder.elsewhere.isDisjoint(with: words)
-            guard
-                excludes || !sides.isEmpty
-                    || words.contains(where: { ["pane", "split", "terminal", "shell"].contains($0) })
+            let inSplit =
+                words.contains { ["pane", "split", "side"].contains($0) }
+                || (words.contains("one") && SessionResolver.statedKinds(words).isEmpty)
+            guard excludes || !sides.isEmpty || inSplit || words.contains("terminal") || words.contains("shell")
             else { return await body(session) }
             let panes = SessionResolver.visibleSplit(in: self.sessions)
             guard !panes.isEmpty else { return await body(session) }
             guard !excludes, let address = SessionResolver.typingDestination(words),
-                case .found(let requested) = self.exact(address, typing: true),
+                let requested = self.typingSession(address, in: panes),
                 let destination = self.endpoint(requested)
             else {
                 return .done(Self.error("Which pane should receive this? Ask for its name or side. Nothing was typed."))
             }
             let pane = panes.first(where: { self.endpoint($0) == destination })
+            // An exact catalog match for "pane 2" can be the window or tab with that number.
+            if inSplit, pane == nil { return .done(Self.which(panes)) }
             if !sides.isEmpty {
                 guard sides.count == 1, let side = pane?.paneSide, sides.contains(side)
                 else { return .done(Self.which(panes)) }
@@ -125,6 +132,14 @@ extension SessionToolbox {
             guard self.endpoint(session) == destination else { return .done(Self.which(panes)) }
             return await body(pane ?? requested)
         }
+    }
+
+    private func typingSession(_ address: String, in panes: [BrainSession]) -> BrainSession? {
+        if address.wholeMatch(of: /(?:this|(?:the )?current) shell/) != nil {
+            return panes.first { $0.isCurrent && $0.agent == nil }
+        }
+        guard case .found(let session) = exact(address, typing: true) else { return nil }
+        return session
     }
 
     func splitCloseQuestion(for agent: BrainAgent) -> String? {

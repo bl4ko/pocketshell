@@ -33,9 +33,18 @@ private final class SplitHost {
     var listing = split
     var commands: [String] = []
 
-    func useShells(zoomed: Bool = false, firstLabel: String? = nil) throws {
+    func snapshot() throws -> HerdrSnapshot {
         let rows = split.split(separator: "\n", maxSplits: 1)
-        var snapshot = try #require(Herdr.parseSnapshot(String(rows[1])))
+        return try #require(Herdr.parseSnapshot(String(rows[1])))
+    }
+
+    func load(_ snapshot: HerdrSnapshot) throws {
+        let data = try JSONEncoder().encode(["result": ["snapshot": snapshot]])
+        listing = split.prefix(while: { $0 != "\n" }) + "\n" + String(decoding: data, as: UTF8.self)
+    }
+
+    func useShells(zoomed: Bool = false, firstLabel: String? = nil) throws {
+        var snapshot = try snapshot()
         snapshot.agents = []
         snapshot.layouts?[0].zoomed = zoomed
         snapshot.panes?[0].label = firstLabel
@@ -67,8 +76,7 @@ private final class SplitHost {
                 snapshot.panes?.append(pane)
             }
         }
-        let data = try JSONEncoder().encode(["result": ["snapshot": snapshot]])
-        listing = rows[0] + "\n" + String(decoding: data, as: UTF8.self)
+        try load(snapshot)
     }
 
     lazy var box: AgentToolbox = {
@@ -137,6 +145,39 @@ func twoMatchingPanesDoNotDefaultToTheBusyCurrentOne(_ followUp: String) async t
     #expect(pending.question.contains("right"))
     _ = await box.perform(pending)
     #expect(host.commands.count == 1 && host.commands[0].contains("pane close 'w1:p2'"))
+}
+
+@MainActor
+@Test(arguments: [
+    "Run ls in the shell.", "Run ls in the empty shell.", "Run ls in that shell.", "Run it in the shell.",
+])
+func theShellMeansOnlyTheSoleShell(_ turn: String) async throws {
+    let host = SplitHost()
+    var snapshot = try host.snapshot()
+    snapshot.agents.removeLast()
+    snapshot.panes?[1].agent = nil
+    snapshot.panes?[1].status = .unknown
+    try host.load(snapshot)
+    let box = host.box
+    await box.listAgents()
+    box.spokenTurns = [turn]
+    func send(_ side: String) async -> String {
+        let args = AgentToolbox.json(["target": "\(side) pane", "text": "ls", "enter": true])
+        return await box.call(ToolCall(id: "c", name: "send_text", arguments: args))
+    }
+    #expect(AgentToolbox.failure(await send("left")) != nil && box.gate.pending == nil)
+    let result = await send("right")
+    #expect(
+        box.gate.pending?.action == .session(.send(target: "herdr-pane:default:w1:p2", text: "ls", enter: true)),
+        "\(result)")
+    box.gate.cancel()
+    snapshot.agents.removeAll()
+    snapshot.panes?[0].agent = nil
+    snapshot.panes?[0].status = .unknown
+    try host.load(snapshot)
+    await box.listAgents()
+    #expect(AgentToolbox.failure(await send("right")) != nil && box.gate.pending == nil)
+    #expect(host.commands.isEmpty)
 }
 
 @MainActor

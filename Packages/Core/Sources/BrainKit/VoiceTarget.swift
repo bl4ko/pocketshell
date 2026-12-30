@@ -101,7 +101,7 @@ extension SessionResolver {
         }
         let label = name.replacing(/(?:^| )(?:herdr )?(?:pane|split|side|one)$/, with: "")
         if label.isEmpty { return side != nil }
-        if pane.agent == nil, label.wholeMatch(of: /(?:empty )?(?:shell|terminal)|empty/) != nil { return true }
+        if label.wholeMatch(of: /(?:empty )?(?:shell|terminal)|empty/) != nil { return pane.agent == nil }
         return [pane.name, pane.aka, pane.agent].compactMap { $0 }.map(AgentResolver.normalize).contains(label)
     }
 }
@@ -147,7 +147,8 @@ extension SessionToolbox {
             return panes.first { $0.paneSide == side && SessionResolver.identifies($0, by: side, in: address) }
         }
         let catalog = sessions
-        if let terminal = address.wholeMatch(of: /(?:(?:the|my) )?(.+) (?:shell|terminal)/) {
+        let label = address.replacing(/^(?:the|my|that|this|an?)\s/, with: "")
+        if let terminal = label.wholeMatch(of: /(.+) (?:shell|terminal)/), terminal.1 != "empty" {
             return namedTerminal(String(terminal.1), in: catalog)
         }
         // The general typing resolver groups a workspace with the first pane that receives its keys.
@@ -169,7 +170,7 @@ extension SessionToolbox {
             default: return nil
             }
         } else {
-            matches = all.filter { SessionResolver.identifies($0, in: address) }
+            matches = all.filter { SessionResolver.identifies($0, in: label) }
         }
         return matches.count == 1 ? matches.first : nil
     }

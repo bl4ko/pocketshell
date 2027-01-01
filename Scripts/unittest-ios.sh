@@ -2,11 +2,21 @@
 set -eu
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-SIM=${PS_TEST_SIM:-iPhone 17 Pro}
+BUILD=${PS_BUILD_DIR:-$REPO/DerivedData}
 . "$REPO/Scripts/uitest-host.sh"
+if [ "${1:-}" = "--catalyst" ]; then
+    shift
+    reserve_test_host --supervise "$REPO/Scripts/unittest-ios.sh" --catalyst "$@"
+    cd "$REPO/Packages/Core"
+    if [ -n "$host_jobs" ]; then set -- -jobs "$host_jobs" -parallel-testing-enabled NO "$@"; fi
+    exec xcodebuild test "$@" \
+        -scheme Core-Package \
+        -destination 'platform=macOS,variant=Mac Catalyst' \
+        -derivedDataPath "$BUILD/dd-core-catalyst"
+fi
+SIM=${PS_TEST_SIM:-iPhone 17 Pro}
 reserve_test_host --simulator "$SIM" "$REPO/Scripts/unittest-ios.sh" "$@"
 require_simulator_fallback
-BUILD=${PS_BUILD_DIR:-$REPO/DerivedData}
 PICK=$(xcrun simctl list -j devices available | jq -r --arg name "$SIM" --arg os "${PS_TEST_SIM_OS:-}" '
     [.devices | to_entries | sort_by(.key) | reverse[]
         | select(.key | test("SimRuntime\\.iOS-"))

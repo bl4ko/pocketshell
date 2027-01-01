@@ -1,61 +1,62 @@
+import Foundation
 import LockKit
-import XCTest
+import Testing
 
-final class AppLockGateTests: XCTestCase {
-    func testDisabledNeverLocks() {
+@Suite struct AppLockGateTests {
+    @Test func disabledNeverLocks() {
         var gate = AppLockGate(enabled: false)
         gate.appLaunched()
-        XCTAssertFalse(gate.isLocked)
+        #expect(!gate.isLocked)
         gate.appBackgrounded(at: Date(timeIntervalSince1970: 0))
         gate.appActivated(at: Date(timeIntervalSince1970: 10_000))
-        XCTAssertFalse(gate.isLocked)
+        #expect(!gate.isLocked)
     }
 
-    func testEnabledLocksOnLaunch() {
+    @Test func enabledLocksOnLaunch() {
         var gate = AppLockGate(enabled: true)
         gate.appLaunched()
-        XCTAssertTrue(gate.isLocked)
+        #expect(gate.isLocked)
     }
 
-    func testUnlockClearsLock() {
+    @Test func unlockClearsLock() {
         var gate = AppLockGate(enabled: true)
         gate.appLaunched()
         gate.unlock()
-        XCTAssertFalse(gate.isLocked)
+        #expect(!gate.isLocked)
     }
 
-    func testActivateWithinGraceStaysUnlocked() {
+    @Test func activateWithinGraceStaysUnlocked() {
         var gate = AppLockGate(enabled: true, gracePeriod: 60)
         gate.appLaunched()
         gate.unlock()
         gate.appBackgrounded(at: Date(timeIntervalSince1970: 100))
         gate.appActivated(at: Date(timeIntervalSince1970: 130))
-        XCTAssertFalse(gate.isLocked)
+        #expect(!gate.isLocked)
     }
 
-    func testActivateAfterGraceLocks() {
+    @Test func activateAfterGraceLocks() {
         var gate = AppLockGate(enabled: true, gracePeriod: 60)
         gate.appLaunched()
         gate.unlock()
         gate.appBackgrounded(at: Date(timeIntervalSince1970: 100))
         gate.appActivated(at: Date(timeIntervalSince1970: 161))
-        XCTAssertTrue(gate.isLocked)
+        #expect(gate.isLocked)
     }
 
-    func testZeroGraceLocksImmediately() {
+    @Test func zeroGraceLocksImmediately() {
         var gate = AppLockGate(enabled: true)
         gate.appLaunched()
         gate.unlock()
         gate.appBackgrounded(at: Date(timeIntervalSince1970: 100))
         gate.appActivated(at: Date(timeIntervalSince1970: 100.5))
-        XCTAssertTrue(gate.isLocked)
+        #expect(gate.isLocked)
     }
 
-    func testActivateWithoutBackgroundKeepsState() {
+    @Test func activateWithoutBackgroundKeepsState() {
         var gate = AppLockGate(enabled: true)
         gate.appLaunched()
         gate.unlock()
         gate.appActivated(at: Date(timeIntervalSince1970: 500))
-        XCTAssertFalse(gate.isLocked)
+        #expect(!gate.isLocked)
     }
 }

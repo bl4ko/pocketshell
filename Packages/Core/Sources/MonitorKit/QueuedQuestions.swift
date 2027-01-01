@@ -1,6 +1,5 @@
 import Foundation
 
-/// Codex keeps working on a question asked with `request_user_input_async` and parks it above the composer.
 public enum QueuedQuestions {
     public static func collapsed(in screen: String) -> Int? {
         let lines = screen.components(separatedBy: "\n").map(InteractivePrompt.clean).filter { !$0.isEmpty }.suffix(30)

@@ -1,6 +1,5 @@
 import Foundation
 
-/// Whether a phrase needs an answer, and whether the live voice's words can be one.
 enum OpenQuestion {
     static func asks(_ phrase: String) -> Bool {
         guard !OpenThought.isOpen(phrase), !isGreeting(phrase) else { return false }
@@ -9,9 +8,7 @@ enum OpenQuestion {
         return last.isQuestion || last.clauses.contains(where: UserOrder.startsAsQuestion)
     }
 
-    /// Only a greeting or a sound that the words were heard, also when nothing was said.
     static func isGreeting(_ text: String) -> Bool {
-        // Digits count: "25." is an answer.
         var rest = text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)[...]
         while !rest.isEmpty {
             guard let phrase = greetings.first(where: rest.starts(with:)) else { return false }

@@ -19,8 +19,6 @@ struct SSHAddressAttempts {
 
     mutating func next() -> Attempt? { remaining.popFirst() }
 
-    // A LAN address may silently drop traffic on cellular. Let the VPN address go next,
-    // then give a slow network the rest of its TCP budget if no alternate worked.
     mutating func retryIfTimedOut(_ attempt: Attempt, error: Error) {
         guard attempt.timeout == Self.firstTry, case ChannelError.connectTimeout = error else { return }
         remaining.append(Attempt(hostname: attempt.hostname, timeout: Self.fullTimeout - Self.firstTry))

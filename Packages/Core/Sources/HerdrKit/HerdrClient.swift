@@ -1,24 +1,19 @@
 import Foundation
 import Models
 
-/// Herdr has one saved machine selection per host, and every new client starts on it. A PocketShell client gets its
-/// own state folder instead: it always starts on its own server, and the selection file there says what it shows.
 enum HerdrClient {
     struct Shown: Equatable {
         var machineID: String?
-        /// The client had to start its server, so it uses the host's shared selection. A new attach gets its own.
         var isShared = false
     }
 
     private static let state = "${XDG_STATE_HOME:-$HOME/.local/state}"
 
-    /// The private state home goes only to a client of a running server: a server started with it would pass it on to
-    /// every pane.
     static func attachCommand(herdr: String, tag: String) -> String {
         script(
             """
             clients="\(state)/pocketshell/herdr"; real="\(state)/herdr"
-            for old in "$clients"/*.*; do
+            for old in "$clients/"*.*; do
               [ -d "$old" ] && ! kill -0 "${old##*.}" 2>/dev/null && rm -rf "$old"
             done
             own="$clients/\(tag).$$"
@@ -51,8 +46,6 @@ enum HerdrClient {
             """)
     }
 
-    /// Splits the line of `shownCommand` from the output of the command that ran after it. Nil when the line is
-    /// missing or belongs to an earlier client.
     static func parseShown(_ output: String, tag: String) -> (shown: Shown, rest: String)? {
         let prefix = "@@shown:\(tag):"
         guard let start = output.range(of: prefix)?.upperBound,
@@ -70,8 +63,6 @@ enum HerdrClient {
     private static func script(_ body: String) -> String { "sh -c \(Herdr.shellQuote(body))" }
 }
 
-/// What the Herdr client of one tab shows. The client can switch to a saved machine by itself (its own sidebar), and
-/// then every control has to follow it, or bring it back.
 @MainActor
 public final class HerdrScreen {
     public typealias Exec = @MainActor (String) async -> String?
@@ -82,9 +73,7 @@ public final class HerdrScreen {
         case failed(String)
     }
 
-    /// The server the tab belongs to.
     public private(set) var own: HerdrServer?
-    /// The saved machine that a client of `own` shows instead of it.
     public private(set) var machine: HerdrMachine?
     private var tag: String?
     private var resolved: (id: String, machine: HerdrMachine?)?
@@ -105,27 +94,23 @@ public final class HerdrScreen {
         return own.machine == nil ? HerdrClient.attachCommand(herdr: command, tag: tag) : command
     }
 
-    /// True once when the client uses the host's shared selection and that is a machine.
     public func takeNeedsPrivateClient() -> Bool {
         guard isShared, machine != nil, !leftShared else { return false }
         leftShared = true
         return true
     }
 
-    /// Runs `command` and reads what the client shows in the same round trip. Nil when either is unknown.
     public func read(_ command: String, exec: Exec) async -> String? {
         guard let tag else { return await exec(command) }
         if let output = await exec("\(HerdrClient.shownCommand(tag: tag)); (\(command)) || true") {
             return await note(output, tag: tag, exec: exec)
         }
-        // A machine that does not answer must not hide that the client left it.
         if machine != nil, let output = await exec(HerdrClient.shownCommand(tag: tag)) {
             _ = await note(output, tag: tag, exec: exec)
         }
         return nil
     }
 
-    /// Focuses something on `target` and makes sure that this tab shows it.
     public func jump(
         to target: HerdrServer, _ command: String, exec: Exec, reattach: @MainActor () async -> Bool
     ) async -> Jump {
@@ -158,7 +143,6 @@ public final class HerdrScreen {
                 found = resolved.machine
             } else {
                 guard let list = await exec(Herdr.listMachinesCommand()) else { return nil }
-                // Herdr itself falls back to its own server when the selected machine is gone or disabled.
                 found = Herdr.parseMachines(list).first { $0.id == id }
             }
         }

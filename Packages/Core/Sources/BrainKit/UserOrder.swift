@@ -20,7 +20,6 @@ public enum UserOrder {
 
     public static let stopWindow: TimeInterval = 3
 
-    // Fails closed: only a clause that starts with the verb, after a known lead-in, is an order. The rest is asked.
     static func gives(_ verb: Verb, in turn: String) -> Bool {
         var ordered = false
         var opening = true
@@ -63,7 +62,6 @@ public enum UserOrder {
         return sentences + [(clauses, false)]
     }
 
-    /// `pool` holds the agents the order can be about: "interrupt it" means the only one that works.
     static func names(
         _ agent: BrainAgent, among agents: [BrainAgent], pool: (BrainAgent) -> Bool = { _ in true }, in turn: String
     ) -> Bool {
@@ -104,7 +102,6 @@ public enum UserOrder {
         [AgentKind.claude, .codex].contains { namesKind($0.rawValue, in: turn) }
     }
 
-    /// A short answer to "Claude or Codex?" that completes the order in the turn before.
     static func isDetail(_ turn: String) -> Bool {
         let said = ConfirmationGate.words(turn)
         return said.count <= 8 && !turn.contains("?") && !questions.contains(said.first ?? "")

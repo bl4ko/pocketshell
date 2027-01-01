@@ -53,7 +53,6 @@ public struct KeyboardSlide: Equatable {
         let visible = caret.viewHeight - pinnedInset
         guard pinsHeader, bottom > visible, caret.lineHeight > 0 else { return max(0, overlap) }
 
-        // Keep the first row below the header whole while allowing smooth motion between rows.
         func rows(_ height: CGFloat) -> CGFloat {
             ((height + 2 * caret.viewHeight.ulp) / caret.lineHeight).rounded(.down)
         }

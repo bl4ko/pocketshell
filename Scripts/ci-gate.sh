@@ -146,6 +146,14 @@ run Scripts/uitest-test.sh || fail "Scripts/uitest-test.sh"
 step "ship script test"
 run python3 -I Scripts/asc-compliance-test.py || fail "Scripts/asc-compliance-test.py"
 
+step "comment check"
+run python3 -I Scripts/comment-check.py || fail "Scripts/comment-check.py"
+
+if command -v node >/dev/null 2>&1; then
+    step "relay worker test"
+    run node --test Relay/worker.test.js || fail "node --test Relay/worker.test.js"
+fi
+
 step "swift format lint"
 run lint || fail "swift format lint --strict"
 

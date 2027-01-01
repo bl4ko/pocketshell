@@ -1,2 +1,0 @@
-pocketshellUITests/SmokeUITests/testJapaneseImeComposesInlineAtTheCaret needs a Japanese keyboard in the phone's Settings
-pocketshellUITests/SmokeUITests/testKeyboardShortcutPanelTakesTheThemeKeyboardColor the phone draws the keyboard glass neutral grey, 6 levels from the theme colour

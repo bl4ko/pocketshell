@@ -303,8 +303,6 @@ public final class SessionToolbox {
         ingested ? SessionCatalog.snapshot(sessions) : nil
     }
 
-    /// Whether a session here has this name. With a machine label in it, every word must be in the name of the session,
-    /// such as "the laptop tab" for a tab attached to that machine.
     func shows(_ name: String, machines: [String]) -> Bool {
         let key = AgentResolver.normalize(name)
         let words = OtherAgents.words(key).subtracting(OtherAgents.fillers)

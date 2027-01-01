@@ -1,6 +1,4 @@
 #!/bin/sh
-# uitest.sh [xcodebuild arguments]   the UI tests on the simulator
-# uitest.sh --phone COMMAND...       the same test servers for a reserved USB phone (IOS_UDID), then COMMAND
 set -eu
 
 PHONE=
@@ -324,7 +322,6 @@ tmux new-session -d -s "$KBSLIDE_SESSION" -n kbslide "env PS1='kb\$ ' /bin/sh"
 
 if command -v herdr >/dev/null; then
     HERDR_SELECT="psh-uitest-sel-$$"
-    # Herdr starts agents in the pane's interactive shell. Only the fixture may answer to "codex".
     HERDR_BIN=$(command -v herdr)
     cat > "$DIR/herdr.toml" << 'EOF'
 onboarding = false
@@ -419,9 +416,6 @@ boot_sim() {
     return 1
 }
 boot_sim "$UDID"
-xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array \
-    "en_US@sw=QWERTY;hw=Automatic" "ja_JP-Romaji@sw=Japanese-Romaji;hw=Automatic" \
-    "ko_KR@sw=Korean 2-set;hw=Automatic" 2>/dev/null || true
 xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false \
     2>/dev/null || true
 xcrun simctl spawn "$UDID" launchctl stop com.apple.SpringBoard 2>/dev/null || true

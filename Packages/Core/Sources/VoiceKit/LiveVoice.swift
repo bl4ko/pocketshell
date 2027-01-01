@@ -2,20 +2,16 @@
     @preconcurrency import AVFoundation
     import Foundation
 
-    /// A voice that talks with the user on its own and also says what the app hands it.
     @MainActor
     public protocol LiveTalker: AnyObject {
         var isLive: Bool { get }
         var onDelegation: (() -> Void)? { get set }
-        /// While on, the app answers the user and the voice's own words are not heard.
         var isYielding: Bool { get set }
         func share(_ facts: String)
         func wake()
         func setMuted(_ on: Bool)
         func chime()
-        /// Reports the part of the current text that was already spoken, before `stop()` cuts it.
         func reportSpoken()
-        /// During `.heard` and `.idle` of this voice: how long ago its last sound ended. 0 at any other time.
         var lag: TimeInterval { get }
     }
 
@@ -84,7 +80,6 @@
             return "Read the following exactly, without an introduction or explanation: <say>\(clean)</say>"
         }
 
-        /// Lowercased words, numbers spelled out: a transcript may write "tab two" for "tab 2".
         static func words(_ text: String) -> [String] {
             text.lowercased().split { !$0.isLetter && !$0.isNumber }.flatMap { word -> [String] in
                 guard let number = Int(word) else { return [String(word)] }
@@ -100,25 +95,20 @@
             return formatter
         }()
 
-        /// Whether `said` is `text` and nothing else: "I am not closing Claude" is not "Closing Claude".
         static func isSame(_ said: String, as text: String) -> Bool {
             words(said).joined() == words(text).joined()
         }
 
         static func letters(_ text: String) -> String { words(text).joined() }
 
-        /// The part of a cut text that was not said yet. Letters, because a transcript can split or join words, but
-        /// matched from word to word: the "not" of a new sentence is not the start of "notes".
         struct CutRest {
             private let letters: Substring
-            /// Where a word starts, and the end.
             private let borders: Set<Int>
 
             init(_ text: String, said: String) {
                 let words = GPTLive.words(text)
                 let all = words.joined()
                 let said = GPTLive.letters(said)
-                // The same text can be read again at once, so its beginning is not part of the rest.
                 let skipped = all.hasPrefix(said) ? said.count : 0
                 letters = all.dropFirst(skipped)
                 var borders: Set<Int> = [0]
@@ -130,20 +120,15 @@
                 self.borders = borders
             }
 
-            /// Whether `said` is somewhere in the rest. Its last word can be incomplete.
             func contains(_ said: String) -> Bool { borders.contains { letters.dropFirst($0).hasPrefix(said) } }
 
-            /// Whether `said` is exactly the next words.
             func begins(with said: String) -> Bool { letters.hasPrefix(said) && borders.contains(said.count) }
         }
 
-        /// The least time a voice needs to say `text`: nobody speaks 20 letters in a second.
         static func shortestSpeech(_ text: String) -> TimeInterval {
             Double(words(text).joined().count) / 20
         }
 
-        /// How much of `text` was said, in order, and whether that includes its last word. Names such as "web|tools"
-        /// are read as one word, so the words are looked up in the speech without its spaces.
         static func coverage(of text: String, in said: String) -> (share: Double, reachedEnd: Bool) {
             let wanted = words(text)
             guard !wanted.isEmpty else { return (1, true) }
@@ -162,7 +147,6 @@
             return (Double(found) / Double(wanted.count), last)
         }
 
-        /// One append holds at most 500 tokens.
         static func chunks(_ text: String, limit: Int = 900) -> [String] {
             var chunks: [String] = []
             for word in text.split(separator: " ", omittingEmptySubsequences: true) {
@@ -179,13 +163,11 @@
         }
     }
 
-    /// The microphone side: called on the audio thread, sends silence while muted so the session timeline keeps running.
     final class LiveMicrophone: @unchecked Sendable {
         private let lock = NSLock()
         private let resampler = PCM16Resampler(sampleRate: GPTLive.rate)
         private var muted = false
         private var send: (@Sendable (SocketMessage) -> Void)?
-        /// What the user said while the session opened, nil when it is not kept.
         private var early: Data?
         private static let second = Int(GPTLive.rate) * 2
 
@@ -247,22 +229,17 @@
         public var onFailure: ((SonioxError, [Utterance], Int?) -> Void)?
         public var onDelegation: (() -> Void)?
         public var history: @MainActor () -> [LiveHistoryItem] = { [] }
-        /// Removes secrets from every text that leaves the device.
         public var scrub: @MainActor (String) -> String = { $0 }
         public private(set) var isSpeaking = false
         public private(set) var lastError: String?
-        /// Gaps in the sound, for the conversation log.
         public var onNotice: ((String) -> Void)?
 
         static let voiced: Float = 0.0046
-        /// Seconds of received silence that are still played after speech.
         static let hang: TimeInterval = 0.5
         static let segmentGap: TimeInterval = 0.6
-        /// Received silence that ends what was cut: a text of the app has pauses of its own, the voice's words are shorter.
         static let cutGap: TimeInterval = 0.7
         static let ownCutGap: TimeInterval = 0.4
         static let wordsWithoutSound: TimeInterval = 1.5
-        /// The sound arrives in 100 ms pieces in real time, so without a cushion every late piece is a gap.
         static let firstCushion: TimeInterval = 0.2
         static let maxCushion: TimeInterval = 0.5
         static let stallTimeout: TimeInterval = 2.5
@@ -278,9 +255,7 @@
         static let maxBacklog = 250
 
         private struct Item {
-            /// Without secrets, as it is sent.
             var text: String
-            /// As the app wrote it: the brain compares what was heard with its own text.
             var original: String
             var reply: Int?
 
@@ -291,17 +266,13 @@
             var item: Item
             var since: TimeInterval
             var said = ""
-            /// Seconds of voiced audio that the player finished.
             var played: TimeInterval = 0
         }
 
-        /// The rest of a cut text still arrives for a while and must not be heard.
         private struct Cut {
-            /// Nil for the voice's own words.
             var rest: GPTLive.CutRest?
             var gap: TimeInterval
             var words = ""
-            /// Words since the last sound: they belong to what comes next.
             var fresh = ""
         }
 
@@ -327,14 +298,12 @@
         private var streaming: (text: String, reply: Int)?
         private var segment = ""
         private var segmentOpen = false
-        /// The end of `segment` that had no sound yet.
         private var soundless = ""
         private var cut: Cut?
         private var withdrawn: [String] = []
         private var lastVoiced: TimeInterval = -.infinity
         private var lastUse: TimeInterval = 0
         private var lastReceived: TimeInterval = -.infinity
-        /// Seconds of silence received since the last voiced sound. Unlike the clock it does not count a late piece.
         private(set) var silence: TimeInterval = .infinity
         private var playing = 0
         private var voicedPlaying = 0
@@ -465,7 +434,6 @@
             var said = ((active?.said ?? "") + " " + segment).trimmingCharacters(in: .whitespacesAndNewlines)
             guard let active, let reply = active.item.reply else {
                 if let active, voicedPlaying == 0, silence > 0, wasSpoken(active, said: said) {
-                    // A quick answer comes before the quiet that ends the text.
                     lag = max(0, clock() - lastVoiced)
                     onEvent?(.heard(active.item.original + " ", reply: nil))
                     lag = 0
@@ -475,7 +443,6 @@
                 return
             }
             if said.isEmpty, active.played > 0 || segmentOpen {
-                // The sound is ahead of its transcript.
                 said = active.item.text.split(separator: " ").prefix(2).joined(separator: " ")
             }
             guard !said.isEmpty else { return }
@@ -506,7 +473,6 @@
         }
 
         private func sayNext() {
-            // Its own words must be over: their sound would count as the sound of the text.
             guard link == .ready, active == nil, !segmentOpen, !queue.isEmpty, !ownWordsArrive else { return }
             let item = queue.removeFirst()
             active = Active(item: item, since: clock())
@@ -515,14 +481,12 @@
             send("session.instructions.append", content: GPTLive.read(item.text))
         }
 
-        /// The server sends each word up to 0.3 s before its sound, so words without sound announce more of it.
         private var ownWordsArrive: Bool {
             guard let cut, cut.rest == nil else { return false }
             return silence < (cut.fresh.isEmpty ? cut.gap : Self.wordsWithoutSound)
                 && clock() - lastReceived <= Self.stallTimeout
         }
 
-        /// The app answers and has no text to read yet, so everything that arrives is the voice's own.
         private var dropsOwnWords: Bool { isYielding && active == nil }
 
         private func cutOwnWords() {
@@ -570,12 +534,10 @@
 
         private func closeSegmentIfQuiet(_ now: TimeInterval) {
             let quiet = voicedPlaying == 0 ? now - lastVoiced : 0
-            // No sound at all is a stalled connection, not the end of the words.
             let ended = silence >= Self.hang || now - lastReceived > Self.stallTimeout
             if segmentOpen, quiet > Self.segmentGap, ended {
                 segmentOpen = false
                 noteGaps()
-                // Own words without their sound belong to the next sentence: a lost "not" would make it the text.
                 let next = active == nil ? soundless : ""
                 let said = segment.dropLast(next.count).trimmingCharacters(in: .whitespacesAndNewlines)
                 segment = next
@@ -607,8 +569,6 @@
                     active = nil
                     onEvent?(.heard(current.said + " ", reply: reply))
                 } else if retold.insert(current.item.text).inserted {
-                    // Other words are never reported as heard: an action may wait for the text. The brain says a text
-                    // with an action again; only a text that stopped part way is always read again.
                     active = nil
                     if !close { queue.insert(current.item, at: 0) }
                     onEvent?(.said(current.said.trimmingCharacters(in: .whitespacesAndNewlines)))
@@ -631,7 +591,6 @@
 
         private func open() {
             guard link != .connecting, link != .ready else { return }
-            // After a lost connection the brain answered what was said meanwhile.
             if link != .failed { microphone.keep() }
             link = .connecting
             linkSince = clock()
@@ -680,7 +639,6 @@
             tasks = []
             guard let closing else { return }
             Task.detached {
-                // The close message ends the paid session; give it a moment before the socket goes away.
                 try? await Task.sleep(for: .seconds(1))
                 sender?.cancel()
                 closing.close()
@@ -759,7 +717,6 @@
                 onEvent?(.saying(delta))
             case "session.delegation.created":
                 if let id = (event["delegation"] as? [String: Any])?["id"] as? String {
-                    // Any append on the delegation cancels the automatic "let me check".
                     outbox?.push(
                         .text(
                             SonioxJSON.string([
@@ -792,15 +749,12 @@
             cut = Cut(rest: text.map { .init($0, said: said) }, gap: text == nil ? Self.ownCutGap : Self.cutGap)
         }
 
-        /// The words after a cut that are not the cut text anymore, nil while they still are.
         private func newWords(after cut: Cut, _ delta: String) -> String? {
             if silence >= cut.gap, !dropsOwnWords { return cut.fresh + delta }
             let words = cut.words + delta
             self.cut?.words = words
             self.cut?.fresh += delta
             guard let rest = cut.rest, !rest.contains(GPTLive.letters(words)) else { return nil }
-            // The new text can follow without a pause. Only the next words of the cut text may be left out before it:
-            // any other word, such as a "not", must stay, or the text would count as heard.
             let spoken = words.split(separator: " ")
             let start = active.flatMap { next in
                 spoken.indices.first {
@@ -825,7 +779,6 @@
                 guard voiced else { return }
                 guard before >= cut.gap, !dropsOwnWords else {
                     self.cut?.fresh = ""
-                    // The next text waits for its turn: its time to begin starts after the old one.
                     lastVoiced = now
                     return
                 }

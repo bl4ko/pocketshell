@@ -1,6 +1,5 @@
 import XCTest
 
-/// Drawn colours of a list row with an icon and a text, read from its screenshot.
 @MainActor
 struct RowInk {
     let icon: [UInt8]
@@ -28,7 +27,6 @@ struct RowInk {
             counts[Array(bytes[index..<index + 3]), default: 0] += 1
         }
         let background = counts.max { $0.value < $1.value }?.key ?? [0, 0, 0]
-        // Rounded row corners show the screen behind the row, so only the middle rows count.
         let strongest = (0..<width).map { x in
             (height / 4..<height * 3 / 4).map { y in
                 Array(bytes[(y * width + x) * 4..<(y * width + x) * 4 + 3])
@@ -46,7 +44,6 @@ struct RowInk {
         text = ink(inked.filter { $0 >= gap?.1 ?? 0 })
     }
 
-    /// Drawn height in points of each run of touching letters, from left to right.
     static func glyphHeights(_ element: XCUIElement, from leading: CGFloat = 0) -> [CGFloat] {
         let image = element.screenshot().image
         guard let source = image.cgImage else { return [] }

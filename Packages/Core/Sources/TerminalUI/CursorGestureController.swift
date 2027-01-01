@@ -80,7 +80,6 @@
                 }
             case .changed:
                 if selecting {
-                    // A second hold near a handle is still a word press until the finger drags.
                     updateSelection(in: view, at: point, windowPoint: windowPoint)
                     return
                 }

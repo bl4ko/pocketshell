@@ -1,13 +1,10 @@
 public struct FormPalette: Equatable, Sendable {
-    /// `secondarySystemGroupedBackground`: base, in a sheet, and in a sheet with Increase Contrast.
     static let darkSystemRows = ["1c1c1e", "2c2c2e", "363638"]
     static let lightSystemRows = ["ffffff"]
-    /// `secondaryLabel`, drawn at 60 percent.
     static let darkSystemSecondary = "ebebf5"
 
     public let row: String
     public let hint: String
-    /// Section titles and notes on the page, outside the rows.
     public let note: String
 
     public init(theme: TerminalTheme) {

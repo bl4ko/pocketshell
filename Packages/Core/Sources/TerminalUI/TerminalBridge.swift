@@ -138,7 +138,6 @@
             guard gate.isLive, let view, view.isAlternateScreen, view.terminal.focusReporting, let sendToHost else {
                 return false
             }
-            // Herdr ignores duplicate focus-in reports. A transition reclaims the shared tab's size for this client.
             sendToHost(Data(view.terminal.encodeFocus(false) + view.terminal.encodeFocus(true)))
             return true
         }

@@ -33,7 +33,6 @@ public struct HerdrViewport: Equatable, Sendable {
         return (size.cols - area.width + rect.x, size.rows - area.height + rect.y)
     }
 
-    // The middle of a narrow phone can fall inside Herdr's expanded sidebar.
     public func wheelCell(in size: (cols: Int, rows: Int)) -> (col: Int, row: Int)? {
         guard singlePane, let origin = origin(in: size), rect.width > 2, rect.height > 2 else { return nil }
         return (origin.x + rect.width / 2, origin.y + rect.height / 2)
@@ -51,7 +50,6 @@ public struct HerdrViewport: Equatable, Sendable {
         let prior = previous
         previous = nil
         guard let (x, top) = origin(in: size) else { return false }
-        // Layout is client-sized before the PTY follows. A bordered pane reserves a row at each edge.
         let height = pane.scroll?.viewportRows ?? rect.height
         guard height > 0, height == rect.height || height == rect.height - 2 else { return false }
         let y = top + (rect.height - height) / 2
@@ -74,7 +72,6 @@ public struct HerdrViewport: Equatable, Sendable {
             }
         }
         previous = current
-        // A spinner can move between reads. A stable mismatch, even one title beside a shared footer, vetoes the match.
         return matches > current.differences.count
             && current.differences.allSatisfy { row, difference in
                 guard let prior, prior.viewport == self, let old = prior.differences[row] else { return false }

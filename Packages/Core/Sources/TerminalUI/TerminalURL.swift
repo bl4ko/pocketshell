@@ -22,7 +22,6 @@ public enum TerminalURL {
         let lines = (0..<screen.rows).lazy.map(screen.line)
         guard let raw = find(lines: lines, wrapped: wrapped, row: row, column: offset) else { return nil }
 
-        // A multiplexer can erase the wrap flag. Never launch just the prefix of a bare URL.
         let next = logicalRows(row, in: 0..<screen.rows, wrapped: wrapped).upperBound
         if next < screen.rows {
             let pane = SplitPanes.columns(screen, containing: column) ?? 0...(screen.cols - 1)
@@ -44,8 +43,6 @@ public enum TerminalURL {
             return screen.cells[(base + pane.lowerBound)...(base + pane.upperBound)]
         }
 
-        // Herdr repaints the continuation at the pane edge and can leave one padding cell.
-        // Only reconstruct an unmarked wrap inside a fully delimited, underlined address.
         func padding(after row: Int) -> Int? {
             guard row + 1 < screen.rows else { return nil }
             if wrapped.indices.contains(row + 1), wrapped[row + 1] { return 0 }

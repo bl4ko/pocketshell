@@ -1,5 +1,3 @@
-"""uitest-servers-test.py FILES_PORT ECHO_PORT: the file server and the USB tunnel, against a fake usbmuxd."""
-
 import json
 import os
 import plistlib
@@ -108,7 +106,6 @@ class TunnelTests(unittest.TestCase):
                     client.sendall(data)
 
     def phone(self, connect_result=0):
-        """The phone's end of the next connection that the tunnel opens."""
         link, _ = self.mux.accept()
         link.settimeout(10)
         for reply in (

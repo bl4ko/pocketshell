@@ -1,7 +1,6 @@
 import Foundation
 import XCTest
 
-/// Files on the Mac that runs the test sshd, read through `Scripts/uitest-files.py`: a phone has its own `/tmp`.
 enum HostFiles {
     static func contents(_ path: String) -> Data? {
         send("GET", "file", path)

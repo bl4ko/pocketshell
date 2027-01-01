@@ -158,7 +158,6 @@ public enum Tmux {
     static let tmux = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" tmux"
 
     public static func listWindowsCommand(session: String) -> String {
-        // Without -u, tmux in the C locale substitutes an underscore for the field-separating tab.
         "\(tmux) -u list-windows -t \(shellQuote(session)) -F "
             + "'#{window_index}|#{window_id}|#{window_active}|#{pane_current_command}|#{host}|#{pane_title}\t#{window_name}'"
     }
@@ -242,7 +241,6 @@ public enum Tmux {
                 "set-option -gu @psh-command",
             ].joined(separator: " ; "))
 
-    // tmux expands formats in names and paths, but passes a run of hashes before a style bracket through.
     private static func formatLiteral(_ value: String) -> String {
         value.replacing(/#+\[?/) { match in
             let run = String(match.0)
@@ -639,7 +637,6 @@ public enum Tmux {
             if path.hasPrefix("~/") { return "\"$HOME\"" + shellQuote(String(path.dropFirst())) }
             return shellQuote(path)
         }
-        // tmux silently falls back to the home directory if it cannot enter -c.
         let folder = quote(path)
         let start = quote(formatLiteral(path))
         return "[ -d \(folder) ] && [ -x \(folder) ] && \(command) -c \(start)"

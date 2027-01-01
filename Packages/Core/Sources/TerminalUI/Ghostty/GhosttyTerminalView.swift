@@ -449,7 +449,6 @@
             }
             renderPending = false
             render()
-            // A frame presented before the layout transaction commits would be covered by the older layout frame.
             metalLayer.presentsWithTransaction = false
         }
 
@@ -613,7 +612,6 @@
             if multiplexerMode {
                 terminal.updateScreen()
                 paneColumns = SplitPanes.columns(terminal.screen, containing: hit.col)
-                // Multiplexers draw independent panes on the same physical rows.
                 if selection.start.row < hit.row { selection.start = VTPoint(col: 0, row: hit.row) }
                 if selection.end.row > hit.row { selection.end = VTPoint(col: terminal.cols - 1, row: hit.row) }
                 terminal.select(selection, within: paneColumns)
@@ -673,7 +671,6 @@
 
         func showEditMenu(at point: CGPoint) {
             #if !targetEnvironment(macCatalyst)
-                // Raising the keyboard to show Copy can slide the selected rows offscreen.
                 guard isFirstResponder || !selectionActive else { return }
                 editMenuPoint = point
                 _ = becomeFirstResponder()

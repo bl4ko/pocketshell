@@ -181,7 +181,6 @@ public struct HostLayout: Equatable, Sendable {
 
     static let windowsMarker = "windows"
 
-    // Without -u an SSH host in the C locale turns the field separators into underscores.
     static let windowsScript =
         "echo '@@psh-windows@@'; tmux -u list-panes -a -F "
         + "'#{pane_active}\t#{window_active}\t#{session_name}\t#{window_index}\t#{window_id}\t#{pane_id}"
@@ -688,7 +687,6 @@ public enum SessionResolver {
 
     static func rank(_ session: BrainSession) -> Int { tieRank.firstIndex(of: session.kind) ?? tieRank.count }
 
-    /// Words for a pane or window where no agent runs.
     static let withoutAgent = ["empty", "shell", "without", "no"]
 
     static let kindWords: [String: [BrainSession.Kind]] = [
@@ -715,7 +713,6 @@ public enum SessionResolver {
         return kinds.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
-    /// The kinds a name states. "Session" alone is what people call anything, so it counts only with "tmux".
     static func statedKinds(_ words: [String]) -> [BrainSession.Kind] {
         let nouns = words.filter { !["tmux", "herdr", "session", "shell"].contains($0) }.flatMap { kindWords[$0] ?? [] }
         let owners: [BrainSession.Kind] =

@@ -7,10 +7,9 @@ import Testing
 @testable import SSHKit
 
 #if os(macOS)
-    @Suite(.serialized) struct ShellStreamCoalescingTests {
+    @Suite(.serialized, SharedSSHDTrait()) struct ShellStreamCoalescingTests {
         @Test func bulkShellOutputArrivesWhole() async throws {
-            let sshd = try await TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")
             defer { try? FileManager.default.removeItem(at: file) }

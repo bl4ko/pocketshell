@@ -100,8 +100,6 @@ extension VTTerminal {
     }
 
     public func selectionText() -> String? {
-        // A linear range in a split pane has partial first and last rows.
-        // Format each row separately so the intervening rows stop at the pane edges.
         if let columns = selectionColumns, let selection, !selection.rectangle, selection.start.row != selection.end.row
         {
             var lines: [String] = []
@@ -133,7 +131,6 @@ extension VTTerminal {
         var length = 0
         guard ghostty_terminal_selection_format_alloc(handle, nil, options, &pointer, &length) == GHOSTTY_SUCCESS
         else { return nil }
-        // Ghostty returns a null buffer on success for an entirely blank row.
         guard let pointer else { return range != nil && length == 0 ? "" : nil }
         defer { ghostty_free(nil, pointer, length) }
         let text = String(decoding: UnsafeBufferPointer(start: pointer, count: length), as: UTF8.self)

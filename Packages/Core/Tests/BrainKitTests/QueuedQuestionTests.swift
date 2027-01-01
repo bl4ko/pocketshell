@@ -321,5 +321,16 @@ func aBargeInNeverLeavesTheQueueOpenForTheNextPrompt(_ key: String) async throws
         #expect(AgentTranscript.queuedQuestions(output, count: 2)?.map(\.question) == ["One?", "Two?"])
         #expect(AgentTranscript.queuedQuestions(output, count: 3) == nil)
         #expect(AgentTranscript.queuedQuestions(output + "\n" + output, count: 1) == nil, "two sessions could be it")
+        let replyWithTrailingBracket =
+            #"{"type":"response_item","payload":{"type":"message","id":"m2","role":"user","content":[{"type":"input_text","#
+            + #""text":"<send_user_message_question_reply>\n[{\"answer\":\"Yes\",\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"c1\\\",0]\"}]\n"#
+            + #"</send_user_message_question_reply> note <later>"}]}}"#
+        let trailing = [
+            "@@psh-file:/tmp/rollout-3.jsonl",
+            #"{"type":"session_meta","payload":{"cwd":"/src/api"}}"#,
+            asked("c1", "Still open?"),
+            replyWithTrailingBracket,
+        ].joined(separator: "\n")
+        #expect(AgentTranscript.queuedQuestions(trailing, count: 1) == nil)
     }
 #endif

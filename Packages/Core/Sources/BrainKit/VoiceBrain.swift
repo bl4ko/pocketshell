@@ -113,13 +113,11 @@ public final class VoiceBrain: ObservableObject {
     private var heldSpeech: HeldSpeech?
     private var phraseSince: TimeInterval?
     private var lastPhrase: (text: String, at: TimeInterval)?
-    /// What the brain said last in this call, until the user's next turn.
     private var lastReply: String?
     private var menuAnswer: Task<String, Never>?
     private var saying = ""
     private var handedOver = false
     private var left: (text: String, at: TimeInterval)?
-    /// The live voice's words since the user's last phrase.
     private var voiceSaid = ""
     private var tookOver = false
 
@@ -129,15 +127,12 @@ public final class VoiceBrain: ObservableObject {
         case cut(at: TimeInterval)
     }
 
-    /// What the user heard of the question or announcement of the held action. The live voice talks on its own, so a
-    /// "yes" counts only after the whole text, and before the voice says something newer.
     private struct HeldSpeech {
         static let overlap: TimeInterval = 0.5
 
         let pending: PendingConfirmation
         let began: TimeInterval
         var heard = ""
-        /// From when an answer counts. The live voice reports the text after its end, the on-device voice at its start.
         var done: TimeInterval?
         var newer: TimeInterval?
 
@@ -484,7 +479,6 @@ public final class VoiceBrain: ObservableObject {
         }
         switch event {
         case .partial(let text) where !text.isEmpty && !Self.hasWords(text):
-            // Room noise comes as a bare "." and must not stop the voice.
             break
         case .phrase(let text) where !Self.hasWords(text):
             spoken = nil
@@ -599,8 +593,6 @@ public final class VoiceBrain: ObservableObject {
         }
     }
 
-    // `mouth.stop()` reports `.idle` before it returns, and the mouth may have reported the whole sentence as heard
-    // when its first buffer started: a window still `.speaking` would open for an announcement nobody heard.
     private func stopMouth() {
         if stopWindow != nil { stopWindow = .cut(at: clock()) }
         mouth.stop()
@@ -837,7 +829,6 @@ public final class VoiceBrain: ObservableObject {
         finish(id)
     }
 
-    /// The user's next "no" or "yes" may answer a newer question than a waiting message.
     private var askedSomething: Bool {
         let reply = conversation.messages.last { $0.role == .assistant && $0.content?.isEmpty == false }?.content ?? ""
         return machine.promptOpen || replyOffer != nil
@@ -868,8 +859,6 @@ public final class VoiceBrain: ObservableObject {
         if userUtterances.count > 4 { userUtterances.removeFirst(userUtterances.count - 4) }
     }
 
-    // The action outlives the turn: a cancelled exec would leave it unknown whether the host ran it. Only the
-    // user speaking stops a menu answer: `drive` then presses no further key.
     private func carryOut(_ pending: PendingConfirmation) async -> String {
         live?.isYielding = true
         let action = pending.action
@@ -949,7 +938,6 @@ public final class VoiceBrain: ObservableObject {
         openStopWindow(message)
     }
 
-    // The live voice can say other words than the question, or the user can cut it.
     private func repeatUnheardQuestion() {
         guard live != nil, let held = heldSpeech, held.done == nil, held.pending == toolbox.gate.pending,
             mode == .conversing, machine.phase == .listening, !interrupted, !muted, !turnActive, !mouth.isSpeaking,
@@ -1012,7 +1000,6 @@ public final class VoiceBrain: ObservableObject {
                 for try await event in stream {
                     guard id == turnID, !Task.isCancelled else { return }
                     if timing?.turn == id, timing?.firstToken == nil { timing?.firstToken = clock() }
-                    // The live voice answers after all.
                     if lastChance, voiceAnswered, live?.isYielding != true {
                         reply = ""
                         break
@@ -1020,7 +1007,6 @@ public final class VoiceBrain: ObservableObject {
                     switch event {
                     case .text(let delta):
                         reply += delta
-                        // A session that opens meanwhile hears the question too and must not answer it again.
                         if !quiet || !Self.canLeaveItToTheVoice(reply) { live?.isYielding = true }
                         streamingReply = [acknowledged, reply].compactMap { $0 }.joined(separator: " ")
                         guard !quiet, acknowledged.map({ !Self.repeats(reply, $0) }) ?? true else { break }
@@ -1093,7 +1079,6 @@ public final class VoiceBrain: ObservableObject {
                         ms: Int(((clock() - started) * 1000).rounded())))
                 logHold(after: held)
                 guard id == turnID, !Task.isCancelled else {
-                    // Nobody heard its question, so a later yes to something else must not run it.
                     if let unheard = toolbox.gate.pending, unheard != held { toolbox.gate.setAside() }
                     if !isOn {
                         keepUnsent()
@@ -1131,14 +1116,11 @@ public final class VoiceBrain: ObservableObject {
     }
 
     static let joinWithin: TimeInterval = 3
-    /// Between a phrase and the model. The next phrase of the same breath cuts it before a request goes out.
     static let closedPause: TimeInterval = 0.05
-    /// Recognition shows the first word after a pause about 1.1 s later.
     static let openPause: TimeInterval = 1.2
     static let handedOverNote =
         "[app: The live voice does not answer this and waits for you. Act on the user's last words, answer them, or "
         + "ask one short question.]"
-    /// After a reply of the model, as long as the live voice took at most to start its answer.
     static let answerWithin: TimeInterval = 1
     static let unansweredNote =
         "[app: Nobody answered the user's last question. Answer it now. Write only NOTHING when it was clearly not "
@@ -1156,7 +1138,6 @@ public final class VoiceBrain: ObservableObject {
         "nothing".hasPrefix(AgentResolver.normalize(reply))
     }
 
-    // One append holds at most 500 tokens, so a long list ends with a count. The total always comes first.
     static func liveFacts(_ agents: [BrainAgent], others: OtherAgents = OtherAgents(), limit: Int = 1500) -> String {
         func note(_ status: BrainAgent.Status) -> String { status == .waiting ? "waiting for the user" : status.note }
         var items = agents.map { agent in
@@ -1183,7 +1164,6 @@ public final class VoiceBrain: ObservableObject {
         return text + silent
     }
 
-    // While the live voice talks, "mm-hm" means go on. It is an answer only when the app waits for one.
     private func isBackchannel(_ text: String) -> Bool {
         guard live?.isLive == true, mouth.isSpeaking, stopWindow == nil, toolbox.gate.pending == nil,
             waitingPrompts.isEmpty, replyOffer == nil
@@ -1205,7 +1185,6 @@ public final class VoiceBrain: ObservableObject {
 
     private var voiceAnswered: Bool { !OpenQuestion.isGreeting(voiceSaid) }
 
-    /// The model left a question to the live voice, and the live voice did not answer it or only greeted.
     private func answerWhatNobodyAnswered() {
         guard let waiting = left, !tookOver, OpenQuestion.asks(waiting.text), live?.isLive == true, !turnActive,
             machine.phase == .listening, mode == .conversing, !interrupted, stopWindow == nil, !mouth.isSpeaking,

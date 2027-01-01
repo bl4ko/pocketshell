@@ -2,8 +2,6 @@ import Foundation
 import MonitorKit
 import TmuxKit
 
-/// Finds the one agent or session a name means, for actions that are hard to undo. `AgentResolver` and
-/// `SessionResolver` guess instead (the current one wins a tie), and a guess once closed a working agent.
 enum ExactTarget {
     struct Item {
         var id: String
@@ -23,7 +21,6 @@ enum ExactTarget {
 
     enum Match: Equatable {
         case found(String)
-        /// The items the name could mean. One item means that only a part of the name fits it.
         case unsure([String])
         case none
     }
@@ -44,7 +41,6 @@ enum ExactTarget {
         return best == core.count ? match(top) : .unsure(top.map(\.id))
     }
 
-    /// An id that matches nothing must not match by its words: "window:@2" is not the window with the index 2.
     static func isID(_ name: String?) -> Bool {
         name?.wholeMatch(of: /(tab|window|tmux|tmux-session|herdr|herdr-[a-z]+):\S+/) != nil
     }
@@ -69,7 +65,6 @@ enum ExactTarget {
 }
 
 extension UserOrder {
-    /// "This one" and "the current tab" mean what is on screen. "It" can also mean what was talked about.
     static func meansCurrent(_ turn: String?) -> Bool {
         let said = ConfirmationGate.words(turn ?? "")
         guard said.allSatisfy({ !elsewhere.contains($0) }) else { return false }
@@ -89,8 +84,6 @@ extension UserOrder {
 }
 
 extension AgentToolbox {
-    /// The answer when `name` does not clearly mean `agent`, else nil. `pool` holds the agents the action is about,
-    /// such as the working ones for an interrupt.
     func unsure(_ agent: BrainAgent, _ name: String?, among pool: (BrainAgent) -> Bool = { _ in true }) -> String? {
         if agent.isCurrent, ExactTarget.namesNothing(name), UserOrder.meansCurrent(spokenTurns?.last) { return nil }
         let pool = agents.filter { $0.id == agent.id || pool($0) }
@@ -148,8 +141,6 @@ extension SessionToolbox {
         case none
     }
 
-    /// `typing` treats everything that types into the same pane as one target: a key reaches only that pane, but
-    /// closing a Herdr tab or a tmux session ends all its panes.
     func exact(_ name: String?, typing: Bool = false, among pool: (BrainSession) -> Bool = { _ in true }) -> Exact {
         let all = sessions
         if let session = all.first(where: { $0.id == name }) { return .found(session) }
@@ -207,7 +198,6 @@ extension SessionToolbox {
         }
     }
 
-    /// Closing the app tab of a tmux window keeps the window running, so the window needs its own word.
     func endsMoreThanShown(_ session: BrainSession) -> Bool {
         guard case .tmuxWindow = session.place, !isWider(session) else { return isWider(session) }
         let own = terminal(session, typing: false)
@@ -228,7 +218,6 @@ extension SessionToolbox {
     }
 
     private func names(_ session: BrainSession) -> [String?] {
-        // An app tab that shows Herdr carries the title of the focused pane, but closing it does not close that pane.
         var names: [String?] = [session.name, session.spokenName]
         if case .tab(_, .herdr) = session.place { return names }
         names.append(session.aka)
@@ -282,7 +271,6 @@ extension SessionToolbox {
 
     func closeQuestion(_ session: BrainSession) -> String {
         if session.kind == .tab { return "Should I close the \(session.spokenName)?" }
-        // The question stays last: a quick yes counts only once the whole text was heard.
         return switch workingAgents(in: session) {
         case 0: "Should I close the \(session.spokenName) and stop its programs?"
         case 1: "An agent is working in the \(session.spokenName) right now. Should I close it anyway?"

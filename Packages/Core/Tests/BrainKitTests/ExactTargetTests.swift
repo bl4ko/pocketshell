@@ -3,8 +3,6 @@ import Testing
 
 @testable import BrainKit
 
-/// One Herdr workspace. Tab 1 is on screen: a working Claude beside an idle Claude without a title. Tab 2 has an agent
-/// beside a plain shell, tab 3 a waiting Claude.
 @MainActor
 private final class Rig {
     var commands: [String] = []

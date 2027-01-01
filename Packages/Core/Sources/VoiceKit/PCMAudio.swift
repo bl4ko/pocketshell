@@ -94,7 +94,6 @@
             return buffer
         }
 
-        /// The same sound after `seconds` of silence.
         static func delayed(_ buffer: AVAudioPCMBuffer, by seconds: TimeInterval) -> AVAudioPCMBuffer? {
             let lead = Int(seconds * buffer.format.sampleRate)
             let frames = Int(buffer.frameLength)

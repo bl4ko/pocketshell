@@ -35,7 +35,6 @@ final class HerdrState: ObservableObject {
 }
 
 extension ConnectionController {
-    /// Focuses something on `target` and leaves this tab showing it. Says when the target needs a tab of its own.
     func jumpHerdr(to target: HerdrServer, _ command: String) async -> HerdrScreen.Jump {
         let before = herdrServer
         let result = await herdr.screen.jump(
@@ -46,7 +45,6 @@ extension ConnectionController {
         return result
     }
 
-    /// A tab that is not connected yet starts on its own server anyway.
     func showOwnHerdr() async -> Bool {
         guard phase == .attached, let own = herdrTarget?.session else { return true }
         return await jumpOwnHerdr(own, ":")
@@ -70,7 +68,6 @@ extension ConnectionController {
         return false
     }
 
-    /// The client moved to another machine: what PocketShell zoomed on the old one must not stay zoomed.
     func followHerdrScreen(from old: HerdrServer) async {
         guard let shown = herdrServer, shown.key != old.key else { return }
         resetHerdrSnapshot()

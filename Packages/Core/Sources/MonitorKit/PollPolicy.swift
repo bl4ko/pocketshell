@@ -4,7 +4,6 @@ public enum WorkspacePoll {
     }
 
     public static func shouldSyncOnExit(herdrOnly: Bool, savedTabCount: Int?) -> Bool {
-        // Closing the final tab saves an empty workspace. A screen dismissed before loading has no record.
         !herdrOnly && savedTabCount != nil
     }
 }

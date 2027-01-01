@@ -1,11 +1,6 @@
 # /// script
 # requires-python = ">=3.9"
 # ///
-"""Connects a USB phone to test servers on this Mac's loopback. The other half is UITests/HostTunnel.swift.
-
-usbmuxd only opens connections towards the phone. Spare connections wait on the phone's control port;
-the first two bytes that arrive on one name the Mac port to join it to.
-"""
 
 import os
 import plistlib

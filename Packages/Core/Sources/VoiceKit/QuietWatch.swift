@@ -2,13 +2,10 @@
     @preconcurrency import AVFoundation
     import Foundation
 
-    /// A flushed phrase can lose words that its last preview had ("Close billing." came back as "..."), and the range of
-    /// the phrase after a flush starts up to 2.4 s before its first word.
     public struct PhraseRepair: Sendable {
         private let watch: QuietWatch?
         private var preview = ""
 
-        /// Without a watch nothing flushes, and every phrase passes on as it came.
         public init(watch: QuietWatch?) { self.watch = watch }
 
         @available(iOS 26, macOS 26, *)
@@ -36,7 +33,6 @@
         }
     }
 
-    /// Tells once when speech has been followed by `after` seconds of quiet, relative to the room's own noise.
     public final class QuietWatch: @unchecked Sendable {
         static let floorLevel: Float = 0.002
         static let minimumSpeech: TimeInterval = 0.12
@@ -57,7 +53,6 @@
                 at: ProcessInfo.processInfo.systemUptime)
         }
 
-        /// When the first speech between the two times began, in system uptime.
         func speechStart(from: TimeInterval, to: TimeInterval) -> TimeInterval? {
             lock.withLock { starts.first { $0 > from && $0 < to } }
         }

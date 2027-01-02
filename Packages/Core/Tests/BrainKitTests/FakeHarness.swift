@@ -66,7 +66,6 @@ class FakePane {
     }
 }
 
-/// Drops every command of a cancelled turn, like the SSH exec does.
 @MainActor
 func cancellableToolbox(_ pane: FakePane) async -> AgentToolbox {
     let box = AgentToolbox(
@@ -79,7 +78,6 @@ func cancellableToolbox(_ pane: FakePane) async -> AgentToolbox {
     return box
 }
 
-/// The user speaks right after `input` reached the pane.
 @MainActor
 func answer(_ box: AgentToolbox, _ pane: FakePane, _ arguments: String, interruptedAt input: FakeInput) async {
     var turn: Task<Void, Never>?
@@ -447,8 +445,6 @@ final class FakeCodexAsk: FakePane {
     }
 }
 
-/// Codex 0.180: the queue reopens on the question viewed last, does not wrap, and Shift+Right leaves it only from the
-/// first question. In the main prompt Esc interrupts the turn.
 @MainActor
 final class FakeCodexQueue: FakePane {
     struct Question {

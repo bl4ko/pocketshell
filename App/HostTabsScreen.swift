@@ -360,7 +360,6 @@ struct HostTabsScreen: View {
             var tick = 0
             while !Task.isCancelled {
                 if WorkspacePoll.isDue(tick: tick, herdrOnly: herdrOnly, monitorEnabled: monitor.enabled) {
-                    // A tab poll can persist names and advance the local workspace timestamp.
                     await monitor.syncWorkspaceNow(for: host)
                     guard !Task.isCancelled else { return }
                     if tick == 0 {

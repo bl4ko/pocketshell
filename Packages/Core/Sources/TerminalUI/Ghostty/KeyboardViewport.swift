@@ -32,8 +32,6 @@ struct KeyboardViewport {
         let limit = caretRow ?? screen.rows
         guard limit > header, limit <= screen.rows, screen.cols > 0 else { return }
 
-        // Keep the working indicator with the prompt. Until the caret settles,
-        // only empty rows directly below the header are safe to collapse.
         var prompt = max(header, (caretRow ?? header) - 4)
         guard screen.cell(col: screen.cursor.col, row: max(header, prompt - 1)).isBlank else { return }
         let columns = SplitPanes.columns(screen, containing: screen.cursor.col) ?? 0...(screen.cols - 1)

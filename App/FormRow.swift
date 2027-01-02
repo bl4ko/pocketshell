@@ -6,7 +6,6 @@ extension Text {
         Text(text).foregroundStyle(PocketshellTheme.formHint)
     }
 
-    /// For screens that stay open while the theme changes: the view must read the theme name itself to be redrawn.
     static func hint(_ text: String, themeName: String) -> Text {
         Text(text).foregroundStyle(Color(hexRGB: FormPalette(theme: .named(themeName)).hint))
     }
@@ -55,7 +54,6 @@ private struct SteadyFieldHeight: ViewModifier {
 }
 
 extension View {
-    /// Empty and filled fields differ by up to one point, most often a SecureField.
     func steadyFieldHeight() -> some View {
         modifier(SteadyFieldHeight())
     }
@@ -70,7 +68,6 @@ private struct PageNote: ViewModifier {
 }
 
 extension View {
-    /// Section titles and notes on the page background.
     func pageNote() -> some View {
         modifier(PageNote())
     }
@@ -81,7 +78,6 @@ struct HostnameField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        // An empty vertical-axis TextField reports its top as the first baseline, which makes the row taller.
         FormRow("Hostname", alignment: .top) {
             TextField("Hostname", text: $hostname, prompt: .hint("Hostname or IP"), axis: .vertical)
                 .keyboardType(.URL)

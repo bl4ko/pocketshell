@@ -314,7 +314,6 @@ private let laptop = snapshot([
     #expect(others.resolve("header", against: [local]) == .none)
 }
 
-/// All machines answer, so only the name decides, not the refusal for an incomplete list.
 @MainActor
 @Test func onlyANameOfItsOwnKeepsAnAgentHereWhenTheNameHoldsAMachine() {
     func agent(_ kind: AgentKind, _ name: String, _ title: String?, _ folder: String) -> BrainAgent {

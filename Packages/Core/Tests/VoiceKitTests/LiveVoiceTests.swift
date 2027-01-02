@@ -35,7 +35,6 @@ private final class LiveRig {
         #expect(await eventually { self.voice.isLive })
     }
 
-    /// The transcript of `text` and, unless told otherwise, sound that is long enough for it.
     func say(_ text: String, seconds: TimeInterval? = nil) async {
         let before = log.events.count
         let audio = line.scheduled.count

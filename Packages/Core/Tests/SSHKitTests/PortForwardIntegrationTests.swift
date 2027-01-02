@@ -25,10 +25,9 @@
         }
     }
 
-    @Suite(.serialized) struct PortForwardIntegrationTests {
+    @Suite(.serialized, SharedSSHDTrait()) struct PortForwardIntegrationTests {
         @Test func forwardsLocalPortToRemoteService() async throws {
-            let sshd = try await TestSSHD()
-            defer { sshd.stop() }
+            let sshd = try #require(TestSSHD.current)
 
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("kh-\(UUID().uuidString).json")

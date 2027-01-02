@@ -1,9 +1,6 @@
 import Foundation
 import Network
 
-/// Serves the Mac's loopback test servers on the phone's own loopback, over the USB cable only.
-/// The phone cannot dial the Mac over USB, so `Scripts/uitest-tunnel.py` keeps spare connections to
-/// the control port open; every app connection takes one and names the Mac port it wants.
 final class HostTunnel: @unchecked Sendable {
     private static let shared: HostTunnel? = {
         let ports = (ProcessInfo.processInfo.environment["PS_TEST_TUNNEL"] ?? "").split(separator: ",")

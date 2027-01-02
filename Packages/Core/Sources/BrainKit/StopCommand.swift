@@ -1,4 +1,3 @@
-/// "Stop voice mode" as an order. It must be a whole sentence or clause: talk about the command does not end the call.
 enum StopCommand {
     static func isGiven(in turn: String) -> Bool {
         let sentences = UserOrder.sentences(turn).map { $0.clauses.filter { !$0.isEmpty } }.filter { !$0.isEmpty }
@@ -14,12 +13,10 @@ enum StopCommand {
         }
     }
 
-    /// Recognition can lose the word "stop" when the user speaks right after the voice.
     static func namesOnlyVoiceMode(_ turn: String) -> Bool {
         withoutLeads(ConfirmationGate.words(turn)) { name(in: $0)?.isEmpty == true }
     }
 
-    /// Words before a pause that make the "stop voice mode" after it a part of a longer sentence.
     static func leavesOpen(_ turn: String) -> Bool {
         let words = ConfirmationGate.words(turn)
         guard let last = words.last, !withoutLeads(words, { $0.isEmpty }) else { return false }
@@ -44,7 +41,6 @@ enum StopCommand {
             && (leavesOpen(clause.joined(separator: " ")) || clause.contains(where: reports.contains))
     }
 
-    /// "Bye" or "I have to go" after the order, but not "it does not work".
     private static func isGoodbye(_ clause: [String]) -> Bool {
         withoutLeads(clause) { $0.isEmpty }
             || (goodbyes.contains(clause.first ?? "") && clause.count <= 10 && topics.isDisjoint(with: clause))
@@ -74,7 +70,6 @@ enum StopCommand {
         return true
     }
 
-    /// What follows the name, with the spellings that recognition gives it.
     private static func name(in words: ArraySlice<String>) -> ArraySlice<String>? {
         let words = ["the", "this", "your"].contains(words.first ?? "") ? words.dropFirst() : words
         guard let first = words.first else { return nil }

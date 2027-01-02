@@ -3,8 +3,6 @@ import HerdrKit
 import Models
 import MonitorKit
 
-/// An open agent that voice mode can read but not drive: it runs on one of Herdr's saved machines, or it is a program
-/// other than Claude and Codex.
 public struct OtherAgent: Equatable, Sendable, Identifiable {
     var kind: String
     var label: String
@@ -67,9 +65,7 @@ public struct OtherAgent: Equatable, Sendable, Identifiable {
 public struct OtherAgents: Equatable, Sendable {
     public var agents: [OtherAgent] = []
     public var unreachable: [String] = []
-    /// Labels of all saved machines, also of those that do not answer.
     var machines: [String] = []
-    /// Agents under names that are no longer in the list: closed, renamed, or on a machine that went silent.
     var former: [OtherAgent] = []
     var isLoaded = true
 
@@ -79,7 +75,6 @@ public struct OtherAgents: Equatable, Sendable {
         case none
         case found(OtherAgent)
         case ambiguous([String])
-        /// The name means an agent on another machine that is not in the list. It must not fall back to one here.
         case elsewhere(String)
     }
 
@@ -97,7 +92,6 @@ public struct OtherAgents: Equatable, Sendable {
         return !label.isEmpty && " \(key) ".contains(" \(label) ")
     }
 
-    /// The other agent that `name` means, when it fits better than every agent the app can drive.
     func resolve(_ name: String?, against driven: [BrainAgent]) -> Match {
         if let exact = agents.first(where: { $0.id == name }) { return .found(exact) }
         let key = AgentResolver.normalize(name ?? "")
@@ -115,7 +109,6 @@ public struct OtherAgents: Equatable, Sendable {
         var near = driven.map { (agent: $0, score: AgentResolver.score(key, $0)) }
         var nearest = near.map(\.score).max() ?? 0
         var candidates = agents
-        // A named machine rules out this host, however well an agent here fits, unless the name is that agent's own.
         let isElsewhere =
             !named.isEmpty
             && (nearest == 0
@@ -144,7 +137,6 @@ public struct OtherAgents: Equatable, Sendable {
             return .elsewhere(
                 unreachable.contains(machine) ? "\(machine) does not answer." : "No agent on \(machine) has that name.")
         }
-        // A kind word alone must not pick an agent here while the name may belong to a machine that is not listed.
         if !isBare, nearest <= 20, !isLoaded || !unreachable.isEmpty {
             let missing = isLoaded ? unreachable.joined(separator: " and ") + " does not answer" : "still loading"
             return .elsewhere("No agent here has that name, and the list is not complete: \(missing).")
@@ -152,7 +144,6 @@ public struct OtherAgents: Equatable, Sendable {
         return .none
     }
 
-    /// Whether all of `words` are in one of the agent's own name, title, or folder, and not only a machine label.
     private static func owns(_ agent: BrainAgent, _ words: Set<String>, labels: [String]) -> Bool {
         let asked = words.subtracting(fillers).subtracting(kindWords)
         guard !asked.isSubset(of: Self.words(AgentResolver.normalize(labels.joined(separator: " ")))) else {
@@ -170,7 +161,6 @@ public struct OtherAgents: Equatable, Sendable {
         }
     }
 
-    /// Whether `name` is the full name of such an agent, or names a machine.
     func names(_ name: String) -> Bool {
         let key = AgentResolver.normalize(name)
         return (agents + former).contains { $0.id == name || $0.score(key) == AgentResolver.exact }
@@ -207,17 +197,13 @@ extension BrainAgent.Status {
             }
     }
 
-    /// Herdr keeps a finished agent `done` until the user has looked at it.
     var note: String { self == .done ? "done, not looked at yet" : rawValue }
 }
 
-/// Keeps the agents of Herdr's saved machines. It loads beside the 5 s poll: a machine that is off must not delay it.
 @MainActor
 final class MachineAgents {
     static let pollsBetweenLoads = 4
     static let pollsAfterSilence = 12
-    // UI tests must not see the developer's machines, see `PSH_HERDR_ONLY` in `HostAgents.listScript`. A host without
-    // Herdr (127) has no machines. A Herdr that does not know the command answers `failed` every time.
     static let machinesCommand =
         "[ -n \"${PSH_HERDR_ONLY:-}\" ] || \(Herdr.listMachinesCommand()) "
         + "|| [ $? -eq 127 ] || echo failed"

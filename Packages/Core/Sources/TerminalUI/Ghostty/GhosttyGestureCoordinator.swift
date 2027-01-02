@@ -51,7 +51,6 @@
             doubleTap.delegate = self
             view.addGestureRecognizer(doubleTap)
             #if !targetEnvironment(macCatalyst)
-                // A word selection must not also click the remote pane or clear its highlight.
                 tap.require(toFail: doubleTap)
             #endif
             let tripleTap = UITapGestureRecognizer(target: self, action: #selector(handleTripleTap(_:)))

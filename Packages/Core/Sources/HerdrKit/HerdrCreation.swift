@@ -54,7 +54,6 @@ public struct HerdrCreation: Sendable {
         case .done(let id): paneID = id
         }
 
-        // Agent readiness can take 30 seconds. The pane is already usable, even at a trust prompt.
         await onCreated()
         let rename = item.isSplit && !label.isEmpty
         guard let paneID else {

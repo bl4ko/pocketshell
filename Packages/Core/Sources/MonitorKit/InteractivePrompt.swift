@@ -103,7 +103,6 @@ public struct InteractivePrompt: Equatable, Sendable {
             && zip(options, other.options).allSatisfy { Self.sameWords($0.label, $1.label) }
     }
 
-    // Harnesses wrap long words and drop Markdown marks, so the same text differs in more than its spacing.
     public static func sameWords(_ one: String, _ other: String) -> Bool {
         one == other || one.filter { !" \n`*_".contains($0) } == other.filter { !" \n`*_".contains($0) }
     }

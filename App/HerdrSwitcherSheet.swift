@@ -215,7 +215,6 @@ struct HerdrSwitcherSheet: View {
     }
 
     private var fleet: HerdrFleet? {
-        // A machine on screen that does not answer must not hide the rows that lead back.
         guard state.snapshot != nil || (controller.herdrMachine != nil && state.others != nil) else { return nil }
         return HerdrFleet(
             hostName: hostName, local: localServer, current: controller.herdrServer ?? localServer,

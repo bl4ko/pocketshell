@@ -3,7 +3,6 @@ import Foundation
 extension SessionResolver {
     static let paneSides: Set<String> = ["left", "right", "top", "bottom"]
 
-    // "Do it right now" has no side. "On the right now" still names the right pane.
     private static func withoutTiming(_ phrase: String) -> String {
         phrase.replacing(/\b(the )?right (?:now|away)\b/) { $0.1 == nil ? "now" : "the right" }
     }
@@ -23,7 +22,6 @@ extension SessionResolver {
         return address.split(separator: " ").map(String.init)
     }
 
-    // Keep the entire destination. A side can describe a neighboring pane or one the user excluded.
     static func typingDestination(_ words: [String]) -> String? {
         var rest = words[...]
         while let last = rest.last, ["please", "now", "then"].contains(last) { rest = rest.dropLast() }
@@ -59,7 +57,6 @@ extension SessionResolver {
         if verb == nil { object = object.replacing(/^(?:(?:yes|yeah|yep|ok|okay|please)\s)+/, with: "") }
         if let verb, object == "it" || object.isEmpty {
             let prefix = words[..<verb].joined(separator: " ")
-            // Only a standalone noun phrase can supply the object in "the right pane, close it".
             if prefix.wholeMatch(of: /(?:the )?\w+ (?:hand )?(?:pane|split|side|shell|terminal)/) != nil {
                 return prefix
             }
@@ -133,7 +130,6 @@ extension SessionToolbox {
                 let requested = self.typingSession(address, in: panes),
                 let destination = self.endpoint(requested)
             else {
-                // A single shell can be part of an order like “open a new shell and run ls”.
                 if panes.isEmpty && !excludes && session.isCurrent { return await body(session) }
                 return .done(Self.error("Which pane should receive this? Ask for its name or side. Nothing was typed."))
             }
@@ -145,7 +141,6 @@ extension SessionToolbox {
     }
 
     private func typingSession(_ address: String, in panes: [BrainSession]) -> BrainSession? {
-        // Herdr numbers tabs and workspaces, not panes. Their numbers are searchable in the full catalog.
         let phrase = PromptFidelity.words(address).joined(separator: " ")
         if phrase.firstMatch(of: /\b(?:pane|split|shell|terminal) (?:number )?\d+\b/) != nil { return nil }
         if let current = address.wholeMatch(of: /(?:this|(?:the )?current) (pane|split|shell|terminal|one)/) {
@@ -164,7 +159,6 @@ extension SessionToolbox {
             else { return nil }
             return named
         }
-        // The general typing resolver groups a workspace with the first pane that receives its keys.
         let all = catalog.filter { $0.kind == .herdrPane }
         let matches: [BrainSession]
         if let parent = label.wholeMatch(of: /(?:herdr )?(pane|split|shell|terminal) in (.+)/) {

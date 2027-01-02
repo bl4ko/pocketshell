@@ -2,7 +2,6 @@ import Combine
 import Foundation
 import MonitorKit
 
-/// A message the user ordered that was still held when voice mode ended. Only a tap sends it.
 public struct UnsentMessage: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let hostID: String
@@ -22,7 +21,6 @@ public struct UnsentMessage: Codable, Equatable, Identifiable, Sendable {
         self.text = text
     }
 
-    // tmux hands out pane ids again after a restart. The title and the folder can each change while an agent works.
     func isFor(_ agent: BrainAgent) -> Bool {
         agent.id == agentID && agent.kind.rawValue == kind
             && ((cwd != nil && agent.cwd == cwd) || agent.spokenName == agentName)
@@ -65,7 +63,6 @@ public final class UnsentMessages: ObservableObject {
 }
 
 extension AgentToolbox {
-    /// Returns why the message was not sent.
     public func send(_ message: UnsentMessage) async -> String? {
         guard let agents = await listAgents() else { return "The host is not connected." }
         guard agents.contains(where: message.isFor) else { return "Could not find \(message.agentName) where it was." }

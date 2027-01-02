@@ -86,7 +86,6 @@ struct PromptDriver {
 
     let agent: BrainAgent
     let menu: MenuDriver<InteractivePrompt>
-    // Leaves the menu clean after the user interrupted, when `menu` sends no more keys.
     let cleanup: MenuDriver<InteractivePrompt>
     let stopped: @MainActor () -> Bool
 

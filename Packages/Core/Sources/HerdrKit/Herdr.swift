@@ -141,7 +141,6 @@ public struct HerdrScroll: Codable, Equatable, Sendable {
         case viewportRows = "viewport_rows"
     }
 
-    // The client sends whole wheel events with a UInt16 line count. Verify the resulting row even for partial pages.
     public func wheels(to offset: Int, linesPerWheel: Int) -> (up: Bool, count: Int, offset: Int)? {
         let current = offsetFromBottom
         let top = maxOffsetFromBottom
@@ -385,7 +384,6 @@ public enum Herdr {
     }
 
     public static func scrollSocketProbe(session: HerdrServer) -> String? {
-        // A saved machine's socket path can name a different server on the SSH host.
         guard session.machine == nil else { return nil }
         return "command -v nc >/dev/null && " + serverStatusCommand(session: session)
     }

@@ -26,7 +26,6 @@ public struct PendingConfirmation: Equatable, Sendable {
         self.prompt = prompt
     }
 
-    /// Words about something else do not cancel it, unlike an action that is hard to undo.
     var isOrderedMessage: Bool {
         guard announced, case .sendPrompt(_, let text) = action else { return false }
         return !SafetyPolicy.mentionsRisk(text)
@@ -42,12 +41,10 @@ public struct ConfirmationGate: Sendable {
     }
 
     public private(set) var pending: PendingConfirmation?
-    /// Ordered messages that must be announced again before they are sent. No yes confirms them.
     private(set) var waiting: [PendingConfirmation] = []
 
     public init() {}
 
-    /// Returns the unsent messages that this action replaced.
     @discardableResult
     public mutating func hold(
         _ action: AgentAction, question: String, announced: Bool = false, prompt: InteractivePrompt? = nil
@@ -58,7 +55,6 @@ public struct ConfirmationGate: Sendable {
         return replaced
     }
 
-    /// A newer message to the same agent, or the same text to another agent, replaces an unsent one.
     mutating func withdrawMessages(replacedBy action: AgentAction) -> [String] {
         guard case .sendPrompt(let agent, let text) = action else { return [] }
         var replaced: [String] = []
@@ -99,7 +95,6 @@ public struct ConfirmationGate: Sendable {
         return .declined(pending)
     }
 
-    /// A refusal or a correction of a held message. A doubtful one counts, because the app then says "Not sent.".
     static func refuses(_ text: String) -> Bool {
         let clauses = UserOrder.sentences(text).flatMap(\.clauses).filter { !$0.isEmpty }
         let said = clauses.joined()
@@ -117,7 +112,6 @@ public struct ConfirmationGate: Sendable {
         }
     }
 
-    /// "Don't send that message" is about a held message, whatever the app asked last.
     static func refusesSending(_ text: String) -> Bool {
         UserOrder.sentences(text).flatMap(\.clauses).contains { clause in
             guard !isNewOrder(clause), let refusal = clause.firstIndex(where: isRefusing) else { return false }
@@ -125,7 +119,6 @@ public struct ConfirmationGate: Sendable {
         }
     }
 
-    /// "Tell Codex to stop the server" and "why is it not sent" are about something else than the held message.
     private static func isNewOrder(_ clause: [String]) -> Bool {
         let words = withoutLeads(clause)
         return ["tell", "ask", "why"].contains(words.first ?? "") && !words.starts(with: ["ask", "me"])
@@ -142,7 +135,6 @@ public struct ConfirmationGate: Sendable {
         return rest
     }
 
-    /// The waiting messages these words refuse. With another message pending, "that message" is the pending one.
     mutating func dropRefused(_ text: String) -> [PendingConfirmation] {
         guard Self.refusesSending(text) else { return [] }
         let several = Self.words(text).contains(
@@ -166,7 +158,6 @@ public struct ConfirmationGate: Sendable {
         return ExplicitChoice.named(choice, by: text, in: options, plain: false)
     }
 
-    /// "Yes, don't ask again" restates its option; "don't do it" does not, although the label also says "don't".
     private static func droppingLabel(_ said: [String], _ choice: PromptChoice) -> [String] {
         for label in choice.labels.map(words) {
             if label.first == "no", let verb = said.firstIndex(where: ["choose", "pick", "select"].contains),
@@ -187,7 +178,6 @@ public struct ConfirmationGate: Sendable {
         return said
     }
 
-    // An announced action runs without a yes, so only an unqualified agreement runs it early.
     static func isOnlyYes(_ text: String, _ pending: PendingConfirmation) -> Bool {
         var agreeing = agreeing
         var said = text.contains(where: \.isNumber) ? ExplicitChoice.words(text) : words(text)

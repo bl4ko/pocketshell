@@ -11,7 +11,6 @@ public final class AgentToolbox {
         public var current: @MainActor () -> CurrentTarget?
         public var tmuxSession: @MainActor () -> String?
         public var sleep: @MainActor (Duration) async -> Void
-        /// Runs commands for the agents on Herdr's saved machines. Without it only this host is listed.
         public var machines: (@Sendable (String) async -> String?)?
 
         public init(
@@ -183,7 +182,6 @@ public final class AgentToolbox {
         }
     }
 
-    // Every permission prompt asks "Do you want to proceed?", so the whole prompt must still be the one the user heard.
     public func perform(_ pending: PendingConfirmation) async -> String {
         if let expected = pending.prompt, let agent = agents.first(where: { $0.id == Self.agentID(pending.action) }) {
             let screen = await io.exec(AgentControl.screenCommand(agent))
@@ -354,10 +352,8 @@ public final class AgentToolbox {
     }
 
     private func callOther(_ tool: String, _ name: String?, target: String?) async -> String? {
-        // The agent of `new_session` is the program to start.
         guard tool != "new_session", let wanted = target ?? name else { return nil }
         if !listed { await listAgents() }
-        // The session tools match single words, so "Claude Fix the header" could land on a tab here called "header".
         if target != nil || tool == "skip_permissions" {
             let machines = others.machines.filter { OtherAgents.mentions($0, in: AgentResolver.normalize(wanted)) }
             if !others.names(wanted) || sessions?.shows(wanted, machines: machines) == true { return nil }
@@ -675,7 +671,6 @@ public enum AgentResolver {
         return .ambiguous(top)
     }
 
-    /// More than all partial points together, so an exact name always wins.
     static let exact = 1000
 
     static func score(_ key: String, _ agent: BrainAgent) -> Int {

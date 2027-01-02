@@ -6,8 +6,6 @@
 
     @testable import BrainKit
 
-    /// A real call through GPT-Live, the worker model and on-device speech recognition. Opt-in, because it bills:
-    /// PS_LIVE_VOICE_KEY (OpenAI), PS_LIVE_BRAIN_URL, PS_LIVE_BRAIN_KEY, PS_LIVE_BRAIN_MODEL.
     private let environment = ProcessInfo.processInfo.environment
 
     private final class ClockLine: AudioLine, @unchecked Sendable {
@@ -36,7 +34,6 @@
         }
     }
 
-    /// The iPhone's ears without the microphone: the same recognizer, quiet watch and phrase repair.
     @available(macOS 26, *)
     @MainActor
     private final class StreamEars: VoiceEars {

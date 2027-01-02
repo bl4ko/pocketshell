@@ -10,7 +10,6 @@ private let machineList = """
      {"id":"0ff0","label":"old","target":"old.example","session":"default","enabled":false}]
     """
 
-/// Answers like the host: which machine the client shows, and the output of the command after it.
 @MainActor
 private final class FakeHost {
     var shownID = ""
@@ -180,7 +179,6 @@ private final class FakeHost {
 }
 
 #if os(macOS)
-    /// A home folder whose shared Herdr state selects a machine, and a `herdr` that reports what a client would load.
     private struct FakeHome {
         let home: URL
         var state: URL { home.appending(path: ".local/state/herdr/client") }

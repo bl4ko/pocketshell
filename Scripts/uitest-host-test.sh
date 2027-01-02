@@ -40,6 +40,9 @@ done
 deferred Scripts/ci-gate.sh
 printf '%s\n' --supervise "$PWD/Scripts/ci-gate.sh" > "$tmp/want"
 diff -u "$tmp/want" "$TRACE"
+deferred Scripts/unittest-ios.sh --catalyst
+printf '%s\n' --supervise "$PWD/Scripts/unittest-ios.sh" --catalyst > "$tmp/want"
+diff -u "$tmp/want" "$TRACE"
 
 . Scripts/uitest-host.sh
 STATE=held
@@ -52,6 +55,10 @@ reserve_test_host --simulator "test phone" script
 [ "$host_jobs" = 2 ]
 REPO=$PWD
 setup=-only-testing:pocketshellUITests/SmokeUITests/testAddHostAndRunExecSnippet
+if [ ! -s Scripts/uitest-simulator-only ]; then
+    deferred Scripts/uitest.sh "$setup"
+    printf '%s\n' 'pocketshellUITests/SmokeUITests/testSimulatorOnlyFixture fixture reason' > Scripts/uitest-simulator-only
+fi
 method=-only-testing:$(head -1 Scripts/uitest-simulator-only | cut -d' ' -f1)
 deferred Scripts/unittest-ios.sh
 deferred Scripts/unittest-ios.sh "$method"

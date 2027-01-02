@@ -55,7 +55,6 @@ public struct BrainAgent: Equatable, Sendable, Identifiable {
             ? kind.displayName : "\(kind.displayName) in \(place)"
     }
 
-    /// The kind and the first words of a long title, as many as no other agent's name contains.
     func shortName(among agents: [BrainAgent], _ elsewhere: [OtherAgent] = []) -> String {
         let words = AgentResolver.normalize(title ?? "").split(separator: " ")
         let others = (agents.filter { $0.id != id }.map(\.spokenName) + elsewhere.map(\.spokenName))

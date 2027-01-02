@@ -202,7 +202,6 @@ final class ConnectionController: ObservableObject {
 
     var herdrMachine: HerdrMachine? { herdrServer?.machine }
 
-    /// The server on screen. `herdrTarget` is the one the tab belongs to.
     var herdrServer: HerdrServer? {
         guard let own = herdrTarget?.session else { return nil }
         return herdr.screen.machine.map(HerdrServer.machine) ?? own
@@ -885,7 +884,6 @@ final class ConnectionController: ObservableObject {
         }
     }
 
-    /// Replaces the client in this tab. A new one always starts on the tab's own server.
     func reattachHerdr() async -> Bool {
         if let herdrReattach { return await herdrReattach.value }
         let task = Task { await openFreshHerdrClient() }
@@ -904,7 +902,6 @@ final class ConnectionController: ObservableObject {
         phase = .connecting
         await old?.close()
         guard !stopped else { return false }
-        // The caller focused its target already: a workspace from before would undo that.
         pendingShell = .herdr(session: own, workspaceID: nil)
         await openShellAndPump()
         return phase == .attached

@@ -14,8 +14,8 @@ Japanese Romaji composes kana through marked text; the Korean keyboard hands ove
 
 - `Packages/Core/Sources/TerminalUI/IMECompositionView.swift` draws the composition at the caret on an opaque background, with a thick underline on the converting clause.
 - The overlay is an accessibility element `terminal.composition`, the only handle UI tests have on the composition.
-- `Scripts/uitest.sh` writes `AppleKeyboards` (English, Japanese Romaji, Korean) and restarts SpringBoard; the IME UI test in `UITests/SmokeUITests.swift` uses Japanese Romaji.
+- The Simulator-only Japanese Romaji UI test and `Scripts/uitest.sh` `AppleKeyboards` SpringBoard injection were later removed so post-merge UI runs execute solely on the physical iPhone without booting a Simulator.
 
 ## Consequences
 
-Composition is visible and testable. The Korean path is not covered by the marked-text test.
+Composition remains visible in the terminal. IME marked-text behavior is maintained in `IMECompositionView` without requiring a Simulator-only UI pass.

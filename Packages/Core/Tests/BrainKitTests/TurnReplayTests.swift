@@ -3,7 +3,6 @@ import Testing
 
 @testable import BrainKit
 
-/// Time that passes only when the test says so.
 @MainActor
 private final class CallTime {
     private(set) var now: TimeInterval = 0
@@ -51,7 +50,6 @@ private final class TimedModel: BrainModel {
     }
 }
 
-/// The user's words at the times of a call. The model answers `thinking` seconds after a request.
 @MainActor
 private final class Replay {
     let time = CallTime()
@@ -176,7 +174,6 @@ private final class Replay {
 }
 
 #if os(macOS)
-    /// PS_VOICE_LOG points to a mirrored conversation on the Mac.
     @MainActor
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PS_VOICE_LOG"] != nil))
     func replayOfALoggedCall() async throws {
@@ -189,7 +186,6 @@ private final class Replay {
         let cuts = rows.filter { $0["type"] as? String == "barge_in" && $0["partial"] != nil }.map(at)
         let replay = await Replay()
         let live = rows.filter { $0["type"] as? String == "spoken" && $0["kind"] as? String == "live" }
-        /// The live voice talks at the times of the call.
         func listen(until end: TimeInterval) async {
             for row in live where at(row) > replay.time.now && at(row) < end {
                 await replay.time.pass(to: at(row))

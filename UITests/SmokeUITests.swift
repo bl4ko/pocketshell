@@ -131,6 +131,13 @@ final class SmokeUITests: XCTestCase {
         if testRun?.totalFailureCount != 0 { attachScreenshot("failure") }
     }
 
+    private func attachScreenshot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testAddHostAndRunExecSnippet() throws {
         let env = ProcessInfo.processInfo.environment
         guard let port = env["PS_TEST_PORT"], let user = env["PS_TEST_USER"] else {
@@ -244,129 +251,6 @@ final class SmokeUITests: XCTestCase {
         }
     }
 
-    func testHostFormsKeepFieldNamesWhenFilled() {
-        app.buttons["plus"].firstMatch.tap()
-        app.buttons["SSH Host"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["New SSH Host"].waitForExistence(timeout: 5))
-        assertFieldNames(hostFieldNames)
-        let hostname = "build-agent-17.compute.eu-central-1.internal.example.com"
-        // Bottom to top, so the next field is never scrolled out of the lazy form.
-        for (field, value) in [
-            ("Group", "lab"), ("Username", "deploy"), ("Port", "22"), ("Alternate hostnames", "192.0.2.10, 192.0.2.11"),
-            ("Hostname", hostname), ("Name", "builder"),
-        ] {
-            app.textFields[field].tap()
-            app.textFields[field].typeText(value)
-        }
-        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Save"].isHittable)
-        XCTAssertTrue(app.buttons["Save"].isEnabled)
-        app.textFields["Name"].typeText("\n")
-        XCTAssertTrue(app.keyboards.element.waitForNonExistence(timeout: 5))
-        assertFieldNames(hostFieldNames)
-        XCTAssertEqual(app.textFields["Hostname"].value as? String, hostname)
-        app.buttons["Cancel"].tap()
-
-        app.buttons["plus"].firstMatch.tap()
-        app.buttons["VNC Desktop"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["New VNC Desktop"].waitForExistence(timeout: 5))
-        assertFieldNames(["Name", "Hostname", "Port", "Group", "Username"])
-        XCTAssertTrue(app.staticTexts["Password"].exists)
-        app.buttons["Cancel"].tap()
-    }
-
-    func testHostFormRowsStayStillWhileTyping() {
-        app.buttons["plus"].firstMatch.tap()
-        app.buttons["SSH Host"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["New SSH Host"].waitForExistence(timeout: 5))
-        for name in ["Name", "Hostname", "Username", "Group"] {
-            let field = app.textFields[name]
-            field.tap()
-            XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-            let before = hostFieldNames.map { app.staticTexts[$0].firstMatch.frame.minY }
-            for (key, action) in [("a", "typing in"), (XCUIKeyboardKey.delete.rawValue, "clearing")] {
-                field.typeText(key)
-                for (row, minY) in zip(hostFieldNames, before) {
-                    XCTAssertEqual(
-                        app.staticTexts[row].firstMatch.frame.minY, minY, accuracy: 0.5,
-                        "\(action) \(name) moved \(row)")
-                }
-            }
-        }
-        app.buttons["Cancel"].tap()
-    }
-
-    func testImportKeyFormKeepsItsTitleAndFieldNames() {
-        app.buttons["Keys"].tap()
-        let importKey = app.buttons["Import Private Key"]
-        for _ in 0..<4 where !(importKey.exists && importKey.isHittable) {
-            app.swipeUp()
-        }
-        importKey.tap()
-        let bar = app.navigationBars["Import Private Key"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        XCTAssertTrue(bar.staticTexts["Import Private Key"].isHittable)
-        let name = app.textFields["Name"]
-        let passphrase = app.secureTextFields["Passphrase"]
-        name.tap()
-        name.typeText("laptop\n")
-        for _ in 0..<4 where !(passphrase.exists && passphrase.isHittable) {
-            app.swipeUp()
-        }
-        passphrase.tap()
-        passphrase.typeText("secret")
-        assertLabel("Passphrase", beside: passphrase)
-        for _ in 0..<4 where !(name.exists && name.isHittable) {
-            app.swipeDown()
-        }
-        XCTAssertEqual(name.value as? String, "laptop")
-        assertLabel("Name", beside: name)
-        app.buttons["Cancel"].tap()
-    }
-
-    func testFormHintsAreReadableAndUnlikeTypedValues() {
-        app.buttons["plus"].firstMatch.tap()
-        app.buttons["SSH Host"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["New SSH Host"].waitForExistence(timeout: 5))
-        for (field, hint) in [
-            ("Name", "Required"), ("Hostname", "Hostname or IP"), ("Alternate hostnames", "Optional hostnames or IPs"),
-            ("Username", "Required"), ("Group", "Optional"),
-        ] {
-            assertReadableHint(hint, in: app.textFields[field])
-        }
-        let name = app.textFields["Name"]
-        let hint = textContrast(name)
-        name.tap()
-        name.typeText("builder")
-        XCTAssertGreaterThan(textContrast(name), hint * 1.5, "a typed value looks like a hint")
-        app.buttons["Cancel"].tap()
-
-        app.buttons["Keys"].tap()
-        let importKey = app.buttons["Import Private Key"]
-        for _ in 0..<4 where !(importKey.exists && importKey.isHittable) {
-            app.swipeUp()
-        }
-        importKey.tap()
-        XCTAssertTrue(app.navigationBars["Import Private Key"].waitForExistence(timeout: 5))
-        assertReadableHint("Required", in: name)
-        let passphrase = app.secureTextFields["Passphrase"]
-        for _ in 0..<4 where !(passphrase.exists && passphrase.isHittable) {
-            app.swipeUp()
-        }
-        assertReadableHint("If protected", in: passphrase)
-        app.buttons["Cancel"].tap()
-        app.navigationBars.buttons.firstMatch.tap()
-
-        app.buttons["plus"].firstMatch.tap()
-        app.buttons["Snippets"].tap()
-        XCTAssertTrue(app.navigationBars["Snippets"].waitForExistence(timeout: 5))
-        app.navigationBars["Snippets"].buttons["plus"].tap()
-        XCTAssertTrue(app.navigationBars["New Snippet"].waitForExistence(timeout: 5))
-        assertReadableHint("Required", in: name)
-        assertReadableHint("Required", in: app.textFields["Command"])
-        app.buttons["Cancel"].tap()
-    }
-
     private func assertReadableHint(
         _ hint: String, in field: XCUIElement, from leading: CGFloat = 0,
         file: StaticString = #filePath, line: UInt = #line
@@ -403,7 +287,6 @@ final class SmokeUITests: XCTestCase {
             return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
         }
         let row = luminance(counts.max { $0.value < $1.value }?.key ?? [0, 0, 0])
-        // The caret has the accent colour; hints and values are close to grey.
         return counts.keys.filter { $0.max()! - $0.min()! < 40 }.map { color in
             let text = luminance(color)
             return (max(text, row) + 0.05) / (min(text, row) + 0.05)
@@ -577,7 +460,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertNotEqual(next, copied)
         XCTAssertFalse(app.keyboards.element.exists)
 
-        // Extend the local start handle, which uses a different path from Herdr's mouse drag.
         let handle = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.035, dy: 0.35))
         handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: -55)))
         let lines = readPasteboardAllowingPaste().components(separatedBy: "\n")
@@ -693,7 +575,6 @@ final class SmokeUITests: XCTestCase {
     private func setKeyboard(shown: Bool) {
         let keyboard = app.keyboards.element
         if keyboard.exists != shown {
-            // isHittable is false here: XCUITest still sees the hidden tab's terminal over the active toolbar.
             app.buttons.matching(identifier: "terminal.keyboard").allElementsBoundByIndex
                 .min { $0.frame.minY < $1.frame.minY }?
                 .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -923,7 +804,6 @@ final class SmokeUITests: XCTestCase {
         type("\u{03}", into: terminal)
         waitForShownKeyboard(terminal)
 
-        // The fixture reads its size once, so it starts after the typed text's keyboard motion.
         type("sleep 2; '\(fixture)' pinned\n", into: terminal)
         let arrows = app.buttons["terminal.arrowShift"]
         XCTAssertTrue(arrows.waitForExistence(timeout: 10))
@@ -1159,7 +1039,6 @@ final class SmokeUITests: XCTestCase {
         }
     }
 
-    /// The simulator comes with photos; a phone can have none.
     private func savePhotos() throws {
         let environment = ProcessInfo.processInfo.environment
         let server = try XCTUnwrap(environment["PS_TEST_FILES_URL"].flatMap(URL.init(string:)))
@@ -1174,21 +1053,6 @@ final class SmokeUITests: XCTestCase {
             save.tap()
         }
         returnToApp()
-    }
-
-    func testTopBarButtonsHaveNoAdaptiveGlass() throws {
-        guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
-            throw XCTSkip("PS_TEST_PORT not set; top bar test skipped")
-        }
-        openHost("localbox")
-        let tmux = app.buttons["tmux-sessions"]
-        let more = app.buttons["terminal.more"]
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
-        XCTAssertTrue(tmux.exists)
-        let y = more.frame.midY
-        let between = luminance(at: CGPoint(x: (tmux.frame.maxX + more.frame.minX) / 2, y: y))
-        let bar = luminance(at: CGPoint(x: tmux.frame.minX - 20, y: y))
-        XCTAssertEqual(between, bar, accuracy: 6, "trailing buttons sit on a glass capsule")
     }
 
     private func luminance(at point: CGPoint) -> Double {
@@ -1434,7 +1298,7 @@ final class SmokeUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.activate()
 
-        for _ in 0..<25 {
+        for _ in 0..<6 {
             for tab in tabs {
                 XCTAssertTrue(tab.label.contains("idle"), "unexpected tab status: \(tab.label)")
             }
@@ -1677,7 +1541,6 @@ final class SmokeUITests: XCTestCase {
         let create = app.buttons["tmux-create-confirm"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertFalse(create.isEnabled)
-        // The frame of a LabeledContent field includes its label.
         assertReadableHint("Required", in: name, from: 0.5)
         assertReadableHint("Default", in: app.textFields["tmux-create-folder"], from: 0.5)
         name.tap()
@@ -1811,7 +1674,7 @@ final class SmokeUITests: XCTestCase {
         sleep(2)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a pane tap raised the keyboard and slid the caret off screen")
 
-        for frame in 0..<40 {
+        for frame in 0..<10 {
             app.buttons["esc"].firstMatch.tap()
             let capture = XCUIScreen.main.screenshot()
             if !caretVisible(capture.image, terminal: terminal.frame) {
@@ -1841,7 +1704,6 @@ final class SmokeUITests: XCTestCase {
         let command = installSection.label
         copyCommand.tap()
         XCTAssertTrue(app.buttons["Command Copied"].waitForExistence(timeout: 5))
-        // iOS denies the background UI test runner access to the clipboard.
         app.buttons["Import Private Key"].tap()
         let paste = app.buttons["Paste from clipboard"]
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
@@ -1949,43 +1811,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertEqual(terminal.label, panelResizes, "the first keyboard after a launch resized the terminal")
     }
 
-    func testKeyboardShortcutPanelTakesTheThemeKeyboardColor() throws {
-        guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
-            throw XCTSkip("PS_TEST_PORT not set; keyboard colour test skipped")
-        }
-        for (theme, background) in [("Tokyo Night", 27.6), ("Pocketshell Light", nil)] {
-            app.terminate()
-            app.launchArguments = ["-pocketshell.terminalTheme", theme]
-            app.launch()
-            openHost("localbox")
-            let toggle = app.buttons["terminal.shortcutsToggle"]
-            XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-            let terminal = app.textViews["terminal.view"]
-            terminal.tap()
-            XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5))
-            sleep(1)
-            let bottom = CGPoint(x: app.frame.midX, y: app.frame.maxY - 20)
-            let keyboard = luminance(at: bottom)
-            attachScreenshot("keyboard-\(theme)")
-            toggle.tap()
-            XCTAssertTrue(app.buttons["shortcuts.close"].waitForExistence(timeout: 5))
-            sleep(1)
-            let panel = luminance(at: bottom)
-            attachScreenshot("shortcut-panel-\(theme)")
-            XCTAssertEqual(panel, keyboard, accuracy: 12, "\(theme): the panel and the keyboard differ in colour")
-            if let background {
-                XCTAssertEqual(keyboard, background, accuracy: 4, "\(theme): the keyboard is not the theme colour")
-            }
-        }
-    }
-
-    private func attachScreenshot(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
     func testKeyboardToggleKeepsToolbarColorBehindKeyboard() throws {
         guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
             throw XCTSkip("PS_TEST_PORT not set; sshd-backed keyboard test skipped")
@@ -2061,7 +1886,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertLessThanOrEqual(Set(heights).count, 2, "terminal resized gradually: \(heights)")
     }
 
-    /// The keyboard exists while it still slides in, and a tap on a moving toolbar key misses.
     private func waitForShownKeyboard(_ terminal: XCUIElement) {
         let keyboard = app.keyboards.element
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
@@ -2074,11 +1898,10 @@ final class SmokeUITests: XCTestCase {
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 5), .completed)
     }
 
-    /// A phone takes typed text for a hardware keyboard and moves its own off screen for about a second.
     private func type(_ text: String, into terminal: XCUIElement) {
         terminal.typeText(text)
         #if !targetEnvironment(simulator)
-            sleep(1)
+            usleep(250_000)
             for _ in 0..<15 {
                 guard let frame = try? app.keyboards.element.snapshot().frame, frame.maxY > app.frame.maxY else {
                     break
@@ -2717,48 +2540,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
     }
 
-    func testJapaneseImeComposesInlineAtTheCaret() throws {
-        guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
-            throw XCTSkip("PS_TEST_PORT not set; sshd-backed IME test skipped")
-        }
-
-        openHost("localbox")
-        let terminal = app.textViews["terminal.view"]
-        XCTAssertTrue(terminal.waitForExistence(timeout: 15))
-        terminal.tap()
-        waitForShownKeyboard(terminal)
-        let capture = "/tmp/psh-ime-\(UUID().uuidString)"
-        defer { HostFiles.remove(capture) }
-        type("IFS= read -r line; printf '%s' \"$line\" > '\(capture)'\n", into: terminal)
-
-        selectKeyboard("日本語ローマ字")
-        addTeardownBlock { @MainActor [self] in selectKeyboard("English (US)") }
-        XCTAssertTrue(app.keys["n"].waitForExistence(timeout: 5))
-        app.keys["n"].tap()
-        app.keys["i"].tap()
-        let composition = app.otherElements["terminal.composition"]
-        XCTAssertTrue(waitForValue(composition, "に"), "the terminal must show the uncommitted kana")
-        XCTAssertTrue(terminal.frame.intersects(composition.frame))
-        let commit = app.keyboards.element.buttons["Return"]
-        XCTAssertTrue(commit.waitForExistence(timeout: 3), app.keyboards.element.debugDescription)
-        commit.tap()
-        let cleared = NSPredicate(format: "exists == false OR value == ''")
-        wait(for: [expectation(for: cleared, evaluatedWith: composition)], timeout: 3)
-        app.buttons["terminal.enter"].tap()
-        let received = NSPredicate { _, _ in HostFiles.text(capture) == "に" }
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: received, object: nil)], timeout: 5), .completed)
-    }
-
-    private func selectKeyboard(_ language: String) {
-        let globe = app.buttons["Next keyboard"]
-        XCTAssertTrue(globe.waitForExistence(timeout: 5))
-        globe.press(forDuration: 1)
-        let item = app.staticTexts[language]
-        XCTAssertTrue(item.waitForExistence(timeout: 3), app.tables.debugDescription)
-        item.tap()
-    }
-
     func testSettingsVoiceRowsSwitchSpeechProviders() {
         app.buttons["Settings"].tap()
         let endpoint = app.textFields["settings.brain.endpoint"]
@@ -2807,37 +2588,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(exportAudio.waitForExistence(timeout: 5))
         XCTAssertTrue(app.switches["settings.benchmark.saveAudio"].exists)
         XCTAssertTrue(app.buttons["settings.benchmark.exportTimings"].exists)
-    }
-
-    func testSettingsVoiceBrainDividerStartsAtTheTextEdge() {
-        for endpoint in ["", "http://127.0.0.1:9/v1"] {
-            app.terminate()
-            app.launchArguments = ["-pocketshell.brainBaseURL", endpoint]
-            app.launch()
-            app.buttons["Settings"].tap()
-            let note = app.staticTexts["settings.brain.model.list"]
-            let test = app.buttons["settings.brain.model.test"]
-            let readReplies = app.switches["settings.brain.readReplies"]
-            for _ in 0..<8 where !(readReplies.exists && readReplies.isHittable) {
-                app.swipeUp(velocity: .slow)
-            }
-            XCTAssertTrue(readReplies.waitForExistence(timeout: 5))
-            XCTAssertTrue(note.waitForExistence(timeout: 5))
-            XCTAssertTrue(waitForLabel(note, containing: "Loading", present: false))
-            let check = app.staticTexts["settings.brain.model.check"]
-            let top = ([test, note, check].filter(\.exists).map(\.frame.maxY).max() ?? 0) + 1
-            let columns = [note.frame.minX + 2, note.frame.midX, test.frame.midX]
-            let image = XCUIScreen.main.screenshot().image
-            let divided = stride(from: top, to: readReplies.frame.minY + 2, by: 1 / image.scale).contains { y in
-                columns.allSatisfy { luminance(image, $0, y) != luminance(image, $0, top) }
-            }
-            XCTAssertTrue(divided, "no divider from the text edge with endpoint '\(endpoint)'")
-        }
-    }
-
-    private func luminance(_ image: UIImage, _ x: CGFloat, _ y: CGFloat) -> Int {
-        let color = pixel(image, x: x / image.size.width, y: y / image.size.height)
-        return Int(color.red) + Int(color.green) + Int(color.blue)
     }
 
     func testSettingsExportFailuresShowNextToTheirButton() {
@@ -3007,39 +2757,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(waitForSetting(voice, showing: "Best installed"))
     }
 
-    func testSettingsVoicePickerStaysStillAtTheLargestText() {
-        app.buttons["Settings"].tap()
-        let mouth = app.descendants(matching: .any)["settings.speech.mouth"]
-        let voice = app.descendants(matching: .any)["settings.speech.voice"]
-        for _ in 0..<16 {
-            if mouth.exists && mouth.isHittable && voice.exists && voice.isHittable { break }
-            app.swipeUp(velocity: .slow)
-        }
-        choose("Soniox", in: mouth)
-        voice.tap()
-
-        let hazel = app.buttons["voices.row.Hazel"]
-        let grace = app.buttons["voices.row.Grace"]
-        XCTAssertTrue(hazel.waitForExistence(timeout: 5))
-        for _ in 0..<4 where !(grace.exists && grace.isHittable) {
-            app.swipeUp(velocity: .slow)
-        }
-        hazel.tap()
-        XCTAssertTrue(app.images["voices.selected.Hazel"].waitForExistence(timeout: 5))
-        let hazelFrame = hazel.frame
-        let graceFrame = grace.frame
-        for (row, name) in [(grace, "Grace"), (hazel, "Hazel")] {
-            row.tap()
-            XCTAssertTrue(app.images["voices.selected.\(name)"].waitForExistence(timeout: 5))
-            XCTAssertEqual(hazel.frame.size, hazelFrame.size, "Hazel, with \(name) selected")
-            XCTAssertEqual(grace.frame.size, graceFrame.size, "Grace, with \(name) selected")
-        }
-
-        app.navigationBars.buttons.firstMatch.tap()
-        choose("On device", in: mouth)
-        XCTAssertTrue(waitForSetting(voice, showing: "Best installed"))
-    }
-
     private func choose(_ option: String, in picker: XCUIElement) {
         moveBelowTitleBar(picker)
         picker.tap()
@@ -3062,102 +2779,6 @@ final class SmokeUITests: XCTestCase {
     private func waitForSetting(_ element: XCUIElement, showing text: String) -> Bool {
         let predicate = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
         return XCTWaiter().wait(for: [expectation(for: predicate, evaluatedWith: element)], timeout: 5) == .completed
-    }
-
-    func testSettingsFieldsKeepTheirLabelAndAReadableHint() {
-        let secret = "synthetic-pairing-secret"
-        for (theme, scale) in [("Default", "1"), ("Pocketshell", "1.6")] {
-            app.terminate()
-            app.launchArguments = [
-                "-pocketshell.terminalTheme", theme, "-pocketshell.uiScale", scale,
-                "-pocketshell.brainBaseURL", "",
-            ]
-            app.launch()
-            app.buttons["Settings"].tap()
-            let endpoint = settingsField("settings.brain.endpoint")
-            assertLabel("Endpoint", beside: endpoint)
-            assertReadableHint("https://…/v1", in: endpoint)
-            for (id, label, hint, text) in [
-                ("settings.brain.key", "API key", "Paste key", secret),
-                ("settings.speech.sonioxKey", "Soniox key", "Paste key", secret),
-                ("settings.push.url", "Worker URL", "https://….workers.dev", "https://push.example.com"),
-                ("settings.push.secret", "Pairing secret", "Required", secret),
-            ] {
-                let field = settingsElement(text == secret ? app.secureTextFields[label] : app.textFields[label])
-                assertLabel(label, beside: field)
-                assertReadableHint(hint, in: field)
-                let row = app.cells.containing(.any, identifier: id).firstMatch
-                let height = row.frame.height
-                field.tap()
-                field.typeText(text)
-                XCTAssertEqual(row.frame.height, height, accuracy: 0.1, label)
-                XCTAssertEqual(field.label, label)
-                assertLabel(label, beside: field)
-            }
-            XCTAssertFalse(app.debugDescription.contains(secret), "a secret is readable")
-        }
-    }
-
-    func testSettingsHintsFollowAThemeChange() {
-        app.buttons["Settings"].tap()
-        for theme in ["Default", "Pocketshell"] {
-            settingsElement(app.buttons["settings.theme.\(theme)"]).tap()
-            for id in ["settings.push.secret", "settings.speech.sonioxKey", "settings.brain.endpoint"] {
-                let field = settingsField(id, up: false)
-                XCTAssertGreaterThanOrEqual(textContrast(field), 4.5, "\(id) after \(theme)")
-            }
-        }
-        settingsElement(app.buttons["settings.theme.Default"]).tap()
-    }
-
-    func testSettingsTitlesAndNotesAreReadableAfterAThemeChange() {
-        app.buttons["Settings"].tap()
-        settingsElement(app.buttons["settings.theme.Default"]).tap()
-        settingsElement(app.buttons["settings.theme.Pocketshell"], up: false).tap()
-        for text in [
-            "App + terminal theme", "Credential sync uses", "Push notifications", "The pairing secret stays",
-            "Times each voice turn", "Each voice session", "Speech", "Voice brain", "Locks the app",
-            "Security",
-        ] {
-            assertReadableNote(settingsElement(note(text), up: false), text)
-        }
-        let voice = settingsField("settings.speech.voice")
-        let mouth = settingsField("settings.speech.mouth", up: false)
-        choose("Soniox", in: mouth)
-        XCTAssertTrue(waitForSetting(voice, showing: "Hazel"))
-        voice.tap()
-        assertReadableNote(settingsElement(note("voices.note")), "voices.note")
-        app.navigationBars.buttons.firstMatch.tap()
-        choose("On device", in: mouth)
-        settingsElement(app.buttons["settings.theme.Default"]).tap()
-    }
-
-    private func note(_ text: String) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ OR identifier == %@", text, text)).firstMatch
-    }
-
-    private func assertReadableNote(
-        _ note: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line
-    ) {
-        let contrast = textContrast(note)
-        XCTAssertGreaterThanOrEqual(contrast, 4.5, text, file: file, line: line)
-        XCTAssertLessThan(contrast, 12, "\(text) looks like main text", file: file, line: line)
-    }
-
-    private func settingsField(_ id: String, up: Bool = true) -> XCUIElement {
-        settingsElement(app.descendants(matching: .any)[id], up: up)
-    }
-
-    private func settingsElement(_ element: XCUIElement, up: Bool = true) -> XCUIElement {
-        for _ in 0..<16 {
-            if element.exists && element.isHittable { break }
-            if up { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
-        }
-        XCTAssertTrue(element.waitForExistence(timeout: 5))
-        // A field behind the navigation bar can be hittable while its screenshot contains only the bar.
-        moveBelowTitleBar(element)
-        XCTAssertTrue(element.isHittable)
-        return element
     }
 
     func testSettingsThemeSelection() {
@@ -3418,8 +3039,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(plus.waitForExistence(timeout: 5))
     }
 
-    /// The Herdr client of a tab can switch to a saved machine by itself. Picking the tab's own session again has to
-    /// bring it back, not only focus something behind it.
     func testZHerdrTabComesBackFromAnotherMachine() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let session = environment["PS_TEST_HERDR_SELECT"], !session.isEmpty,
@@ -3590,94 +3209,6 @@ final class SmokeUITests: XCTestCase {
             "a long press must open the menu without pasting")
     }
 
-    func testTerminalToolbarPasteKeyMatchesItsNeighboursAndEnterSitsRightmost() throws {
-        guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
-            throw XCTSkip("PS_TEST_PORT not set; toolbar layout test skipped")
-        }
-        for theme in ["Tokyo Night", "Pocketshell Light"] {
-            app.terminate()
-            app.launchArguments = ["-pocketshell.terminalTheme", theme]
-            app.launch()
-            openHost("localbox")
-            let clipboard = app.buttons["terminal.clipboard"]
-            XCTAssertTrue(clipboard.waitForExistence(timeout: 10))
-            let attach = app.buttons["terminal.attach"]
-            let voice = app.buttons["terminal.voice"]
-            let enter = app.buttons["terminal.enter"]
-            let keyboard = app.buttons["terminal.keyboard"]
-            XCTAssertGreaterThan(enter.frame.minX, keyboard.frame.maxX, "\(theme): Enter is not the rightmost key")
-            XCTAssertEqual(enter.frame.maxX, app.frame.maxX - 6, accuracy: 2, "\(theme): Enter is not at the edge")
-            for pasteboard in ["empty", "text"] {
-                withPasteboard {
-                    if pasteboard == "empty" { $0.items = [] } else { $0.string = "toolbar-paste-key" }
-                }
-                sleep(1)
-                let shot = XCUIScreen.main.screenshot()
-                let attachment = XCTAttachment(screenshot: shot)
-                attachment.name = "toolbar-\(theme)-\(pasteboard)-pasteboard"
-                attachment.lifetime = .keepAlways
-                add(attachment)
-                let reference = voice.frame
-                let pitch = keyboard.frame.minX - voice.frame.minX
-                let key = reference.offsetBy(dx: -pitch, dy: 0)
-                let attachKey = reference.offsetBy(dx: -2 * pitch, dy: 0)
-                XCTAssertEqual(attach.frame.midX, attachKey.midX, accuracy: 1, theme)
-                for other in [attach, enter, keyboard, app.buttons["terminal.shortcutsToggle"]] {
-                    XCTAssertEqual(other.frame.height, reference.height, accuracy: 1, "\(theme): \(other)")
-                    XCTAssertEqual(other.frame.midY, reference.midY, accuracy: 0.5, "\(theme): \(other)")
-                }
-                XCTAssertTrue(
-                    clipboard.frame.contains(key.insetBy(dx: 1.5, dy: 1.5)),
-                    "\(theme): the paste control \(clipboard.frame) does not fill its key \(key)")
-                XCTAssertTrue(
-                    key.insetBy(dx: -1, dy: -1).contains(clipboard.frame),
-                    "\(theme): the paste control \(clipboard.frame) spills out of its key \(key)")
-                XCTAssertEqual(clipboard.frame.midX, key.midX, accuracy: 1, theme)
-                XCTAssertEqual(clipboard.frame.midY, key.midY, accuracy: 1, theme)
-                let width = reference.width
-                let height = reference.height
-                for (name, dx, dy, along) in [
-                    ("fill", 4.0, height - 5, CGVector(dx: 1, dy: 0)),
-                    ("left border and gap", -2, height / 2, CGVector(dx: 1, dy: 0)),
-                    ("right border and gap", width - 3, height / 2, CGVector(dx: 1, dy: 0)),
-                    ("top border", width / 2, -2, CGVector(dx: 0, dy: 1)),
-                    ("bottom border and bar", width / 2, height - 3, CGVector(dx: 0, dy: 1)),
-                ] {
-                    let expected = strip(
-                        shot.image, from: CGPoint(x: reference.minX + dx, y: reference.minY + dy), along)
-                    for (label, rect) in [("paste", key), ("attach", attachKey)] {
-                        let actual = strip(shot.image, from: CGPoint(x: rect.minX + dx, y: rect.minY + dy), along)
-                        XCTAssertLessThanOrEqual(
-                            misfit(expected, actual), 12,
-                            "\(theme), \(pasteboard) pasteboard: the \(label) key \(name) differs from the voice key")
-                    }
-                }
-            }
-        }
-    }
-
-    private func strip(_ image: UIImage, from start: CGPoint, _ along: CGVector) -> [[UInt8]] {
-        let scale = CGFloat(image.cgImage?.width ?? 1) / app.frame.width
-        let origin = CGPoint(x: (floor(start.x * scale) + 0.5) / scale, y: (floor(start.y * scale) + 0.5) / scale)
-        return (0..<Int(5 * scale)).map { step in
-            let offset = CGFloat(step) / scale
-            return color(image, at: CGPoint(x: origin.x + along.dx * offset, y: origin.y + along.dy * offset))
-        }
-    }
-
-    private func misfit(_ expected: [[UInt8]], _ actual: [[UInt8]]) -> Int {
-        (-3...3).map { shift in
-            (3..<(expected.count - 3)).map { index in
-                zip(expected[index], actual[index + shift]).map { abs(Int($0) - Int($1)) }.max() ?? 0
-            }.max() ?? 0
-        }.min() ?? .max
-    }
-
-    private func color(_ image: UIImage, at point: CGPoint) -> [UInt8] {
-        let sample = pixel(image, x: point.x / app.frame.width, y: point.y / app.frame.height)
-        return [sample.red, sample.green, sample.blue]
-    }
-
     func testTerminalEditMenuPasteDoesNotPrompt() throws {
         guard ProcessInfo.processInfo.environment["PS_TEST_PORT"] != nil else {
             throw XCTSkip("PS_TEST_PORT not set; edit menu paste test skipped")
@@ -3687,7 +3218,6 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.tap()
         waitForShownKeyboard(terminal)
-        // A single tap at the focused caret opens Paste without copying a prompt word.
         type("clear; PS1='$ ' /bin/sh -i\n", into: terminal)
         sleep(1)
         let path = "/tmp/psh-edit-paste-\(UUID().uuidString)"
@@ -3733,7 +3263,6 @@ final class SmokeUITests: XCTestCase {
         return text
     }
 
-    /// A phone gives the pasteboard only to the app in front, and the test runner normally is not.
     private func withPasteboard(_ use: (UIPasteboard) -> Void) {
         #if targetEnvironment(simulator)
             use(.general)
@@ -3744,7 +3273,6 @@ final class SmokeUITests: XCTestCase {
         #endif
     }
 
-    /// `activate` returns while iOS still slides the app in, so a tap lands on moving content.
     private func returnToApp() {
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))

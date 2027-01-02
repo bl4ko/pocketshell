@@ -1,11 +1,6 @@
 # /// script
 # requires-python = ">=3.9"
 # ///
-"""uitest-files.py PORT TMP RUN_DIR
-
-Gives the UI tests the files that the test sshd's shells and uploads leave on this Mac:
-`psh-*` in TMP and everything in RUN_DIR.
-"""
 
 import json
 import os
@@ -69,7 +64,6 @@ class Handler(BaseHTTPRequestHandler):
         return action, path
 
     def do_GET(self):
-        # Safari saves these to an empty photo library; it cannot send the key.
         if self.path in PHOTOS:
             self.answer(200, PHOTOS[self.path], "image/png")
             return

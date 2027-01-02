@@ -21,7 +21,6 @@ struct WindowDashboardItem: Identifiable {
                 guard let name = pending.next() else { return }
                 group.addTask { (name, await fetch(name)) }
             }
-            // Each preview uses two SSH channels. Don't queue every session ahead of a Create request.
             for _ in 0..<2 { startNext() }
             while let (name, items) = await group.next() {
                 guard !Task.isCancelled else { return }

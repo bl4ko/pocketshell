@@ -65,7 +65,6 @@ public final class MonitorConnections {
             entry.ready = connection
             return connection
         }
-        // A cancelled poll must not close a connection the workspace sync still needs.
         if entry.waiters == 0, entry.ready == nil {
             if entries[id] === entry { entries[id] = nil }
             await connection?.disconnect()

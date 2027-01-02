@@ -153,8 +153,6 @@ extension AgentToolbox {
         return await request(held, agent: agent, screen: prompt.queued == nil ? screen : nil)
     }
 
-    // A barge-in cancels the turn, and a cancelled exec returns nil: the keys run in their own task so that no menu
-    // stays open and takes the next prompt as its answer.
     func drive(_ agent: BrainAgent, _ body: @escaping @MainActor (PromptDriver) async -> String) async -> String {
         guard !Task.isCancelled, drivenMenus.insert(agent.id).inserted else {
             return Self.error("\(agent.spokenName) is still taking the last answer. Nothing was pressed.")
@@ -325,7 +323,6 @@ public enum ExplicitChoice {
         return named
     }
 
-    /// "the second one", "option 2", "3", or "the last one", and nothing else. "One second" is no row.
     static func position(_ said: [String], _ prompt: InteractivePrompt?) -> Int? {
         var said = said
         let pointed = said.first == "the"

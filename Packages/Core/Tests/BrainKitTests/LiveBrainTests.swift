@@ -5,7 +5,6 @@ import VoiceKit
 
 @testable import BrainKit
 
-/// A GPT-Live server that answers every text the app wants read with the scripted words and their sound.
 private final class ScriptedLive: SonioxSocket, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [(words: String, seconds: Double)]
@@ -29,7 +28,6 @@ private final class ScriptedLive: SonioxSocket, @unchecked Sendable {
 
     func talk(_ words: String, _ seconds: Double) {
         feed.yield(.text(#"{"type":"session.output_transcript.delta","delta":"\#(words)"}"#))
-        // The real server never stops sending silence, so this is longer than every pause the voice waits for.
         for (value, seconds) in [(Int16(6000), seconds), (0, 1)] {
             let samples = [Int16](repeating: value, count: Int(seconds * 24000))
             let audio = samples.withUnsafeBufferPointer { Data(buffer: $0) }.base64EncodedString()
@@ -57,7 +55,6 @@ private final class InstantLine: AudioLine, @unchecked Sendable {
 let nothing: [BrainStreamEvent] = [.text("NOTH"), .text("ING"), .finished("stop")]
 private let close = ToolCall(id: "c1", name: "close_agent", arguments: #"{"agent":"api"}"#)
 
-/// The brain with the real `LiveVoice`. Its model wants to close Claude in api after the first phrase.
 @MainActor
 private final class LiveCallRig {
     let server: ScriptedLive

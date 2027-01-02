@@ -61,9 +61,6 @@ public enum AgentTranscript {
             + arguments.map(HostAgents.shellQuote).joined(separator: " ")
     }
 
-    // A new user message drops Codex's unanswered questions; an answer is a user message too, with its own tag.
-    // Codex can keep the session file open in its app-server daemon, so the terminal's pid names no file. Then a
-    // session counts only when it is the single one with as many open questions as the screen shows.
     public static func queuedQuestions(_ output: String, count: Int) -> [InteractivePrompt]? {
         let matching = output.components(separatedBy: "@@psh-file:").dropFirst().map(queuedQuestions)
             .filter { $0.count == count }
@@ -91,7 +88,7 @@ public enum AgentTranscript {
                 }
             case "message" where payload["role"] as? String == "user":
                 let text = (payload["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
-                guard let body = text.firstMatch(of: /^<send_user_message_question_reply>([\s\S]*)<\//)?.1,
+                guard let body = text.firstMatch(of: #/^<send_user_message_question_reply>([\s\S]*)<//#)?.1,
                     let replies = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [[String: Any]]
                 else { continue }
                 for reply in replies {
